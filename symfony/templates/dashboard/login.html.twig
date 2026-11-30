@@ -9,6 +9,14 @@
     <input id="username" name="username" type="text" autocomplete="username" value="tablet" required>
     <label for="password">Mot de passe</label>
     <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    <label class="login-trust-toggle">
+      <input id="trust-device" name="trustDevice" type="checkbox">
+      <span>Appareil de confiance (rester connecté)</span>
+    </label>
+    <div id="device-name-field" class="login-device-name" hidden>
+      <label for="device-name">Nom de l’appareil</label>
+      <input id="device-name" name="deviceName" type="text" maxlength="80" placeholder="Ex. Tablette cuisine" autocomplete="off">
+    </div>
     <button type="submit">Se connecter</button>
     <p id="login-error" role="alert"></p>
   </form>

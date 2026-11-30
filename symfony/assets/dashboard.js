@@ -78,13 +78,23 @@ slideshowImage?.addEventListener('error', () => {
 const loginForm = document.querySelector('#dashboard-login');
 if (loginForm) {
   const usernameInput = document.querySelector('#username');
+  const trustDeviceInput = document.querySelector('#trust-device');
+  const deviceNameField = document.querySelector('#device-name-field');
+  const deviceNameInput = document.querySelector('#device-name');
   const rememberedUsername = localStorage.getItem('dashboard:username');
   if (rememberedUsername) usernameInput.value = rememberedUsername;
+  trustDeviceInput?.addEventListener('change', () => {
+    if (deviceNameField) {
+      deviceNameField.hidden = !trustDeviceInput.checked;
+    }
+  });
   loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const username = usernameInput.value.trim() || 'tablet';
     localStorage.setItem('dashboard:username', username);
     const password = document.querySelector('#password').value;
+    const trustDevice = Boolean(trustDeviceInput?.checked);
+    const deviceName = deviceNameInput?.value.trim() ?? '';
     const error = document.querySelector('#login-error');
     error.textContent = '';
     try {
@@ -92,7 +102,7 @@ if (loginForm) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, trustDevice, deviceName }),
       });
       if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.');
       if (!response.ok) throw new Error('Impossible de se connecter au serveur.');

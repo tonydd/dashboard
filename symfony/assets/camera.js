@@ -273,7 +273,7 @@ function initCameraPublisher() {
         setWsState('off', 'déconnecté');
         logClientFailure('Camera publisher connect', error);
         if (error instanceof Error && error.message.includes('Session expirée')) {
-          window.location.replace(node ? '/camera-node' : '/tablet');
+          window.location.reload();
           sessionExpired = true;
 
           return;
@@ -555,7 +555,7 @@ function initCameraViewer() {
         logClientFailure('Camera viewer connect', error);
         socketState = 'closed';
         if (error instanceof Error && error.message.includes('Session expirée')) {
-          window.location.replace('/');
+          window.location.reload();
           stopped = true;
 
           return;

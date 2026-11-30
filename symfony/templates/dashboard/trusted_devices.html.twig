@@ -1,0 +1,66 @@
+{% extends 'base.html.twig' %}
+{% block title %}Appareils de confiance{% endblock %}
+{% block body %}
+<main class="tablet-background-page">
+  <header class="status-header">
+    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+    <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
+    <h1>Appareils de confiance</h1>
+  </header>
+
+  <section class="widget background-current">
+    <h2>Cet appareil</h2>
+    {% if currentDeviceId is not null %}
+      <p>Cet appareil est déjà enregistré comme appareil de confiance (il reste connecté même après expiration de la session).</p>
+    {% else %}
+      <form method="post" class="background-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token('trusted_devices') }}">
+        <input type="hidden" name="action" value="trust">
+        <label>
+          Nom de l’appareil
+          <input type="text" name="name" placeholder="Ex. Tablette cuisine" maxlength="80" autocomplete="off">
+        </label>
+        <button type="submit">Faire confiance à cet appareil</button>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="widget background-current">
+    <h2>Appareils enregistrés ({{ devices|length }})</h2>
+    {% if devices is empty %}
+      <p>Aucun appareil de confiance enregistré.</p>
+    {% else %}
+      <ul class="trusted-devices-list">
+        {% for device in devices %}
+          <li class="trusted-device-item">
+            <div class="trusted-device-meta">
+              <strong>
+                {{ device.name }}
+                {% if device.id == currentDeviceId %}
+                  <span class="trusted-device-badge">cet appareil</span>
+                {% endif %}
+              </strong>
+              <span class="status-detail">
+                Compte : {{ device.username }}
+                · Ajouté : {{ device.createdAt|date('d/m/Y H:i') }}
+                {% if device.lastUsedAt %}
+                  · Dernier accès : {{ device.lastUsedAt|date('d/m/Y H:i') }}
+                {% endif %}
+              </span>
+              {% if device.userAgent %}
+                <span class="status-detail">{{ device.userAgent }}</span>
+              {% endif %}
+            </div>
+            <form method="post" class="background-clear-form">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token('trusted_devices') }}">
+              <input type="hidden" name="action" value="revoke">
+              <input type="hidden" name="id" value="{{ device.id }}">
+              <button type="submit">Révoquer</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

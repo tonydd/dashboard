@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 
+use App\Service\TrustedDeviceService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -28,10 +29,17 @@ class AuthenticationController extends AbstractController
 
     #[Route('/api/logout', name: 'api_logout', methods: ['POST'])]
     #[IsCsrfTokenValid('api', tokenKey: 'X-CSRF-Token', tokenSource: IsCsrfTokenValid::SOURCE_HEADER)]
-    public function logout(Request $request): JsonResponse
+    public function logout(Request $request, TrustedDeviceService $trustedDevices): JsonResponse
     {
+        $response = new JsonResponse(null, JsonResponse::HTTP_NO_CONTENT);
+        $rawToken = (string) $request->cookies->get(TrustedDeviceService::COOKIE_NAME, '');
+        if ($rawToken !== '') {
+            $trustedDevices->revokeByToken($rawToken);
+            $response->headers->setCookie($trustedDevices->createClearCookie());
+        }
+
         $request->getSession()->invalidate();
 
-        return new JsonResponse(null, JsonResponse::HTTP_NO_CONTENT);
+        return $response;
     }
 }
