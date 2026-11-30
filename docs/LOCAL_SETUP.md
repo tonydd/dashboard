@@ -45,14 +45,20 @@ Symfony sert directement le dashboard sur `http://localhost:8000/tablet` et `htt
 
 ## Base de données
 
-La configuration Symfony locale doit utiliser le nom d’hôte Docker `db`, pas `127.0.0.1`.
-Avec les valeurs Docker par défaut :
+Compose injecte dans le conteneur PHP une `DATABASE_URL` vers le service MySQL `db`; elle suit `MYSQL_ROOT_PASSWORD` et `MYSQL_DATABASE` du `.env` racine. PHPUnit utilise la suffixe `_test` configuré par Doctrine, donc sa base est `${MYSQL_DATABASE}_test`.
 
 ```dotenv
 DATABASE_URL="mysql://root:root@db:3306/symfony?serverVersion=8.0.39&charset=utf8mb4"
 ```
 
-Cette URL doit être placée dans `symfony/.env.local`, qui est ignoré par Git. Pour un accès MySQL depuis l’hôte, utiliser `127.0.0.1:33061`.
+Pour initialiser la base de test puis lancer PHPUnit dans Docker :
+
+```sh
+docker compose exec php sh -c 'cd /var/www/html && php bin/console doctrine:database:create --if-not-exists --env=test && php bin/console doctrine:migrations:migrate --no-interaction --env=test'
+docker compose exec php sh -c 'cd /var/www/html && php bin/phpunit'
+```
+
+Pour lancer Symfony directement depuis l’hôte, définir `DATABASE_URL` dans `symfony/.env.local` avec l’adresse publiée, par exemple `mysql://root:root@127.0.0.1:33061/symfony?serverVersion=8.0.39&charset=utf8mb4`.
 
 Les paramètres MySQL et le dossier hôte des fonds d’écran peuvent être adaptés dans `.env` avec `BACKGROUND_HOST_PATH`. Docker utilise `./symfony/var/backgrounds` par défaut.
 
