@@ -16,4 +16,5 @@ enum KeyValueKey: string
     case DashboardSlideshowReturnSeconds = 'dashboard_slideshow_return_seconds';
     case TabletBackground = 'tablet_background';
     case MessengerHeartbeat = 'messenger_heartbeat';
+    case TrustedDevices = 'trusted_devices';
 }

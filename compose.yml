@@ -7,6 +7,7 @@ services:
     volumes:
       - ./symfony:/var/www/html
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:${BACKGROUND_PATH:-/srv/backgrounds}:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     working_dir: /var/www/html/public
     environment:
       BACKGROUND_PATH: ${BACKGROUND_PATH:-/srv/backgrounds}
@@ -21,7 +22,7 @@ services:
       OPENWEATHERMAP_LANG: "${OPENWEATHERMAP_LANG:-${VITE_OPENWEATHERMAP_LANG:-fr}}"
       FUEL_API_STATION_NAME: "${FUEL_API_STATION_NAME:-${VITE_FUEL_API_STATION_NAME:-}}"
       CAMERA_WS_URL: ${CAMERA_WS_URL:-ws://{host}:8081}
-    command: sh -c "cd /var/www/html && composer install --no-interaction --prefer-dist && php -S 0.0.0.0:80 -t public"
+    command: sh -c "cd /var/www/html && composer install --no-interaction --prefer-dist && /usr/local/bin/entrypoint.sh php -S 0.0.0.0:80 -t public"
     ports:
       - "8000:80"
     depends_on:

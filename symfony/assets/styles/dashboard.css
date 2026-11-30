@@ -40,10 +40,34 @@ body {
   background: var(--panel);
 }
 
-.login-card input,
+.login-card input:not([type='checkbox']),
 .login-card button {
   min-height: 48px;
   font-size: 18px;
+}
+
+.login-trust-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.login-trust-toggle input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.login-device-name {
+  display: grid;
+  gap: 8px;
+}
+
+.login-device-name[hidden] {
+  display: none;
 }
 
 .login-card button {
@@ -781,6 +805,7 @@ dialog::backdrop {
 }
 
 .background-form input[type='url'],
+.background-form input[type='text'],
 .background-form input[type='file'] {
   min-height: 44px;
   padding: 8px 12px;
@@ -816,4 +841,383 @@ dialog::backdrop {
   color: var(--muted);
   font-weight: 400;
   justify-self: start;
+}
+
+/* Water-heater admin screen */
+
+.water-heater-page {
+  display: grid;
+  gap: 18px;
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: 24px 16px;
+  justify-items: stretch;
+}
+
+.water-heater-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.water-heater-header h1 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.water-heater-header a {
+  color: var(--accent-cool);
+}
+
+.water-heater-page .widget {
+  padding: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.water-heater-page .widget h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.thermor-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.thermor-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.thermor-facts dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.thermor-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.thermor-result {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.thermor-result[data-thermor-result-state='error'] {
+  background: #4b2326;
+  color: #f6c9cd;
+}
+
+.thermor-result[data-thermor-result-state='success'] {
+  background: #1f3a33;
+  color: #bfe8db;
+}
+
+.water-heater-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.action-bar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.action-bar input,
+.action-bar select {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: #17232d;
+  color: inherit;
+  font-size: 15px;
+}
+
+.action-bar button {
+  min-height: 40px;
+  padding: 0 16px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #20170d;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.action-bar button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.thermor-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.thermor-table th,
+.thermor-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--panel-border);
+  text-align: left;
+}
+
+.thermor-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.schedule-day {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+}
+
+.schedule-day legend {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0 4px;
+}
+
+.schedule-periods {
+  display: grid;
+  gap: 6px;
+}
+
+.schedule-period {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-period input[type='time'] {
+  min-height: 38px;
+  padding: 4px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: #17232d;
+  color: inherit;
+  font-size: 15px;
+}
+
+.schedule-period button,
+.schedule-day [data-add-period] {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.schedule-day [data-add-period] {
+  justify-self: start;
+}
+
+form[data-thermor-schedule] > button[type='submit'] {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #20170d;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+form[data-thermor-schedule] > button[type='submit']:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.trusted-devices-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trusted-device-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.trusted-device-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.trusted-device-meta {
+  display: grid;
+  gap: 4px;
+}
+
+.trusted-device-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #20170d;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.status-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.status-range-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.status-range-tabs button {
+  padding: 6px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.status-range-tabs button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.status-history-card,
+.status-docker-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.status-history-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.status-history-summary strong {
+  color: var(--text);
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.history-grid {
+  stroke: var(--panel-border);
+  stroke-width: 1;
+}
+
+.history-axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.history-area {
+  fill: rgba(242, 179, 99, 0.16);
+}
+
+.history-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.docker-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.docker-stats-table th,
+.docker-stats-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--panel-border);
+  white-space: nowrap;
+}
+
+.docker-stats-table th {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.docker-stats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.docker-state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.docker-state.is-running {
+  background: rgba(126, 207, 146, 0.15);
+  color: #7ecf92;
+}
+
+.docker-state.is-stopped {
+  background: rgba(242, 139, 130, 0.15);
+  color: #f28b82;
 }

@@ -39,4 +39,18 @@ RUN echo "xdebug.mode=debug" >> /usr/local/etc/php/conf.d/xdebug.ini \
 # Installer Composer
 RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 
-WORKDIR /var/www/html
+# Install logrotate & cron (for daily metric rotation)
+RUN apt-get update && apt-get install -y logrotate cron && rm -rf /var/lib/apt/lists/*
+
+# Copy entrypoint script that starts cron then the PHP server
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+# Copy logrotate helper script
+COPY run-logrotate.sh /usr/local/bin/run-logrotate.sh
+RUN chmod +x /usr/local/bin/run-logrotate.sh
+
+# Configure cron to run logrotate daily at 3 am
+RUN echo "0 3 * * * www-data /usr/local/bin/run-logrotate.sh > /dev/null 2>&1" > /etc/cron.d/logrotate-dashboard \
+    && chmod 0644 /etc/cron.d/logrotate-dashboard \
+    && crontab -u www-data /etc/cron.d/logrotate-dashboard

@@ -5,6 +5,9 @@
   <header class="status-header">
     <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
     <a href="{{ path('tablet_background_settings') }}" class="status-return">Image de fond</a>
+    {% if is_granted('ROLE_ADMIN') %}
+      <a href="{{ path('trusted_devices') }}" class="status-return">Appareils de confiance</a>
+    {% endif %}
     <h1>Statut des services</h1>
     <span data-status-refreshed aria-live="polite"></span>
   </header>
@@ -44,6 +47,11 @@
       <strong data-status-value>—</strong>
       <span data-status-detail class="status-detail"></span>
     </article>
+    <article class="widget" data-status-card="cpuTemp">
+      <h2>Température CPU</h2>
+      <strong data-status-value>—</strong>
+      <span data-status-detail class="status-detail"></span>
+    </article>
     <article class="widget" data-status-card="memory">
       <h2>Mémoire</h2>
       <strong data-status-value>—</strong>
@@ -64,6 +72,26 @@
       <strong data-status-value>—</strong>
       <span data-status-detail class="status-detail"></span>
     </article>
+  </section>
+
+  <div class="status-section-header">
+    <h2 class="status-section-title">Température CPU (historique)</h2>
+    <div class="status-range-tabs" data-history-tabs>
+      <button type="button" data-history-days="1">24 h</button>
+      <button type="button" data-history-days="7" class="is-active">7 j</button>
+    </div>
+  </div>
+  <section class="widget status-history-card" data-status-history>
+    <div class="status-history-summary" data-history-summary></div>
+    <div class="status-history-chart" data-history-chart>Chargement de l’historique…</div>
+  </section>
+
+  <div class="status-section-header">
+    <h2 class="status-section-title">Conteneurs Docker</h2>
+    <span class="status-detail" data-docker-swap-total></span>
+  </div>
+  <section class="widget status-docker-card" data-docker-container-list>
+    Chargement des conteneurs…
   </section>
 </main>
 {% endblock %}

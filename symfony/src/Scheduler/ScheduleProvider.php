@@ -3,6 +3,7 @@
 namespace App\Scheduler;
 
 use App\Scheduler\Message\FuelMessage;
+use App\Scheduler\Message\ServerMetricsMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
 use App\Scheduler\Message\ThermorScheduleMessage;
@@ -22,6 +23,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::every(60, new SolarMessage()),
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
+            RecurringMessage::every(300, new ServerMetricsMessage()),
             RecurringMessage::every('12 hour', new WaterQualityMessage()),
         );
     }
