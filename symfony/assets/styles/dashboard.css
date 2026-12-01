@@ -271,7 +271,6 @@ body {
  * data-state (set server-side in Twig or client-side via setWidgetState()):
  *   ok      -> green border with two white highlights travelling around it
  *   alert   -> red border, same travelling animation
- *   standby -> static red border
  *   off     -> static grey border
  * Animated states replace the border with a rotating conic-gradient ring.
  * The spin speed is --state-duration (shorter = faster), so variable-state
@@ -293,10 +292,6 @@ body {
 }
 
 .widget[data-state='alert'] {
-  --state-border: var(--state-alert);
-}
-
-.widget[data-state='standby'] {
   --state-border: var(--state-alert);
 }
 

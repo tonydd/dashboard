@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Enum\KeyValueKey;
 use App\Exception\ThermorRateLimitedException;
 use App\Repository\KeyValueRepository;
+use App\Service\ThermorScheduleService;
 use App\Service\ThermorService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -20,13 +21,19 @@ class ThermorController extends AbstractController
     public function __construct(
         private readonly ThermorService $thermorService,
         private readonly string $thermorApiToken,
+        private readonly ThermorScheduleService $scheduleService,
     ) {
     }
 
     #[Route('', methods: ['GET'])]
     public function __invoke(KeyValueRepository $keyValueRepository): JsonResponse
     {
-        return $this->json($keyValueRepository->getValue(KeyValueKey::Thermor) ?? []);
+        $data = $keyValueRepository->getValue(KeyValueKey::Thermor) ?? [];
+        if (is_array($data) && !empty($data['absenceMode'])) {
+            $data['nextHeatingSlot'] = $this->scheduleService->nextOffPeakLabel();
+        }
+
+        return $this->json($data);
     }
 
     #[Route('/absence-mode', methods: ['POST'])]

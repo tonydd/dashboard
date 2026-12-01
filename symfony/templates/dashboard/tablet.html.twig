@@ -52,13 +52,15 @@
       class="widget"
       data-widget="thermor"
       {% if thermor.available40Degrees is defined %}
-        data-state="{{ thermor.absenceMode ? 'off' : (thermor.heatingState ? 'alert' : 'standby') }}"
+        {% set thermorState = thermor.absenceMode ? 'off' : (thermor.heatingState ? 'alert' : null) %}
+        {% if thermorState %}data-state="{{ thermorState }}"{% endif %}
       {% endif %}
     >
       <h2>Chauffe-eau</h2>
       {% if thermor.available40Degrees is defined %}
         <strong>{{ ((thermor.available40Degrees * 100) / 200)|round(0) }} %</strong>
         {% if thermor.heatingState %}<span data-thermor-heating>En chauffe</span>{% endif %}
+        <span data-thermor-absence{% if not thermor.absenceMode %} hidden{% endif %}>Inactif{% if thermor.nextHeatingSlot|default %} · prochaine chauffe {{ thermor.nextHeatingSlot }}{% endif %}</span>
       {% else %}<strong>—</strong>{% endif %}
     </article>
     <article class="widget" data-widget="heating"{% if heating.heatingRooms is defined and heating.heatingRooms > 0 %} data-state="alert"{% endif %}>

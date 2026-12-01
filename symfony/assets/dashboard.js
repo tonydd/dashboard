@@ -447,7 +447,7 @@ if (tablet) {
       }
       container.appendChild(row);
     });
-    setWidgetState('heating', heatingRooms > 0 ? 'alert' : 'standby');
+    setWidgetState('heating', heatingRooms > 0 ? 'alert' : null);
     clearWidgetError('[data-widget="heating"]');
   };
   const heatingSource = new EventSource('/api/heating/stream');
@@ -467,7 +467,14 @@ if (tablet) {
     const widget = document.querySelector('[data-widget="thermor"]');
     if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
     widget.querySelector('strong').textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
-    setWidgetState('thermor', data.absenceMode ? 'off' : (data.heatingState ? 'alert' : 'standby'));
+    setWidgetState('thermor', data.absenceMode ? 'off' : (data.heatingState ? 'alert' : null));
+    const absenceLabel = widget.querySelector('[data-thermor-absence]');
+    if (absenceLabel) {
+      absenceLabel.hidden = !data.absenceMode;
+      absenceLabel.textContent = data.nextHeatingSlot
+        ? `Inactif · prochaine chauffe ${data.nextHeatingSlot}`
+        : 'Inactif';
+    }
     const heatingLabel = widget.querySelector('[data-thermor-heating]');
     if (data.heatingState && !heatingLabel) {
       const label = document.createElement('span');
