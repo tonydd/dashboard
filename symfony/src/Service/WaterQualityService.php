@@ -25,7 +25,8 @@ final readonly class WaterQualityService
         $this->keyValueRepository->setValue(KeyValueKey::WaterQuality, $waterQuality);
     }
 
-    private function evaluateWaterQuality($data) {
+    private function evaluateWaterQuality(array $data): array
+    {
         $weights = [
             'bacteria' => 0.4,
             'chemistry' => 0.35,
@@ -76,14 +77,10 @@ final readonly class WaterQualityService
             }
         }
 
-        function average($scores) {
-            return count($scores) ? array_sum($scores) / count($scores) : 10;
-        }
-
         $finalScore = (
-            average($categories['bacteria']) * $weights['bacteria'] +
-            average($categories['chemistry']) * $weights['chemistry'] +
-            average($categories['sensory']) * $weights['sensory']
+            self::average($categories['bacteria']) * $weights['bacteria'] +
+            self::average($categories['chemistry']) * $weights['chemistry'] +
+            self::average($categories['sensory']) * $weights['sensory']
         );
 
         $status = $finalScore >= 9 ? "Excellente qualité" :
@@ -91,6 +88,33 @@ final readonly class WaterQualityService
                 ($finalScore >= 5 ? "Qualité moyenne" :
                     ($finalScore >= 3 ? "Qualité médiocre" : "Eau non conforme")));
 
-        return ["score" => round($finalScore, 1), "status" => $status];
+        $samples = $data['data'] ?? [];
+        $oldestSample = null;
+        foreach ($samples as $sample) {
+            $date = $sample['date_prelevement'] ?? null;
+            if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T.*)?$/', $date)) {
+                $oldestSample = null;
+                break;
+            }
+            $day = substr($date, 0, 10);
+            $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, new \DateTimeZone('UTC'));
+            if ($parsed === false || $parsed->format('Y-m-d') !== $day) {
+                $oldestSample = null;
+                break;
+            }
+            if ($oldestSample === null || $day < $oldestSample) {
+                $oldestSample = $day;
+            }
+        }
+
+        return ["score" => round($finalScore, 1), "status" => $status, "sampleCount" => count($samples), "oldestSampleAt" => $oldestSample];
+    }
+
+    /**
+     * @param list<int> $scores
+     */
+    private static function average(array $scores): float
+    {
+        return $scores === [] ? 10.0 : array_sum($scores) / count($scores);
     }
 }

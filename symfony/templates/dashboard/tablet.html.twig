@@ -26,29 +26,59 @@
     </button>
   </section>
 
-  <button
-    class="weather widget"
-    type="button"
-    data-widget="weather"
-    aria-live="polite"
-    aria-haspopup="dialog"
-    aria-controls="weather-dialog"
-  >
-    <strong>Météo : chargement…</strong>
-  </button>
-
-  <section class="status-grid">
-    <article class="widget" data-widget="solar">
+  <section class="status-grid" aria-label="Statuts">
+    <button
+      class="widget weather"
+      type="button"
+      data-widget="weather"
+      aria-live="polite"
+      aria-haspopup="dialog"
+      aria-controls="weather-dialog"
+    >
+      <h2>Météo</h2>
+      <div class="weather-current" data-weather-current>
+        <span>Chargement…</span>
+      </div>
+    </button>
+    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok"{% endif %}>
       <h2>Solaire</h2>
-      {% if solar.production is defined %}
-        <strong>{{ solar.production / 100 }} W</strong>
+      {% if solar.available is defined and solar.available == false %}
+        <strong>Indisponible</strong>
+      {% elseif solar.production is defined and solar.production is not null %}
+        <strong>{{ solar.production }} W</strong>
       {% else %}<strong>—</strong>{% endif %}
     </article>
-    <article class="widget" data-widget="thermor">
+    <article
+      class="widget"
+      data-widget="thermor"
+      {% if thermor.available40Degrees is defined %}
+        {% set thermorState = thermor.absenceMode ? 'off' : (thermor.heatingState ? 'alert' : null) %}
+        {% if thermorState %}data-state="{{ thermorState }}"{% endif %}
+      {% endif %}
+    >
       <h2>Chauffe-eau</h2>
       {% if thermor.available40Degrees is defined %}
         <strong>{{ ((thermor.available40Degrees * 100) / 200)|round(0) }} %</strong>
-        {% if thermor.heatingState %}<span>En chauffe</span>{% endif %}
+        {% if thermor.heatingState %}<span data-thermor-heating>En chauffe</span>{% endif %}
+        <span data-thermor-absence{% if not thermor.absenceMode %} hidden{% endif %}>Inactif{% if thermor.nextHeatingSlot|default %} · prochaine chauffe {{ thermor.nextHeatingSlot }}{% endif %}</span>
+      {% else %}<strong>—</strong>{% endif %}
+    </article>
+    <article class="widget" data-widget="heating"{% if heating.heatingRooms is defined and heating.heatingRooms > 0 %} data-state="alert"{% endif %}>
+      <h2>Chauffage</h2>
+      {% if heating.rooms is defined and heating.rooms|length > 0 %}
+        <div data-heating-rooms>
+          {% for room in heating.rooms %}
+            <div class="heating-row">
+              <span>{{ room.name }}</span>
+              <strong>
+                {{ room.temperature|default(null) is not null ? (room.temperature|round(1)) ~ ' °C' : '—' }}
+                {% if room.setpoint|default(null) is not null %}<em>→ {{ room.setpoint|round(1) }} °C</em>{% endif %}
+              </strong>
+              {% if room.humidity|default(null) is not null %}<span class="heating-humidity">{{ room.humidity|round(0) }} %</span>{% endif %}
+              {% if room.heating|default(false) %}<span class="heating-active" data-heating-active>En chauffe</span>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
       {% else %}<strong>—</strong>{% endif %}
     </article>
     <article class="widget" data-widget="water-quality">
@@ -68,9 +98,22 @@
         {% endfor %}
       {% endif %}
     </article>
+    <article class="widget local-widget" data-widget="waste" aria-live="polite">
+      <h2>Déchets · Soultz</h2>
+      <div data-waste-list>Chargement…</div>
+      <small>SMICTOM · sortir la veille</small>
+    </article>
+    <article class="widget local-widget" data-widget="trains" aria-live="polite">
+      <h2>Trains · Soultz</h2>
+      <div data-trains-list>Chargement…</div>
+      <small data-trains-status>Train Nomade · SNCF</small>
+    </article>
     <article class="widget" data-widget="news" aria-live="polite">
       <h2>Actus SSF</h2>
-      <span>Chargement des actualités…</span>
+      <div class="news-carousel" data-news-carousel>
+        <a href="#" data-news-article data-news-title>Chargement des actualités…</a>
+      </div>
+      <div class="news-dots" data-news-dots hidden></div>
     </article>
   </section>
 

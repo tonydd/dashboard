@@ -1,13 +1,21 @@
 :root {
   color-scheme: dark;
-  font-family: Arial, sans-serif;
-  background: #101820;
+  font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: #0d141b;
   color: #f4f0e9;
   --panel: #233542;
   --panel-border: #405563;
   --accent: #f2b36f;
   --accent-cool: #93d6c6;
   --muted: #b6c4ca;
+  /* Glass widgets (tablet page) */
+  --glass-bg: rgb(13 22 30 / 55%);
+  --glass-border: rgb(255 255 255 / 12%);
+  /* Generic widget state borders */
+  --state-go: #3ddc84;
+  --state-alert: #ff5a5a;
+  --state-off: #64757f;
+  --widget-border-width: 5px;
 }
 
 * {
@@ -40,10 +48,34 @@ body {
   background: var(--panel);
 }
 
-.login-card input,
+.login-card input:not([type='checkbox']),
 .login-card button {
   min-height: 48px;
   font-size: 18px;
+}
+
+.login-trust-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.login-trust-toggle input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.login-device-name {
+  display: grid;
+  gap: 8px;
+}
+
+.login-device-name[hidden] {
+  display: none;
 }
 
 .login-card button {
@@ -57,14 +89,16 @@ body {
 
 .tablet-page {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr) minmax(0, 1.3fr);
+  /* Clock, timers, status widgets, fuel + news: the weather is part of the
+   * status grid since the six-column layout. */
+  grid-template-rows: minmax(0, 0.65fr) auto minmax(0, 1.75fr) minmax(0, 1.1fr);
   gap: 14px;
   width: min(1280px, 100vw, 160vh);
   height: min(800px, 100vh, 62.5vw);
   aspect-ratio: 8 / 5;
   padding: 22px;
   overflow: hidden;
-  background: #17232d;
+  background: radial-gradient(120% 120% at 80% 0%, #1e3542 0%, #0d141b 65%);
   background-size: cover;
   background-position: center;
 }
@@ -85,13 +119,16 @@ body {
   color: var(--muted);
   font-size: clamp(18px, 2.2vw, 28px);
   letter-spacing: 0.03em;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 70%);
 }
 
 .clock-time {
   color: var(--accent);
   font-size: clamp(42px, 5.2vw, 68px);
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 18px rgb(0 0 0 / 70%);
 }
 
 .timers {
@@ -104,12 +141,15 @@ body {
   min-width: 180px;
   min-height: 76px;
   padding: 10px 24px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: #2b414e;
+  border: var(--widget-border-width) solid var(--glass-border);
+  border-radius: 16px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
   color: #f4f0e9;
   cursor: pointer;
   font-size: 20px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
 }
 
 .timer strong {
@@ -126,35 +166,233 @@ body {
   letter-spacing: 0.08em;
 }
 
-.status-grid {
+/* Scoped to .tablet-page: the /status page reuses .status-grid with its own
+ * auto-fit columns declared further down this file. */
+.tablet-page .status-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Six columns: three widgets per row, the heating widget spans two rows
+   * worth of columns so every room fits on a single line. */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
   min-height: 0;
+}
+
+.tablet-page .status-grid [data-widget='weather'],
+.tablet-page .status-grid [data-widget='solar'],
+.tablet-page .status-grid [data-widget='thermor'],
+.tablet-page .status-grid [data-widget='water-quality'] {
+  grid-column: span 2;
+}
+
+.tablet-page .status-grid [data-widget='heating'] {
+  grid-column: span 4;
+  /* Top-aligned with bottom clipping: the room list must never push the
+   * widget title out of view (the status widgets default to centered
+   * content, which scrolls the heading away when the list overflows). */
+  justify-content: flex-start;
+  overflow: hidden;
+  /* Tighter padding so three room rows + title always fit the row. */
+  padding: 10px 16px;
+  gap: 4px;
+}
+
+/* The room list absorbs height changes (stream error banner, extra rooms):
+ * it clips itself instead of pushing the title or the error out of sight. */
+.tablet-page .status-grid [data-widget='heating'] [data-heating-rooms] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .fuel-news {
   display: grid;
-  grid-template-columns: 1fr 2fr;
+  grid-template-columns: 1fr 1.15fr 1.4fr 1.45fr;
   gap: 14px;
   min-height: 0;
 }
 
+.local-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.local-widget h2 {
+  margin-bottom: 4px;
+}
+
+.local-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 15px;
+}
+
+.local-row strong {
+  color: var(--accent-cool);
+  white-space: nowrap;
+}
+
+.local-widget small {
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.local-widget [data-trains-status][data-stale='true'] {
+  color: #ffcb82;
+}
+
 .widget {
+  position: relative;
   min-width: 0;
   padding: 16px 18px;
   overflow: auto;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: 0 5px 14px rgb(0 0 0 / 14%);
+  border: var(--widget-border-width) solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
 }
 
-.widget h2 {
+/* Browsers without backdrop-filter get a more opaque glass so the
+   background photo never hurts text readability. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .widget,
+  .timer {
+    background: rgb(13 22 30 / 88%);
+  }
+}
+
+/*
+ * Generic widget state borders. A widget advertises its state through
+ * data-state (set server-side in Twig or client-side via setWidgetState()):
+ *   ok      -> green border with two white highlights travelling around it
+ *   alert   -> red border, same travelling animation
+ *   off     -> static grey border
+ * Animated states replace the border with a rotating conic-gradient ring.
+ * The spin speed is --state-duration (shorter = faster), so variable-state
+ * widgets can drive it from their data; widgets that don't set it get the
+ * default fixed speed.
+ */
+@property --state-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.widget[data-state] {
+  border-color: var(--state-border);
+}
+
+.widget[data-state='ok'] {
+  --state-border: var(--state-go);
+}
+
+.widget[data-state='alert'] {
+  --state-border: var(--state-alert);
+}
+
+.widget[data-state='notification'] {
+  --state-border: #b66cff;
+}
+
+.widget[data-state='off'] {
+  --state-border: var(--state-off);
+}
+
+.widget[data-state='ok'],
+.widget[data-state='alert'] {
+  border-color: transparent;
+}
+
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .widget[data-state='notification'] {
+    border-color: transparent;
+  }
+
+  .widget[data-state='ok']::after,
+  .widget[data-state='alert']::after,
+  .widget[data-state='notification']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: var(--widget-border-width);
+    background: conic-gradient(
+      from var(--state-angle),
+      var(--state-border) 0deg,
+      #fff 35deg,
+      var(--state-border) 85deg,
+      var(--state-border) 180deg,
+      #fff 215deg,
+      var(--state-border) 265deg
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: state-border-spin var(--state-duration, 4s) linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes state-border-spin {
+  to {
+    --state-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget[data-state='ok']::after,
+  .widget[data-state='alert']::after,
+  .widget[data-state='notification']::after {
+    animation: none;
+  }
+}
+
+.notification-overlays {
+  position: fixed;
+  z-index: 1000;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  display: grid;
+  gap: 10px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+
+.notification-overlay {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  background: rgb(13 22 30 / 95%);
+}
+
+.notification-overlay strong {
+  font-size: 1.1em;
+}
+
+.tablet-page .widget h2 {
   margin: 0 0 10px;
-  color: var(--accent);
-  font-size: 17px;
-  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .status-grid .widget {
@@ -170,6 +408,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.status-grid .widget span {
+  color: var(--muted);
+  font-size: clamp(14px, 1.4vw, 18px);
+}
+
+.status-grid .widget [data-thermor-heating] {
+  color: var(--state-alert);
+}
+
 .weather {
   display: flex;
   align-items: center;
@@ -177,16 +424,29 @@ body {
   gap: 20px;
   min-height: 58px;
   width: 100%;
-  border: 1px solid var(--panel-border);
   font: inherit;
   color: var(--muted);
   text-align: center;
   cursor: pointer;
 }
 
-.weather strong {
+.weather-current {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.weather-current strong {
   color: var(--accent-cool);
-  font-size: 28px;
+  font-size: clamp(24px, 3vw, 36px);
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-current span {
+  color: var(--muted);
+  font-size: clamp(14px, 1.4vw, 18px);
 }
 
 .fuel-row {
@@ -194,11 +454,64 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 7px 0;
-  border-bottom: 1px solid #405563;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
 }
 
 .fuel-row strong {
   color: var(--accent-cool);
+}
+
+.heating-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+}
+
+.heating-row:last-child {
+  border-bottom: none;
+}
+
+/* Room rows stay compact: without this the status-grid strong size
+ * (up to 36px) makes three rooms overflow the widget. */
+.status-grid [data-widget='heating'] strong {
+  font-size: clamp(15px, 1.6vw, 21px);
+}
+
+.status-grid [data-widget='heating'] h2 {
+  margin-bottom: 2px;
+}
+
+.heating-row span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heating-row strong {
+  color: var(--accent-cool);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.heating-row em {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 0.75em;
+}
+
+.heating-row .heating-active {
+  color: var(--state-alert);
+  font-size: clamp(12px, 1.1vw, 14px);
+  white-space: nowrap;
+}
+
+.heating-row .heating-humidity {
+  color: var(--muted);
+  font-size: clamp(12px, 1.1vw, 14px);
+  white-space: nowrap;
 }
 
 .widget a {
@@ -206,6 +519,47 @@ body {
   padding: 7px 0;
   color: #d7eee8;
   text-decoration-color: #709b90;
+}
+
+/* News carousel: all slides share the same grid cell so the widget keeps a
+ * stable height while only the active one is visible and clickable. */
+.news-carousel {
+  display: grid;
+  min-height: 3.2em;
+  align-items: center;
+}
+
+.news-carousel > a {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.news-carousel > a.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.news-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.news-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 25%);
+  cursor: pointer;
+}
+
+.news-dot.active {
+  background: var(--accent-cool);
 }
 
 .widget-error {
@@ -444,12 +798,23 @@ dialog::backdrop {
 
 @media (max-width: 700px), (orientation: portrait) {
   .tablet-page {
-    grid-template-rows: auto auto auto auto auto;
+    grid-template-rows: auto auto auto auto;
     overflow: auto;
   }
 
-  .status-grid {
+  .tablet-page .status-grid {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .tablet-page .status-grid [data-widget='weather'],
+  .tablet-page .status-grid [data-widget='solar'],
+  .tablet-page .status-grid [data-widget='thermor'],
+  .tablet-page .status-grid [data-widget='water-quality'] {
+    grid-column: auto;
+  }
+
+  .tablet-page .status-grid [data-widget='heating'] {
+    grid-column: 1 / -1;
   }
 
   .fuel-news {
@@ -743,6 +1108,11 @@ dialog::backdrop {
   background: var(--panel);
 }
 
+.notification-detail-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .background-current h2,
 .background-form h2 {
   margin: 0;
@@ -781,6 +1151,7 @@ dialog::backdrop {
 }
 
 .background-form input[type='url'],
+.background-form input[type='text'],
 .background-form input[type='file'] {
   min-height: 44px;
   padding: 8px 12px;
@@ -789,6 +1160,36 @@ dialog::backdrop {
   background: #17232d;
   color: inherit;
   font-size: 16px;
+}
+
+.reminder-form textarea,
+.reminder-form select,
+.reminder-form input[type='datetime-local'],
+.reminder-form input[type='number'],
+.reminder-form input[type='time'] {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: #17232d;
+  color: inherit;
+  font-size: 16px;
+}
+
+.reminder-form fieldset,
+.reminder-form [data-guided] {
+  display: grid;
+  gap: 10px;
+}
+
+.reminder-form fieldset label {
+  display: flex;
+  align-items: center;
+}
+
+.reminder-form [hidden] {
+  display: none;
 }
 
 .background-hint {
@@ -1033,4 +1434,166 @@ form[data-thermor-schedule] > button[type='submit'] {
 form[data-thermor-schedule] > button[type='submit']:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.trusted-devices-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trusted-device-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.trusted-device-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.trusted-device-meta {
+  display: grid;
+  gap: 4px;
+}
+
+.trusted-device-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #20170d;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.status-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.status-range-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.status-range-tabs button {
+  padding: 6px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.status-range-tabs button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.status-history-card,
+.status-docker-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.status-history-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.status-history-summary strong {
+  color: var(--text);
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.history-grid {
+  stroke: var(--panel-border);
+  stroke-width: 1;
+}
+
+.history-axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.history-area {
+  fill: rgba(242, 179, 99, 0.16);
+}
+
+.history-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.docker-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.docker-stats-table th,
+.docker-stats-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--panel-border);
+  white-space: nowrap;
+}
+
+.docker-stats-table th {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.docker-stats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.docker-state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.docker-state.is-running {
+  background: rgba(126, 207, 146, 0.15);
+  color: #7ecf92;
+}
+
+.docker-state.is-stopped {
+  background: rgba(242, 139, 130, 0.15);
+  color: #f28b82;
 }

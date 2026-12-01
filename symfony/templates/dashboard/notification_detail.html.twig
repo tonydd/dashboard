@@ -1,0 +1,14 @@
+{% extends 'base.html.twig' %}
+{% block title %}Détail de la notification{% endblock %}
+{% block body %}
+<main class="tablet-background-page" data-notification-detail>
+  <header class="status-header">
+    <h1>Détail de la notification</h1>
+  </header>
+  <section class="widget background-current">
+    <h2 data-notification-title>Notification indisponible</h2>
+    <p class="notification-detail-message" data-notification-message>Ouvrez une notification pour afficher son contenu.</p>
+    <a class="status-return" data-notification-link href="/tablet">Ouvrir le tableau de bord</a>
+  </section>
+</main>
+{% endblock %}

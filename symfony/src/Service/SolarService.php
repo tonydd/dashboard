@@ -3,6 +3,7 @@
 namespace App\Service;
 
 use App\Entity\SolarStat;
+use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Repository\SolarStatRepository;
 use Doctrine\ORM\EntityManagerInterface;
@@ -59,22 +60,7 @@ final readonly class SolarService
                     return;
                 }
 
-                $solarStat = $this->solarStatRepository->findLast();
-                if ($solarStat && $solarStat->getProduction() === $production) {
-                    $solarStat->setTs(new \DateTime());
-                } else {
-                    $solarStat = new SolarStat();
-                    $solarStat->setProduction($production);
-                    $solarStat->setTs(new \DateTime());
-                    $this->entityManager->persist($solarStat);
-                }
-                $this->entityManager->flush();
-
-                $this->keyValueRepository->setValue(
-                    SolarStat::currentValueKey(),
-                    $this->serializer->normalize($solarStat),
-                );
-
+                $this->recordProduction($production);
             } else {
                 $this->logger->error('Cannot retrieve device data');
             }
@@ -199,7 +185,53 @@ final readonly class SolarService
         12 => ['sunrise' => ['hour' => 8, 'minute' => 30], 'sunset' => ['hour' => 16, 'minute' => 30]],
     ];
 
-    private function isSolarProductionPeriod(): bool
+    /**
+     * Persists a production measure (W, AC output) and refreshes the current
+     * value used by the dashboard. Shared by the cloud fallback and the
+     * local collector push.
+     */
+    public function recordProduction(float $production): void
+    {
+        $solarStat = $this->solarStatRepository->findLast();
+        if ($solarStat && $solarStat->getProduction() === $production) {
+            $solarStat->setTs(new \DateTime());
+        } else {
+            $solarStat = new SolarStat();
+            $solarStat->setProduction($production);
+            $solarStat->setTs(new \DateTime());
+            $this->entityManager->persist($solarStat);
+        }
+        $this->entityManager->flush();
+
+        $this->keyValueRepository->setValue(
+            SolarStat::currentValueKey(),
+            $this->serializer->normalize($solarStat),
+        );
+    }
+
+    public function recordCurrentProduction(float $production): void
+    {
+        $this->keyValueRepository->setValue(KeyValueKey::Solar, [
+            'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
+            'production' => $production,
+        ]);
+    }
+
+    public function markUnavailable(): void
+    {
+        $current = $this->keyValueRepository->getValue(KeyValueKey::Solar);
+        if (is_array($current) && ($current['available'] ?? null) === false) {
+            return;
+        }
+
+        $this->keyValueRepository->setValue(KeyValueKey::Solar, [
+            'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
+            'production' => null,
+            'available' => false,
+        ]);
+    }
+
+    public function isSolarProductionPeriod(): bool
     {
         $date = new \DateTime();
         $hour = (int) $date->format('G');

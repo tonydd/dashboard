@@ -42,6 +42,41 @@ final readonly class ThermorScheduleService
         return false;
     }
 
+    /**
+     * Human label ("aujourd'hui 02:00", "demain 00:00", "jeudi 00:00") of the
+     * next off-peak period start strictly after $now, or null when none.
+     */
+    public function nextOffPeakLabel(?\DateTimeImmutable $now = null): ?string
+    {
+        $timeZone = new \DateTimeZone($this->appTimezone);
+        $now = ($now ?? new \DateTimeImmutable('now', $timeZone))->setTimezone($timeZone);
+        $days = $this->getSchedule()['days'];
+        $currentMinute = ((int) $now->format('G') * 60) + (int) $now->format('i');
+        $names = [1 => 'lundi', 2 => 'mardi', 3 => 'mercredi', 4 => 'jeudi', 5 => 'vendredi', 6 => 'samedi', 7 => 'dimanche'];
+
+        for ($offset = 0; $offset <= 7; ++$offset) {
+            $date = $now->modify(sprintf('+%d days', $offset));
+            $dayNumber = (int) $date->format('N');
+            $starts = array_map(fn (array $period): int => $this->timeToMinutes($period['start']), $days[self::DAYS[$dayNumber]]);
+            sort($starts);
+            foreach ($starts as $start) {
+                if ($offset === 0 && $start <= $currentMinute) {
+                    continue;
+                }
+                $time = sprintf('%02d:%02d', intdiv($start, 60), $start % 60);
+                $day = match ($offset) {
+                    0 => "aujourd'hui",
+                    1 => 'demain',
+                    default => $names[$dayNumber],
+                };
+
+                return $day.' '.$time;
+            }
+        }
+
+        return null;
+    }
+
     public function hasOffPeakStateChanged(bool $isOffPeak): bool
     {
         $value = $this->keyValueRepository->getValue(KeyValueKey::ThermorScheduleState);

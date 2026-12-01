@@ -4,10 +4,23 @@
 # Put parameters here that don't need to change on each machine where the app is deployed
 # https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
 parameters:
+    valkeyUrlDefault: 'redis://127.0.0.1:6379'
+    valkeyUrl: '%env(default:valkeyUrlDefault:VALKEY_URL)%'
     solarClientId: '%env(string:SOLAR_CLIENT_ID)%'
     solarClientSecret: '%env(string:SOLAR_CLIENT_SECRET)%'
     solarDeviceId: '%env(string:SOLAR_DEVICE_ID)%'
     solarApiUrl: '%env(string:SOLAR_API_URL)%'
+    solarPushTokenDefault: ''
+    solarPushToken: '%env(string:default:solarPushTokenDefault:SOLAR_PUSH_TOKEN)%'
+    homePushTokenDefault: ''
+    homePushToken: '%env(string:default:homePushTokenDefault:HOME_PUSH_TOKEN)%'
+    vapidDefault: ''
+    vapidPublicKey: '%env(string:default:vapidDefault:VAPID_PUBLIC_KEY)%'
+    vapidPrivateKey: '%env(string:default:vapidDefault:VAPID_PRIVATE_KEY)%'
+    vapidSubject: '%env(string:default:vapidDefault:VAPID_SUBJECT)%'
+    # Cloud Tuya polling fallback; the local collector push replaces it.
+    solarCloudEnabledDefault: true
+    solarCloudEnabled: '%env(bool:default:solarCloudEnabledDefault:SOLAR_CLOUD_ENABLED)%'
     atlanticTokenUrl: '%env(string:ATLANTIC_TOKEN_URL)%'
     atlanticTokenAuthorization: '%env(string:ATLANTIC_TOKEN_AUTHORIZATION)%'
     atlanticUsername: '%env(string:ATLANTIC_USERNAME)%'
@@ -18,6 +31,8 @@ parameters:
     overkizEndpointUrl: '%env(string:OVERKIZ_ENDPOINT_URL)%'
     overkizEndpointCommandUrl: '%env(string:OVERKIZ_ENDPOINT_COMMAND_URL)%'
     backgroundPath: '%env(string:BACKGROUND_PATH)%'
+    slideshowImageUrlDefault: 'https://dendrijver.duckdns.org/random-image/random'
+    slideshowImageUrl: '%env(default:slideshowImageUrlDefault:SLIDESHOW_IMAGE_URL)%'
     backgroundTokenDefault: ''
     backgroundTokenLegacy: '%env(default:backgroundTokenDefault:VITE_BACKGROUND_TOKEN)%'
     backgroundToken: '%env(default:backgroundTokenLegacy:BACKGROUND_TOKEN)%'
@@ -58,6 +73,9 @@ services:
             $solarClientSecret: '%solarClientSecret%'
             $solarDeviceId: '%solarDeviceId%'
             $solarApiUrl: '%solarApiUrl%'
+            $solarPushToken: '%solarPushToken%'
+            $solarCloudEnabled: '%solarCloudEnabled%'
+            $homePushToken: '%homePushToken%'
             $atlanticTokenUrl: '%atlanticTokenUrl%'
             $atlanticTokenAuthorization: '%atlanticTokenAuthorization%'
             $atlanticUsername: '%atlanticUsername%'
@@ -68,6 +86,7 @@ services:
             $overkizEndpointUrl: '%overkizEndpointUrl%'
             $overkizEndpointCommandUrl: '%overkizEndpointCommandUrl%'
             $backgroundPath: '%backgroundPath%'
+            $slideshowImageUrl: '%slideshowImageUrl%'
             $backgroundToken: '%backgroundToken%'
             $thermorApiToken: '%thermorApiToken%'
             $appTimezone: '%appTimezone%'
@@ -81,6 +100,9 @@ services:
             $cameraWsInternalHost: '%cameraWsInternalHost%'
             $cameraWsInternalPort: '%cameraWsInternalPort%'
             $appSecret: '%env(APP_SECRET)%'
+            $vapidPublicKey: '%vapidPublicKey%'
+            $vapidPrivateKey: '%vapidPrivateKey%'
+            $vapidSubject: '%vapidSubject%'
 
     # Automatically injects dependencies in your services.
     # Inject parameters as env variables
@@ -100,3 +122,38 @@ services:
     App\Utils\SearchSlugger:
         public: true
     Symfony\Component\String\Slugger\SluggerInterface: '@App\Utils\SearchSlugger'
+
+    App\Service\PushHttpClient:
+        arguments:
+            $transport: null
+
+    App\Service\ManualPushRateLimiter:
+        arguments:
+            $redis: '@app.valkey'
+
+    app.valkey:
+        class: Redis
+        factory: ['Symfony\Component\Cache\Adapter\RedisAdapter', 'createConnection']
+        arguments:
+            - '%valkeyUrl%'
+
+    Symfony\Component\HttpFoundation\Session\Storage\Handler\RedisSessionHandler:
+        arguments:
+            - '@app.valkey'
+            - { prefix: 'dashboard_session_' }
+# The SSE streams run long-lived loops in production; shrink their
+# lifetimes so the functional tests complete after a single event.
+when@test:
+    services:
+        App\Service\SolarStream:
+            autowire: true
+            arguments:
+                $pollSeconds: 0
+                $keepAliveSeconds: 1
+                $maxLifetimeSeconds: 0
+        App\Service\HeatingStream:
+            autowire: true
+            arguments:
+                $pollSeconds: 0
+                $keepAliveSeconds: 1
+                $maxLifetimeSeconds: 0

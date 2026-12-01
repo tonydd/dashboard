@@ -30,7 +30,12 @@ class ThermorController extends AbstractController
     #[Route('', methods: ['GET'])]
     public function __invoke(KeyValueRepository $keyValueRepository): JsonResponse
     {
-        return $this->json($keyValueRepository->getValue(KeyValueKey::Thermor) ?? []);
+        $data = $keyValueRepository->getValue(KeyValueKey::Thermor) ?? [];
+        if (is_array($data) && !empty($data['absenceMode'])) {
+            $data['nextHeatingSlot'] = $this->scheduleService->nextOffPeakLabel();
+        }
+
+        return $this->json($data);
     }
 
     #[Route('/absence-mode', methods: ['POST'])]

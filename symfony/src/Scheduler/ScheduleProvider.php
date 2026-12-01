@@ -3,10 +3,14 @@
 namespace App\Scheduler;
 
 use App\Scheduler\Message\FuelMessage;
+use App\Scheduler\Message\NotificationSweepMessage;
+use App\Scheduler\Message\ServerMetricsMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
 use App\Scheduler\Message\ThermorScheduleMessage;
+use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
+use App\Scheduler\Message\WeatherSnapshotMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule;
@@ -15,14 +19,31 @@ use Symfony\Component\Scheduler\ScheduleProviderInterface;
 #[AsSchedule]
 class ScheduleProvider implements ScheduleProviderInterface
 {
+    public function __construct(private readonly bool $solarCloudEnabled)
+    {
+    }
+
     public function getSchedule(): Schedule
     {
-        return (new Schedule())->add(
-            RecurringMessage::every(3600, new FuelMessage()),
-            RecurringMessage::every(60, new SolarMessage()),
+        $schedule = (new Schedule())->add(
+            // Cron triggers are wall-clock anchored; periodical triggers whose
+            // interval matches or exceeds the worker --time-limit=3600 never
+            // fire reliably across worker restarts (fuel silently stopped for
+            // days in production because of this).
+            RecurringMessage::cron('5 * * * *', new FuelMessage()),
+            RecurringMessage::cron('* * * * *', new NotificationSweepMessage()),
+            RecurringMessage::cron('*/15 * * * *', new WeatherSnapshotMessage()),
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
-            RecurringMessage::every('12 hour', new WaterQualityMessage()),
+            RecurringMessage::every(300, new ServerMetricsMessage()),
+            RecurringMessage::every(120, new TrainDeparturesMessage()),
+            RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
         );
+
+        if ($this->solarCloudEnabled) {
+            $schedule = $schedule->add(RecurringMessage::every(60, new SolarMessage()));
+        }
+
+        return $schedule;
     }
 }

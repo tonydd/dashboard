@@ -7,6 +7,7 @@ use App\Repository\KeyValueRepository;
 use App\Service\DashboardFeedService;
 use App\Service\DashboardSettingsService;
 use App\Service\TabletBackgroundService;
+use App\Service\ThermorScheduleService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -20,10 +21,10 @@ class DashboardController extends AbstractController
     public function __construct(
         private readonly KeyValueRepository $keyValues,
         private readonly string $fuelStationName,
-        private readonly string $backgroundToken,
         private readonly DashboardSettingsService $settings,
         private readonly DashboardFeedService $feeds,
         private readonly TabletBackgroundService $tabletBackgrounds,
+        private readonly ThermorScheduleService $thermorSchedule,
     ) {
     }
 
@@ -51,7 +52,7 @@ class DashboardController extends AbstractController
         }
 
         return $this->render('dashboard/slideshow.html.twig', [
-            'backgroundToken' => $this->backgroundToken,
+            'slideshowDurationSeconds' => $this->settings->slideshowDurationSeconds(),
         ]);
     }
 
@@ -84,6 +85,25 @@ class DashboardController extends AbstractController
     #[IsCsrfTokenValid('api', tokenKey: 'X-CSRF-Token', tokenSource: IsCsrfTokenValid::SOURCE_HEADER)]
     public function setSlideshowReturnDuration(Request $request): JsonResponse
     {
+        return $this->updateSlideshowSecondsSetting(
+            $request,
+            fn (int $seconds) => $this->settings->setSlideshowReturnSeconds($seconds),
+        );
+    }
+
+    #[Route('/api/dashboard/settings/slideshow-duration', name: 'api_dashboard_slideshow_duration', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('api', tokenKey: 'X-CSRF-Token', tokenSource: IsCsrfTokenValid::SOURCE_HEADER)]
+    public function setSlideshowDuration(Request $request): JsonResponse
+    {
+        return $this->updateSlideshowSecondsSetting(
+            $request,
+            fn (int $seconds) => $this->settings->setSlideshowDurationSeconds($seconds),
+        );
+    }
+
+    private function updateSlideshowSecondsSetting(Request $request, callable $setter): JsonResponse
+    {
         try {
             $payload = json_decode($request->getContent(), true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
@@ -91,27 +111,33 @@ class DashboardController extends AbstractController
         }
 
         $seconds = is_array($payload) ? ($payload['seconds'] ?? null) : null;
-        $validated = DashboardSettingsService::validateSlideshowReturnSeconds($seconds);
+        $validated = DashboardSettingsService::validateSlideshowSeconds($seconds);
         if ($validated === null) {
             return $this->json([
                 'error' => sprintf(
                     'seconds must be an integer between %d and %d.',
-                    DashboardSettingsService::MIN_SLIDESHOW_RETURN_SECONDS,
-                    DashboardSettingsService::MAX_SLIDESHOW_RETURN_SECONDS,
+                    DashboardSettingsService::MIN_SLIDESHOW_SECONDS,
+                    DashboardSettingsService::MAX_SLIDESHOW_SECONDS,
                 ),
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $this->settings->setSlideshowReturnSeconds($validated);
+        $setter($validated);
 
         return $this->json(['seconds' => $validated]);
     }
 
     private function dashboardData(): array
     {
+        $thermor = $this->keyValues->getValue(KeyValueKey::Thermor) ?? [];
+        if (is_array($thermor) && !empty($thermor['absenceMode'])) {
+            $thermor['nextHeatingSlot'] = $this->thermorSchedule->nextOffPeakLabel();
+        }
+
         return [
             'solar' => $this->keyValues->getValue(KeyValueKey::Solar) ?? [],
-            'thermor' => $this->keyValues->getValue(KeyValueKey::Thermor) ?? [],
+            'thermor' => $thermor,
+            'heating' => $this->keyValues->getValue(KeyValueKey::Heating) ?? [],
             'waterQuality' => $this->keyValues->getValue(KeyValueKey::WaterQuality) ?? [],
             'fuel' => $this->keyValues->getValue(KeyValueKey::Fuel) ?? [],
             'fuelStationName' => $this->fuelStationName,

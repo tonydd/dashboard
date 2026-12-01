@@ -19,6 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         pdo_mysql \
         xml \
         zip \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
     && rm -rf /var/lib/apt/lists/*
 
 FROM php-base AS app-build
@@ -56,7 +58,7 @@ COPY --from=app-build --chown=www-data:www-data /var/www/html /var/www/html
 # warmup must be able to write into the cache directory).
 RUN mkdir -p var/cache var/log \
     && touch .env \
-    && DATABASE_URL="mysql://build:build@127.0.0.1:3306/build?serverVersion=8.0" php bin/console asset-map:compile \
+    && VALKEY_URL="redis://127.0.0.1:6379?lazy=1" DATABASE_URL="mysql://build:build@127.0.0.1:3306/build?serverVersion=8.0" php bin/console asset-map:compile \
     && chown -R www-data:www-data var public/assets
 
 EXPOSE 80

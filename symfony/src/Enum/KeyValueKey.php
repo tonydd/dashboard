@@ -5,15 +5,23 @@ namespace App\Enum;
 enum KeyValueKey: string
 {
     case Fuel = 'fuel';
+    case WasteCollections = 'waste_collections';
+    case TrainDepartures = 'train_departures';
     case Solar = 'solar';
+    case Home = 'home';
+    case Heating = 'heating';
     case Thermor = 'thermor';
     case ThermorSchedule = 'thermor_schedule';
     case ThermorScheduleState = 'thermor_schedule_state';
     case ThermorApiRateLimit = 'thermor_api_rate_limit';
 
     case WaterQuality = 'water_quality';
+    case Weather = 'weather';
     case Background = 'day_image';
     case DashboardSlideshowReturnSeconds = 'dashboard_slideshow_return_seconds';
+    case DashboardSlideshowDurationSeconds = 'dashboard_slideshow_duration_seconds';
+    case SlideshowImage = 'slideshow_image';
     case TabletBackground = 'tablet_background';
     case MessengerHeartbeat = 'messenger_heartbeat';
+    case TrustedDevices = 'trusted_devices';
 }

@@ -64,6 +64,13 @@ if (tablet) {
   setTimeout(() => window.location.replace('/slideshow'), Number(tablet.dataset.autoSlideshow));
 }
 
+// /slideshow loops back to /tablet after its configured duration so the two
+// screens alternate without any interaction.
+const slideshow = document.querySelector('[data-auto-tablet]');
+if (slideshow) {
+  setTimeout(() => window.location.replace('/tablet'), Number(slideshow.dataset.autoTablet));
+}
+
 const slideshowImage = document.querySelector('.slideshow-image');
 slideshowImage?.addEventListener('error', () => {
   if (slideshowImage.dataset.localFallback) {
@@ -78,13 +85,23 @@ slideshowImage?.addEventListener('error', () => {
 const loginForm = document.querySelector('#dashboard-login');
 if (loginForm) {
   const usernameInput = document.querySelector('#username');
+  const trustDeviceInput = document.querySelector('#trust-device');
+  const deviceNameField = document.querySelector('#device-name-field');
+  const deviceNameInput = document.querySelector('#device-name');
   const rememberedUsername = localStorage.getItem('dashboard:username');
   if (rememberedUsername) usernameInput.value = rememberedUsername;
+  trustDeviceInput?.addEventListener('change', () => {
+    if (deviceNameField) {
+      deviceNameField.hidden = !trustDeviceInput.checked;
+    }
+  });
   loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const username = usernameInput.value.trim() || 'tablet';
     localStorage.setItem('dashboard:username', username);
     const password = document.querySelector('#password').value;
+    const trustDevice = Boolean(trustDeviceInput?.checked);
+    const deviceName = deviceNameInput?.value.trim() ?? '';
     const error = document.querySelector('#login-error');
     error.textContent = '';
     try {
@@ -92,7 +109,7 @@ if (loginForm) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, trustDevice, deviceName }),
       });
       if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.');
       if (!response.ok) throw new Error('Impossible de se connecter au serveur.');
@@ -214,6 +231,41 @@ function clearWidgetError(selector) {
   if (status && status.parentNode) status.parentNode.removeChild(status);
 }
 
+// Generic widget state: drives the border color/animation declared in CSS
+// (.widget[data-state]). Pass null to clear the state. Options:
+// - duration: CSS value for --state-duration, the border spin speed
+//   (shorter = faster); omit for the default fixed speed.
+function setWidgetState(name, state, { duration } = {}) {
+  const widget = document.querySelector(`[data-widget="${name}"]`);
+  if (!widget) return;
+  if (state) {
+    widget.dataset.state = state;
+    if (duration) widget.style.setProperty('--state-duration', duration);
+    else widget.style.removeProperty('--state-duration');
+  } else {
+    delete widget.dataset.state;
+    widget.style.removeProperty('--state-duration');
+  }
+}
+
+// Manual production tiers for the solar widget border: from a production
+// in watts (inclusive) to the border spin duration; 600 W and above spin
+// at the fastest speed.
+const SOLAR_SPEED_TIERS = [
+  [600, '3.2s'],
+  [400, '4s'],
+  [250, '5s'],
+  [100, '6.4s'],
+  [0, '8s'],
+];
+
+function solarBorderDuration(watts) {
+  for (const [threshold, duration] of SOLAR_SPEED_TIERS) {
+    if (watts >= threshold) return duration;
+  }
+  return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][1];
+}
+
 function clearChildren(element) {
   while (element.firstChild) {
     element.removeChild(element.firstChild);
@@ -312,15 +364,126 @@ async function refreshEndpoint(endpoint, selector, render) {
 }
 
 if (tablet) {
-  const refreshSolar = () => refreshEndpoint('/api/solar', '[data-widget="solar"]', (data) => {
+  // The solar value changes every few seconds: a server-sent events stream
+  // replaces periodic polling and pushes each change as soon as it is recorded.
+  const renderSolar = (data) => {
     const target = document.querySelector('[data-widget="solar"] strong');
-    if (!target || data.production === undefined) throw new Error('Production solaire indisponible.');
-    target.textContent = `${data.production / 100} W`;
+    if (target && data.available === false) {
+      target.textContent = 'Indisponible';
+      setWidgetState('solar', null);
+      clearWidgetError('[data-widget="solar"]');
+      return;
+    }
+    if (!target || typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
+    const watts = data.production;
+    target.textContent = `${watts} W`;
+    setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
+    clearWidgetError('[data-widget="solar"]');
+  };
+  const solarSource = new EventSource('/api/solar/stream');
+  solarSource.addEventListener('solar', (event) => {
+    try {
+      renderSolar(JSON.parse(event.data));
+    } catch (error) {
+      logClientFailure('Dashboard solar stream payload', error);
+      setWidgetError('[data-widget="solar"]', 'Données solaires invalides.');
+    }
   });
+  solarSource.onerror = () => {
+    // EventSource reconnects on its own; the error state is cleared by the
+    // next event received after the reconnection.
+    logClientFailure('Dashboard solar stream', new Error('stream interrompu'));
+    setWidgetError('[data-widget="solar"]', 'Flux solaire interrompu, reconnexion…');
+  };
+  // Heating rooms come from Home Assistant through the same push-then-SSE
+  // pattern as the solar value: the collector records states, this stream
+  // pushes each change to the tablet.
+  const renderHeating = (data) => {
+    const widget = document.querySelector('[data-widget="heating"]');
+    if (!widget || !Array.isArray(data.rooms)) throw new Error('Données chauffage invalides.');
+    let container = widget.querySelector('[data-heating-rooms]');
+    // The server renders the empty state without a rooms container; create it
+    // on the first event that carries rooms.
+    if (!container) {
+      if (data.rooms.length === 0) return;
+      container = document.createElement('div');
+      container.dataset.heatingRooms = '';
+      const placeholder = widget.querySelector('strong');
+      if (placeholder) placeholder.remove();
+      widget.appendChild(container);
+    }
+    clearChildren(container);
+    let heatingRooms = 0;
+    data.rooms.forEach((room) => {
+      const row = document.createElement('div');
+      row.className = 'heating-row';
+      const label = document.createElement('span');
+      label.textContent = room.name || room.entityId || '?';
+      const value = document.createElement('strong');
+      const temperature = Number(room.temperature);
+      const setpoint = room.setpoint === null ? NaN : Number(room.setpoint);
+      value.textContent = `${Number.isFinite(temperature) ? temperature.toFixed(1) : '—'} °C`;
+      if (Number.isFinite(setpoint)) {
+        const target = document.createElement('em');
+        target.textContent = `→ ${setpoint.toFixed(1)} °C`;
+        value.appendChild(target);
+      }
+      row.appendChild(label);
+      row.appendChild(value);
+      if (room.humidity !== null && room.humidity !== undefined && Number.isFinite(Number(room.humidity))) {
+        const humidity = document.createElement('span');
+        humidity.className = 'heating-humidity';
+        humidity.textContent = `${Math.round(Number(room.humidity))} %`;
+        row.appendChild(humidity);
+      }
+      // Widget-level animated alert border as soon as one actuator heats,
+      // on top of the per-room "En chauffe" label.
+      if (room.heating) {
+        heatingRooms += 1;
+        const active = document.createElement('span');
+        active.className = 'heating-active';
+        active.textContent = 'En chauffe';
+        row.appendChild(active);
+      }
+      container.appendChild(row);
+    });
+    setWidgetState('heating', heatingRooms > 0 ? 'alert' : null);
+    clearWidgetError('[data-widget="heating"]');
+  };
+  const heatingSource = new EventSource('/api/heating/stream');
+  heatingSource.addEventListener('heating', (event) => {
+    try {
+      renderHeating(JSON.parse(event.data));
+    } catch (error) {
+      logClientFailure('Dashboard heating stream payload', error);
+      setWidgetError('[data-widget="heating"]', 'Données chauffage invalides.');
+    }
+  });
+  heatingSource.onerror = () => {
+    logClientFailure('Dashboard heating stream', new Error('stream interrompu'));
+    setWidgetError('[data-widget="heating"]', 'Flux chauffage interrompu, reconnexion…');
+  };
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
-    const target = document.querySelector('[data-widget="thermor"] strong');
-    if (!target || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
-    target.textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    const widget = document.querySelector('[data-widget="thermor"]');
+    if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
+    widget.querySelector('strong').textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    setWidgetState('thermor', data.absenceMode ? 'off' : (data.heatingState ? 'alert' : null));
+    const absenceLabel = widget.querySelector('[data-thermor-absence]');
+    if (absenceLabel) {
+      absenceLabel.hidden = !data.absenceMode;
+      absenceLabel.textContent = data.nextHeatingSlot
+        ? `Inactif · prochaine chauffe ${data.nextHeatingSlot}`
+        : 'Inactif';
+    }
+    const heatingLabel = widget.querySelector('[data-thermor-heating]');
+    if (data.heatingState && !heatingLabel) {
+      const label = document.createElement('span');
+      label.dataset.thermorHeating = '';
+      label.textContent = 'En chauffe';
+      widget.appendChild(label);
+    } else if (heatingLabel) {
+      heatingLabel.hidden = !data.heatingState;
+    }
   });
   const refreshWaterQuality = () => refreshEndpoint('/api/waterQuality', '[data-widget="water-quality"]', (data) => {
     const target = document.querySelector('[data-widget="water-quality"] strong');
@@ -343,8 +506,67 @@ if (tablet) {
       target.appendChild(row);
     });
   });
+  const refreshWaste = () => refreshEndpoint('/api/local/waste', '[data-widget="waste"]', (data) => {
+    const target = document.querySelector('[data-waste-list]');
+    if (!target || !data || typeof data !== 'object') throw new Error('Calendrier des déchets indisponible.');
+    clearChildren(target);
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
+    [['household', 'Ordures'], ['recycling', 'Tri']].forEach(([key, label]) => {
+      const row = document.createElement('div');
+      row.className = 'local-row';
+      const name = document.createElement('span');
+      const date = document.createElement('strong');
+      name.textContent = label;
+      if (typeof data[key] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data[key])) {
+        const value = new Date(`${data[key]}T12:00:00+01:00`);
+        date.textContent = data[key] === today ? "Aujourd’hui" : value.toLocaleDateString('fr-FR', {
+          timeZone: 'Europe/Paris', weekday: 'short', day: 'numeric', month: 'short',
+        });
+      } else {
+        date.textContent = 'Indisponible';
+      }
+      row.append(name, date);
+      target.appendChild(row);
+    });
+  });
+  const refreshTrains = () => refreshEndpoint('/api/local/trains', '[data-widget="trains"]', (data) => {
+    const target = document.querySelector('[data-trains-list]');
+    const status = document.querySelector('[data-trains-status]');
+    if (!target || !status || !data || typeof data.available !== 'boolean') throw new Error('Horaires indisponibles.');
+    clearChildren(target);
+    if (!data.available) {
+      target.textContent = 'Horaires indisponibles.';
+      status.textContent = 'Train Nomade · SNCF';
+      status.dataset.stale = 'true';
+      return;
+    }
+    if (!Array.isArray(data.departures)) throw new Error('Réponse trains invalide.');
+    const collected = new Date(data.collectedAt);
+    status.dataset.stale = String(data.stale);
+    const time = Number.isFinite(collected.getTime())
+      ? collected.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+    status.textContent = `${data.stale ? 'Direct indisponible · relevé' : 'Relevé'} ${time} · Train Nomade / SNCF`;
+    if (data.departures.length === 0) {
+      target.textContent = 'Aucun départ connu dans le flux.';
+    }
+    data.departures.forEach((train) => {
+      const row = document.createElement('div');
+      row.className = 'local-row';
+      const destination = document.createElement('span');
+      const departure = document.createElement('strong');
+      const scheduled = new Date(train.scheduled);
+      const timeLabel = Number.isFinite(scheduled.getTime())
+        ? scheduled.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+      destination.textContent = train.destination;
+      departure.textContent = !data.stale && train.cancelled ? `${timeLabel} supprimé`
+        : `${timeLabel}${!data.stale && !train.noRealtime && train.delay >= 60 ? ` +${Math.round(train.delay / 60)} min` : ''}${!data.stale && train.platform ? ` · ${train.platform}` : ''}`;
+      if (!data.stale && train.noRealtime && !train.cancelled) departure.textContent += ' · horaire';
+      row.append(destination, departure);
+      target.appendChild(row);
+    });
+  });
   const refreshWeather = () => refreshEndpoint('/api/weather', '[data-widget="weather"]', (data) => {
-    const target = document.querySelector('[data-widget="weather"]');
+    const target = document.querySelector('[data-widget="weather"] [data-weather-current]');
     if (!target || !data.current) throw new Error('Réponse météo invalide.');
     latestWeather = data;
     if (weatherDialog?.open) renderWeatherForecast(data);
@@ -359,38 +581,81 @@ if (tablet) {
     target.appendChild(description);
     target.appendChild(humidity);
   });
-  const refreshNews = () => refreshEndpoint('/api/news', '[data-widget="news"]', (data) => {
-    const target = document.querySelector('[data-widget="news"]');
-    if (!target || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
-    clearChildren(target);
-    const heading = document.createElement('h2');
-    heading.textContent = 'Actus SSF';
-    target.appendChild(heading);
-    if (data.items.length === 0) {
-      const empty = document.createElement('span');
-      empty.textContent = 'Aucune actualité disponible.';
-      target.appendChild(empty);
+  // News carousel: only the three latest items, one visible at a time,
+  // rotating every NEWS_SLIDE_SECONDS with clickable dots. The widget keeps
+  // its height stable by stacking all slides in the same grid cell.
+  const NEWS_SLIDE_SECONDS = 6;
+  const NEWS_MAX_ITEMS = 3;
+  let newsSlides = [];
+  let newsIndex = 0;
+  let newsTimer = null;
+
+  const showNewsSlide = (index) => {
+    const dots = document.querySelectorAll('[data-widget="news"] .news-dot');
+    if (newsSlides.length === 0) return;
+    newsIndex = (index + newsSlides.length) % newsSlides.length;
+    newsSlides.forEach((slide, i) => slide.classList.toggle('active', i === newsIndex));
+    dots.forEach((dot, i) => dot.classList.toggle('active', i === newsIndex));
+  };
+
+  const startNewsRotation = () => {
+    clearInterval(newsTimer);
+    if (newsSlides.length > 1) {
+      newsTimer = setInterval(() => showNewsSlide(newsIndex + 1), NEWS_SLIDE_SECONDS * 1000);
     }
-    data.items.forEach((item) => {
+  };
+
+  const refreshNews = () => refreshEndpoint('/api/news', '[data-widget="news"]', (data) => {
+    const widget = document.querySelector('[data-widget="news"]');
+    const container = widget?.querySelector('[data-news-carousel]');
+    const dots = widget?.querySelector('[data-news-dots]');
+    if (!container || !dots || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
+    clearInterval(newsTimer);
+    clearChildren(container);
+    clearChildren(dots);
+    newsSlides = [];
+    data.items.slice(0, NEWS_MAX_ITEMS).forEach((item) => {
       const link = document.createElement('a');
       link.href = item.link;
       link.dataset.newsArticle = '';
       link.dataset.newsTitle = item.title;
       link.textContent = item.title;
-      target.appendChild(link);
+      container.appendChild(link);
+      newsSlides.push(link);
     });
+    newsSlides.forEach((_, i) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'news-dot';
+      dot.setAttribute('aria-label', `Actualité ${i + 1} sur ${newsSlides.length}`);
+      dot.addEventListener('click', () => {
+        showNewsSlide(i);
+        startNewsRotation();
+      });
+      dots.appendChild(dot);
+    });
+    dots.hidden = newsSlides.length < 2;
+    if (newsSlides.length === 0) {
+      const empty = document.createElement('span');
+      empty.textContent = 'Aucune actualité disponible.';
+      container.appendChild(empty);
+    }
+    showNewsSlide(0);
+    startNewsRotation();
   });
 
-  refreshSolar();
   refreshThermor();
   refreshWaterQuality();
   refreshFuel();
+  refreshWaste();
+  refreshTrains();
   refreshWeather();
   refreshNews();
-  setInterval(refreshSolar, 60000);
   setInterval(refreshThermor, 120000);
   setInterval(refreshWaterQuality, 720000);
   setInterval(refreshFuel, 21600000);
+  setInterval(refreshWaste, 3600000);
+  setInterval(refreshTrains, 120000);
   setInterval(refreshWeather, 600000);
   setInterval(refreshNews, 900000);
 }

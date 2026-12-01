@@ -5,8 +5,11 @@ namespace App\Controller;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\DashboardFeedService;
+use App\Service\DockerStatsService;
+use App\Service\ServerMetricsService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -26,6 +29,8 @@ class StatusController extends AbstractController
     public function __construct(
         private readonly KeyValueRepository $keyValues,
         private readonly DashboardFeedService $feeds,
+        private readonly ServerMetricsService $serverMetrics,
+        private readonly DockerStatsService $dockerStats,
         private readonly string $atlanticTokenUrl,
         private readonly string $atlanticTokenAuthorization,
         private readonly string $atlanticUsername,
@@ -52,7 +57,8 @@ class StatusController extends AbstractController
 
         return $this->json([
             'now' => $now->format(DATE_ATOM),
-            'server' => $this->serverStatus(),
+            'server' => $this->serverMetrics->collectSnapshot(),
+            'docker' => $this->dockerStats->getStats(),
             'messenger' => $this->messengerStatus($now),
             'cameraWs' => $this->cameraWsStatus(),
             'config' => [
@@ -63,114 +69,12 @@ class StatusController extends AbstractController
         ]);
     }
 
-    /**
-     * Host metrics read from /proc; inside a container these reflect the host,
-     * which is what matters on a single-board home server.
-     *
-     * @return array<string, mixed>
-     */
-    private function serverStatus(): array
+    #[Route('/api/status/history', name: 'api_status_history', methods: ['GET'])]
+    public function apiStatusHistory(Request $request): JsonResponse
     {
-        return [
-            'hostname' => gethostname() ?: null,
-            'php' => PHP_VERSION,
-            'uptimeSeconds' => $this->uptimeSeconds(),
-            'loadAvg' => sys_getloadavg(),
-            'cores' => $this->coreCount(),
-            'memory' => $this->memoryStatus(),
-            'swap' => $this->swapStatus(),
-            'disk' => $this->diskStatus(),
-        ];
-    }
+        $days = $request->query->getInt('days', ServerMetricsService::RETENTION_DAYS);
 
-    private function uptimeSeconds(): ?int
-    {
-        $uptime = @file_get_contents('/proc/uptime');
-        if ($uptime === false) {
-            return null;
-        }
-        $seconds = (float) strtok($uptime, ' ');
-
-        return $seconds > 0 ? (int) $seconds : null;
-    }
-
-    private function coreCount(): ?int
-    {
-        $cpuinfo = @file_get_contents('/proc/cpuinfo');
-        if ($cpuinfo === false) {
-            return null;
-        }
-
-        return substr_count($cpuinfo, 'processor') ?: null;
-    }
-
-    /**
-     * @return array{totalBytes: int, availableBytes: int, usedPercent: int}|null
-     */
-    private function memoryStatus(): ?array
-    {
-        $info = $this->parseMemInfo();
-        if ($info === null || !isset($info['MemTotal'], $info['MemAvailable'])) {
-            return null;
-        }
-
-        return [
-            'totalBytes' => $info['MemTotal'],
-            'availableBytes' => $info['MemAvailable'],
-            'usedPercent' => (int) round(100 * (1 - $info['MemAvailable'] / $info['MemTotal'])),
-        ];
-    }
-
-    /**
-     * @return array{totalBytes: int, freeBytes: int, usedPercent: int}|null
-     */
-    private function swapStatus(): ?array
-    {
-        $info = $this->parseMemInfo();
-        if ($info === null || !isset($info['SwapTotal']) || $info['SwapTotal'] === 0) {
-            return null;
-        }
-
-        return [
-            'totalBytes' => $info['SwapTotal'],
-            'freeBytes' => $info['SwapFree'] ?? 0,
-            'usedPercent' => (int) round(100 * (1 - ($info['SwapFree'] ?? 0) / $info['SwapTotal'])),
-        ];
-    }
-
-    /**
-     * @return array<string, int>|null key/values in bytes
-     */
-    private function parseMemInfo(): ?array
-    {
-        $content = @file_get_contents('/proc/meminfo');
-        if ($content === false) {
-            return null;
-        }
-
-        $values = [];
-        if (preg_match_all('/^(\w+):\s+(\d+) kB$/m', $content, $matches, PREG_SET_ORDER)) {
-            foreach ($matches as $match) {
-                $values[$match[1]] = (int) $match[2] * 1024;
-            }
-        }
-
-        return $values;
-    }
-
-    /**
-     * @return array{totalBytes: int, freeBytes: int, usedPercent: int}
-     */
-    private function diskStatus(): array
-    {
-        $totalBytes = (int) disk_total_space('/var/www/html');
-        $freeBytes = (int) disk_free_space('/var/www/html');
-
-        return [
-            'totalBytes' => $totalBytes,
-            'freeBytes' => $freeBytes,
-            'usedPercent' => $totalBytes > 0 ? (int) round(100 * (1 - $freeBytes / $totalBytes)) : 0,
-        ];
+        return $this->json($this->serverMetrics->history($days));
     }
 
     /**

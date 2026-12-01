@@ -1,0 +1,13 @@
+services:
+  ha-collector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ha_collector
+    restart: unless-stopped
+    env_file:
+      - secrets/ha-collector.env
+    environment:
+      DOMAINS: ${DOMAINS:-climate}
+      POLL_SECONDS: ${POLL_SECONDS:-30}
+      PUSH_INTERVAL: ${PUSH_INTERVAL:-60}

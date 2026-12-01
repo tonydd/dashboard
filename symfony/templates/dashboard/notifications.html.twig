@@ -1,0 +1,137 @@
+{% extends 'base.html.twig' %}
+{% block title %}Notifications{% endblock %}
+{% block body %}
+<main class="tablet-background-page" data-push-page data-vapid-public-key="{{ vapidPublicKey }}">
+  <header class="status-header">
+    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+    <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
+    <h1>Notifications</h1>
+  </header>
+  <section class="widget background-current">
+    <h2>Cet appareil</h2>
+    <p data-push-status role="status" aria-live="polite">Vérification…</p>
+    <form class="background-form" data-push-form>
+      <label>Nom de l’appareil
+        <input name="name" type="text" maxlength="120" required placeholder="Ex. Tablette cuisine">
+      </label>
+      <button type="submit" data-push-enable>Activer les notifications</button>
+      <button type="button" data-push-disable hidden>Désactiver sur cet appareil</button>
+    </form>
+    <p class="status-detail">HTTPS est nécessaire (localhost excepté). Sur iPhone et iPad, ajoutez le site à l’écran d’accueil et ouvrez-le depuis cette icône avant l’activation.</p>
+  </section>
+  {% if is_granted('ROLE_ADMIN') %}
+    <section class="widget background-current">
+      <h2>Envoyer une notification</h2>
+      <p>Envoyée aux autres appareils actifs. Cet appareil doit être inscrit.</p>
+      <p data-push-send-status role="status" aria-live="polite"></p>
+      <form class="background-form reminder-form" data-push-send>
+        <label>Titre <input name="title" type="text" maxlength="120" required></label>
+        <label>Message <textarea name="message" maxlength="1024" required></textarea></label>
+        <button type="submit">Envoyer</button>
+      </form>
+    </section>
+    <section class="widget background-current">
+      <h2>Appareils de notifications</h2>
+      <p>Un appareil désactivé peut avoir été révoqué ou son abonnement avoir expiré ; réactivez-le depuis cet appareil si nécessaire.</p>
+      {% if devices is empty %}<p>Aucun appareil enregistré.</p>{% endif %}
+      <ul class="trusted-devices-list">
+        {% for device in devices %}
+          <li class="trusted-device-item" data-push-device="{{ device.id }}">
+            <form class="background-form" data-push-rename>
+              <label>Nom <input name="name" type="text" maxlength="120" required value="{{ device.name }}"></label>
+              <span>{{ device.active ? 'Actif' : 'Désactivé' }}</span>
+              <button type="submit">Renommer</button>
+              {% if device.active %}<button type="button" data-push-revoke>Révoquer</button>{% endif %}
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section class="widget background-current" data-rule-status-page>
+      <h2>Règles conditionnelles</h2>
+      <p data-rule-status role="status" aria-live="polite">Chargement…</p>
+      <ul class="trusted-devices-list" data-rule-list></ul>
+      <h3 data-rule-heading>Nouvelle règle</h3>
+      <form class="background-form reminder-form" data-rule-form>
+        <label>Nom <input name="name" type="text" maxlength="120" required></label>
+        <label>Titre de la notification <input name="title" type="text" maxlength="120" required></label>
+        <label>Message <textarea name="message" maxlength="1024" required></textarea></label>
+        <label>Source <select name="source" required></select></label>
+        <label data-rule-parameter>Paramètre <select name="parameter" required></select></label>
+        <label>Opérateur <select name="operator" required></select></label>
+        <label data-rule-number>Seuil <input name="threshold" type="number" step="any"></label>
+        <label data-rule-boolean>Valeur <select name="boolean"><option value="true">Oui</option><option value="false">Non</option></select></label>
+        <p data-rule-unit class="background-hint"></p>
+        <label>Répétition en secondes (facultatif, de 60 à 2 592 000)
+          <input name="repeat" type="number" min="60" max="2592000" step="1">
+        </label>
+        <p>Une condition déjà vraie à l’activation déclenche une notification. Une répétition continue tant que la condition reste vraie.</p>
+        <fieldset>
+          <legend>Appareils cibles</legend>
+          <label><input type="checkbox" name="targetAll" checked> Tous les appareils actifs, y compris les futurs</label>
+          {% for device in devices %}
+            <label><input type="checkbox" name="target" value="{{ device.id }}"> {{ device.name }} ({{ device.active ? 'actif' : 'désactivé' }})</label>
+          {% endfor %}
+        </fieldset>
+        <label><input type="checkbox" name="enabled" checked> Activer</label>
+        <button type="submit" data-rule-save disabled>Enregistrer</button>
+        <button type="button" data-rule-cancel hidden>Annuler la modification</button>
+      </form>
+    </section>
+    <section class="widget background-current" data-reminders>
+      <h2>Rappels</h2>
+      <p>Fuseau : {{ appTimezone }}. Les heures inexistantes sont sautées ; les heures répétées ne sont émises qu’une fois.</p>
+      <p data-reminder-status role="status" aria-live="polite"></p>
+      <ul class="trusted-devices-list" data-reminder-list></ul>
+      <h3 data-reminder-heading>Nouveau rappel</h3>
+      <form class="background-form reminder-form" data-reminder-form>
+        <label>Titre <input name="title" type="text" required maxlength="120"></label>
+        <label>Message <textarea name="message" required maxlength="1024"></textarea></label>
+        <label>Type
+          <select name="mode">
+            <option value="once">Une fois</option>
+            <option value="guided">Récurrence guidée</option>
+            <option value="cron">Cron avancé</option>
+          </select>
+        </label>
+        <label>Début / date du rappel <input name="start" type="datetime-local" required></label>
+        <label data-recurring>Date de fin incluse (facultatif) <input name="end" type="datetime-local"></label>
+        <label data-cron>Expression cron à 5 champs <input name="cron" type="text" maxlength="120" placeholder="0 8 * * 1-5"></label>
+        <div data-guided>
+          <label>Fréquence
+            <select name="frequency">
+              <option value="interval">Intervalle en minutes</option>
+              <option value="daily">Chaque jour</option>
+              <option value="weekly">Jours de la semaine</option>
+              <option value="monthly">Mois</option>
+              <option value="yearly">Chaque année</option>
+            </select>
+          </label>
+          <label data-interval>Intervalle <select name="interval"></select></label>
+          <label data-time>Heure <input name="time" type="time" value="09:00"></label>
+          <label data-day>Jour du mois <input name="day" type="number" min="1" max="31" value="1"></label>
+          <label data-month>Mois <input name="month" type="number" min="1" max="12" value="1"></label>
+          <fieldset data-weekdays>
+            <legend>Jours de la semaine</legend>
+            {% for day, label in ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'] %}
+              <label><input type="checkbox" name="weekday" value="{{ day }}"> {{ label }}</label>
+            {% endfor %}
+          </fieldset>
+          <p>Les jours absents des mois courts sont sautés. L’intervalle mensuel est ancré sur janvier.</p>
+        </div>
+        <fieldset>
+          <legend>Appareils cibles</legend>
+          <label><input type="checkbox" name="targetAll" checked> Tous les appareils actifs, y compris les futurs</label>
+          {% for device in devices %}
+            <label><input type="checkbox" name="target" value="{{ device.id }}"> {{ device.name }} ({{ device.active ? 'actif' : 'désactivé' }})</label>
+          {% endfor %}
+        </fieldset>
+        <label><input type="checkbox" name="enabled" checked> Activer</label>
+        <button type="button" data-reminder-preview>Prévisualiser la prochaine échéance</button>
+        <button type="submit">Enregistrer</button>
+        <button type="button" data-reminder-cancel hidden>Annuler la modification</button>
+      </form>
+    </section>
+  {% endif %}
+</main>
+{% endblock %}

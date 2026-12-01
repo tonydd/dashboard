@@ -49,6 +49,38 @@ final class ThermorScheduleServiceTest extends TestCase
         self::assertFalse($scheduleService->isOffPeakAt(new \DateTimeImmutable('2026-11-23 14:00:00', $timeZone)));
     }
 
+    public function testNextOffPeakLabelPicksTodayTomorrowOrWeekday(): void
+    {
+        $schedule = ['days' => array_fill_keys(
+            ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
+            [],
+        )];
+        $schedule['days']['monday'] = [
+            ['start' => '00:00', 'end' => '08:00'],
+            ['start' => '12:00', 'end' => '14:00'],
+        ];
+        $schedule['days']['wednesday'] = [['start' => '01:30', 'end' => '05:00']];
+        $service = $this->serviceWithSchedule($schedule);
+        $timeZone = new \DateTimeZone('Europe/Paris');
+
+        // Monday 2026-11-23: start equal to now is not "next"
+        self::assertSame("aujourd'hui 12:00", $service->nextOffPeakLabel(new \DateTimeImmutable('2026-11-23 00:00:00', $timeZone)));
+        self::assertSame("aujourd'hui 12:00", $service->nextOffPeakLabel(new \DateTimeImmutable('2026-11-23 09:00:00', $timeZone)));
+        self::assertSame('demain 01:30', $service->nextOffPeakLabel(new \DateTimeImmutable('2026-11-24 10:00:00', $timeZone)));
+        self::assertSame('mercredi 01:30', $service->nextOffPeakLabel(new \DateTimeImmutable('2026-11-23 13:00:00', $timeZone)));
+        self::assertSame('lundi 00:00', $service->nextOffPeakLabel(new \DateTimeImmutable('2026-11-26 10:00:00', $timeZone)));
+    }
+
+    public function testNextOffPeakLabelIsNullWithoutPeriods(): void
+    {
+        $schedule = ['days' => array_fill_keys(
+            ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
+            [],
+        )];
+
+        self::assertNull($this->serviceWithSchedule($schedule)->nextOffPeakLabel());
+    }
+
     public function testOffPeakStateChangesOnlyWhenStoredConditionDiffers(): void
     {
         $repository = $this->createMock(KeyValueRepository::class);
