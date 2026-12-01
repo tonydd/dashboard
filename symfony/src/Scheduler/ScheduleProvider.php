@@ -19,12 +19,16 @@ class ScheduleProvider implements ScheduleProviderInterface
     public function getSchedule(): Schedule
     {
         return (new Schedule())->add(
-            RecurringMessage::every(3600, new FuelMessage()),
+            // Cron triggers are wall-clock anchored; periodical triggers whose
+            // interval matches or exceeds the worker --time-limit=3600 never
+            // fire reliably across worker restarts (fuel silently stopped for
+            // days in production because of this).
+            RecurringMessage::cron('5 * * * *', new FuelMessage()),
             RecurringMessage::every(60, new SolarMessage()),
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
             RecurringMessage::every(300, new ServerMetricsMessage()),
-            RecurringMessage::every('12 hour', new WaterQualityMessage()),
+            RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
         );
     }
 }
