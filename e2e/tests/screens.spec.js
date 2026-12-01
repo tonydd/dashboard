@@ -1,0 +1,66 @@
+const { test, expect } = require('@playwright/test');
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://dendrijver.duckdns.org/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+  }));
+});
+
+const screens = [
+  { path: '/tablet', selector: 'main.tablet-page', content: 'Plaque' },
+  { path: '/slideshow', selector: 'main.slideshow-page' },
+  { path: '/camera', selector: 'main.camera-page', content: 'Caméras — cliquez pour voir le flux' },
+  { path: '/camera-node', selector: 'main.camera-node-page', content: 'Caméra' },
+  { path: '/status', selector: 'main.status-page', content: 'Statut des services' },
+  { path: '/trusted-devices', selector: 'main.tablet-background-page', content: 'Appareils de confiance' },
+  { path: '/tablet-background', selector: 'main.tablet-background-page', content: 'Image de fond de la tablette' },
+];
+
+for (const screen of screens) {
+  test(`${screen.path} renders for an authenticated admin`, async ({ page }) => {
+    await page.goto(screen.path);
+
+    await expect(page.locator(screen.selector)).toBeVisible();
+    if (screen.content) {
+      await expect(page.locator('main')).toContainText(screen.content);
+    }
+  });
+}
+
+test('tablet timer supports selecting and starting a preset', async ({ page }) => {
+  await page.goto('/tablet');
+  await page.locator('[data-timer="oven"]').click();
+
+  const dialog = page.locator('#timer-dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-add-seconds="60"]').click();
+  await expect(dialog.locator('#timer-seconds')).toHaveValue('60');
+  await dialog.locator('#timer-start').click();
+
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('timer-oven'))).toMatch(/^\d+$/);
+});
+
+test('tablet opens and closes the weather forecast dialog', async ({ page }) => {
+  await page.goto('/tablet');
+  await page.locator('[data-widget="weather"]').click();
+
+  const dialog = page.locator('#weather-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Les prévisions ne sont pas encore disponibles.');
+  await dialog.getByRole('button', { name: 'Fermer les prévisions météo' }).click();
+  await expect(dialog).not.toBeVisible();
+});
+
+test('status data and history range load from the authenticated APIs', async ({ page }) => {
+  const statusResponse = page.waitForResponse((response) => response.url().endsWith('/api/status'));
+  await page.goto('/status');
+
+  expect((await statusResponse).status()).toBe(200);
+  await expect(page.locator('[data-status-card="cpu"] [data-status-value]')).not.toHaveText('—');
+
+  const historyResponse = page.waitForResponse((response) => response.url().includes('/api/status/history?days=1'));
+  await page.locator('[data-history-days="1"]').click();
+  expect((await historyResponse).status()).toBe(200);
+});

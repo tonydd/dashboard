@@ -1,11 +1,11 @@
 {% extends 'base.html.twig' %}
 {% block title %}Diaporama{% endblock %}
 {% block body %}
-<main class="slideshow-page" data-camera-publish>
+<main class="slideshow-page" data-camera-publish data-auto-tablet="{{ slideshowDurationSeconds * 1000 }}">
   <a class="slideshow-target" href="{{ path('dashboard_tablet') }}" aria-label="Afficher la tablette"></a>
   <img
     class="slideshow-image"
-    src="https://dendrijver.duckdns.org/random-image/random?{% if backgroundToken %}token={{ backgroundToken|url_encode }}&amp;{% endif %}timestamp={{ 'now'|date('Uv') }}"
+    src="{{ path('api_slideshow_image') }}?d={{ 'now'|date('Ymd') }}"
     alt=""
     referrerpolicy="no-referrer"
   >

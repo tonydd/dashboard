@@ -62,6 +62,8 @@ docker compose exec php sh -c 'cd /var/www/html && php bin/console doctrine:data
 docker compose exec php sh -c 'cd /var/www/html && php bin/phpunit'
 ```
 
+Les parcours navigateur Playwright et leur matrice de couverture sont documentés dans [`docs/TESTING.md`](TESTING.md).
+
 Pour lancer Symfony directement depuis l’hôte, définir `DATABASE_URL` dans `symfony/.env.local` avec l’adresse publiée, par exemple `mysql://root:root@127.0.0.1:33061/symfony?serverVersion=8.0.39&charset=utf8mb4`.
 Le lancement direct requiert aussi l'extension PHP Redis et Valkey accessible via `VALKEY_URL` (par défaut `redis://127.0.0.1:6379`). Pour traiter les messages async depuis l'hôte, définir `MESSENGER_TRANSPORT_DSN=redis://127.0.0.1:6379/messages` et lancer un consommateur `messenger:consume async`.
 

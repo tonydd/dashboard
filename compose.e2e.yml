@@ -1,0 +1,36 @@
+services:
+  php-e2e:
+    build:
+      context: Docker/php
+      dockerfile: Dockerfile
+    container_name: dashboard_e2e_php
+    working_dir: /var/www/html
+    volumes:
+      - ./symfony:/var/www/html
+    environment:
+      APP_ENV: test
+      APP_SECRET: e2e-only-secret
+      DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-root}@db:3306/dashboard_e2e?serverVersion=8.0.39&charset=utf8mb4"
+      BACKGROUND_PATH: /tmp/e2e-backgrounds
+      BACKGROUND_TOKEN: ""
+      CAMERA_WS_URL: ws://127.0.0.1:65535
+      THERMOR_API_TOKEN: ""
+      OPENWEATHERMAP_API_URL: ""
+      OPENWEATHERMAP_API_KEY: ""
+      OPENWEATHERMAP_LAT: ""
+      OPENWEATHERMAP_LON: ""
+      OPENWEATHERMAP_UNITS: metric
+      OPENWEATHERMAP_LANG: fr
+      FUEL_API_STATION_NAME: ""
+    command: >-
+      sh -c 'cd /var/www/html
+      && composer install --no-interaction --prefer-dist
+      && php bin/console doctrine:database:create --if-not-exists --env=test
+      && php bin/console doctrine:migrations:migrate --no-interaction --env=test
+      && php tests/E2E/seed.php
+      && php -S 0.0.0.0:80 -t public'
+    ports:
+      - "127.0.0.1:8001:80"
+    depends_on:
+      db:
+        condition: service_healthy

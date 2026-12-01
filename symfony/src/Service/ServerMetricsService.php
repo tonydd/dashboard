@@ -21,6 +21,30 @@ class ServerMetricsService
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function collectSnapshot(): array
+    {
+        $loadAvg = sys_getloadavg();
+
+        return [
+            'hostname' => gethostname() ?: null,
+            'loadAvg' => is_array($loadAvg) ? array_map('floatval', $loadAvg) : [],
+            'cores' => $this->coreCount(),
+            'cpuTempCelsius' => $this->readCpuTempCelsius(),
+            'memory' => $this->memoryStatus(),
+            'swap' => $this->swapStatus(),
+            'disk' => $this->diskStatus(),
+            'uptimeSeconds' => $this->uptimeSeconds(),
+            'network' => $this->networkStatus(),
+            'gpuTempCelsius' => $this->readGpuTempCelsius(),
+            'gpuLoadPercent' => $this->readGpuLoadPercent(),
+            'phpProcessCount' => $this->getPhpProcessCount(),
+            'opcache' => $this->readOpcacheStatus(),
+        ];
+    }
+
+    /**
      * Host metrics read from /proc and /sys; inside a container these reflect
      * the host, which is what matters on a single-board home server.
      *
@@ -59,11 +83,24 @@ class ServerMetricsService
 
     private function getPhpProcessCount(): ?int
     {
-        // Count php processes owned by www-data (or the current user)
-        $output = @shell_exec('ps -u $(whoami) -C php -o pid= | wc -l');
-        if ($output === null) return null;
-        $count = (int) trim($output);
-        return $count >= 0 ? $count : null;
+        $entries = @scandir($this->procPath);
+        if ($entries === false) {
+            return null;
+        }
+
+        $count = 0;
+        foreach ($entries as $entry) {
+            if (!ctype_digit($entry)) {
+                continue;
+            }
+
+            $command = @file_get_contents($this->procPath . '/' . $entry . '/comm');
+            if ($command !== false && str_starts_with(trim($command), 'php')) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     private function readOpcacheStatus(): array
@@ -266,6 +303,42 @@ class ServerMetricsService
         }
 
         return $values;
+    }
+
+    /**
+     * @return array{rxBytes: int, txBytes: int}|null
+     */
+    private function networkStatus(): ?array
+    {
+        $content = @file_get_contents($this->procPath . '/net/dev');
+        if ($content === false) {
+            return null;
+        }
+
+        $rxBytes = 0;
+        $txBytes = 0;
+        $foundInterface = false;
+        foreach (explode("\n", $content) as $line) {
+            if (!str_contains($line, ':')) {
+                continue;
+            }
+
+            [$interface, $counters] = array_map('trim', explode(':', $line, 2));
+            if ($interface === 'lo') {
+                continue;
+            }
+
+            $values = preg_split('/\s+/', $counters);
+            if (!is_array($values) || count($values) < 9 || !is_numeric($values[0]) || !is_numeric($values[8])) {
+                continue;
+            }
+
+            $rxBytes += (int) $values[0];
+            $txBytes += (int) $values[8];
+            $foundInterface = true;
+        }
+
+        return $foundInterface ? ['rxBytes' => $rxBytes, 'txBytes' => $txBytes] : null;
     }
 
     /**

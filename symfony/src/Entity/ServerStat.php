@@ -119,6 +119,18 @@ class ServerStat
         return $this;
     }
 
+    public function getDockerSwapBytes(): ?int
+    {
+        return $this->dockerSwapBytes === null ? null : (int) $this->dockerSwapBytes;
+    }
+
+    public function setDockerSwapBytes(?int $dockerSwapBytes): static
+    {
+        $this->dockerSwapBytes = $dockerSwapBytes === null ? null : (string) $dockerSwapBytes;
+
+        return $this;
+    }
+
     public function getNetworkRxBytes(): ?int
     {
         return $this->networkRxBytes === null ? null : (int) $this->networkRxBytes;

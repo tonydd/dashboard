@@ -64,6 +64,13 @@ if (tablet) {
   setTimeout(() => window.location.replace('/slideshow'), Number(tablet.dataset.autoSlideshow));
 }
 
+// /slideshow loops back to /tablet after its configured duration so the two
+// screens alternate without any interaction.
+const slideshow = document.querySelector('[data-auto-tablet]');
+if (slideshow) {
+  setTimeout(() => window.location.replace('/tablet'), Number(slideshow.dataset.autoTablet));
+}
+
 const slideshowImage = document.querySelector('.slideshow-image');
 slideshowImage?.addEventListener('error', () => {
   if (slideshowImage.dataset.localFallback) {
@@ -224,6 +231,41 @@ function clearWidgetError(selector) {
   if (status && status.parentNode) status.parentNode.removeChild(status);
 }
 
+// Generic widget state: drives the border color/animation declared in CSS
+// (.widget[data-state]). Pass null to clear the state. Options:
+// - duration: CSS value for --state-duration, the border spin speed
+//   (shorter = faster); omit for the default fixed speed.
+function setWidgetState(name, state, { duration } = {}) {
+  const widget = document.querySelector(`[data-widget="${name}"]`);
+  if (!widget) return;
+  if (state) {
+    widget.dataset.state = state;
+    if (duration) widget.style.setProperty('--state-duration', duration);
+    else widget.style.removeProperty('--state-duration');
+  } else {
+    delete widget.dataset.state;
+    widget.style.removeProperty('--state-duration');
+  }
+}
+
+// Manual production tiers for the solar widget border: from a production
+// in watts (inclusive) to the border spin duration; 600 W and above spin
+// at the fastest speed.
+const SOLAR_SPEED_TIERS = [
+  [600, '1s'],
+  [400, '1.6s'],
+  [250, '2.4s'],
+  [100, '3.2s'],
+  [0, '4s'],
+];
+
+function solarBorderDuration(watts) {
+  for (const [threshold, duration] of SOLAR_SPEED_TIERS) {
+    if (watts >= threshold) return duration;
+  }
+  return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][1];
+}
+
 function clearChildren(element) {
   while (element.firstChild) {
     element.removeChild(element.firstChild);
@@ -325,12 +367,24 @@ if (tablet) {
   const refreshSolar = () => refreshEndpoint('/api/solar', '[data-widget="solar"]', (data) => {
     const target = document.querySelector('[data-widget="solar"] strong');
     if (!target || data.production === undefined) throw new Error('Production solaire indisponible.');
-    target.textContent = `${data.production / 100} W`;
+    const watts = data.production / 100;
+    target.textContent = `${watts} W`;
+    setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
   });
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
-    const target = document.querySelector('[data-widget="thermor"] strong');
-    if (!target || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
-    target.textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    const widget = document.querySelector('[data-widget="thermor"]');
+    if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
+    widget.querySelector('strong').textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    setWidgetState('thermor', data.absenceMode ? 'off' : (data.heatingState ? 'alert' : 'standby'));
+    const heatingLabel = widget.querySelector('[data-thermor-heating]');
+    if (data.heatingState && !heatingLabel) {
+      const label = document.createElement('span');
+      label.dataset.thermorHeating = '';
+      label.textContent = 'En chauffe';
+      widget.appendChild(label);
+    } else if (heatingLabel) {
+      heatingLabel.hidden = !data.heatingState;
+    }
   });
   const refreshWaterQuality = () => refreshEndpoint('/api/waterQuality', '[data-widget="water-quality"]', (data) => {
     const target = document.querySelector('[data-widget="water-quality"] strong');

@@ -1,13 +1,21 @@
 :root {
   color-scheme: dark;
-  font-family: Arial, sans-serif;
-  background: #101820;
+  font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: #0d141b;
   color: #f4f0e9;
   --panel: #233542;
   --panel-border: #405563;
   --accent: #f2b36f;
   --accent-cool: #93d6c6;
   --muted: #b6c4ca;
+  /* Glass widgets (tablet page) */
+  --glass-bg: rgb(13 22 30 / 55%);
+  --glass-border: rgb(255 255 255 / 12%);
+  /* Generic widget state borders */
+  --state-go: #3ddc84;
+  --state-alert: #ff5a5a;
+  --state-off: #64757f;
+  --widget-border-width: 1.5px;
 }
 
 * {
@@ -88,7 +96,7 @@ body {
   aspect-ratio: 8 / 5;
   padding: 22px;
   overflow: hidden;
-  background: #17232d;
+  background: radial-gradient(120% 120% at 80% 0%, #1e3542 0%, #0d141b 65%);
   background-size: cover;
   background-position: center;
 }
@@ -109,13 +117,16 @@ body {
   color: var(--muted);
   font-size: clamp(18px, 2.2vw, 28px);
   letter-spacing: 0.03em;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 70%);
 }
 
 .clock-time {
   color: var(--accent);
   font-size: clamp(42px, 5.2vw, 68px);
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 18px rgb(0 0 0 / 70%);
 }
 
 .timers {
@@ -128,12 +139,15 @@ body {
   min-width: 180px;
   min-height: 76px;
   padding: 10px 24px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: #2b414e;
+  border: var(--widget-border-width) solid var(--glass-border);
+  border-radius: 16px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
   color: #f4f0e9;
   cursor: pointer;
   font-size: 20px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
 }
 
 .timer strong {
@@ -165,20 +179,120 @@ body {
 }
 
 .widget {
+  position: relative;
   min-width: 0;
   padding: 16px 18px;
   overflow: auto;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: 0 5px 14px rgb(0 0 0 / 14%);
+  border: var(--widget-border-width) solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
 }
 
-.widget h2 {
+/* Browsers without backdrop-filter get a more opaque glass so the
+   background photo never hurts text readability. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .widget,
+  .timer {
+    background: rgb(13 22 30 / 88%);
+  }
+}
+
+/*
+ * Generic widget state borders. A widget advertises its state through
+ * data-state (set server-side in Twig or client-side via setWidgetState()):
+ *   ok      -> green border with two white highlights travelling around it
+ *   alert   -> red border, same travelling animation
+ *   standby -> static red border
+ *   off     -> static grey border
+ * Animated states replace the border with a rotating conic-gradient ring.
+ * The spin speed is --state-duration (shorter = faster), so variable-state
+ * widgets can drive it from their data; widgets that don't set it get the
+ * default fixed speed.
+ */
+@property --state-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.widget[data-state] {
+  border-color: var(--state-border);
+}
+
+.widget[data-state='ok'] {
+  --state-border: var(--state-go);
+}
+
+.widget[data-state='alert'] {
+  --state-border: var(--state-alert);
+}
+
+.widget[data-state='standby'] {
+  --state-border: var(--state-alert);
+}
+
+.widget[data-state='off'] {
+  --state-border: var(--state-off);
+}
+
+.widget[data-state='ok'],
+.widget[data-state='alert'] {
+  border-color: transparent;
+}
+
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .widget[data-state='ok']::after,
+  .widget[data-state='alert']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: var(--widget-border-width);
+    background: conic-gradient(
+      from var(--state-angle),
+      var(--state-border) 0deg,
+      #fff 35deg,
+      var(--state-border) 85deg,
+      var(--state-border) 180deg,
+      #fff 215deg,
+      var(--state-border) 265deg
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: state-border-spin var(--state-duration, 4s) linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes state-border-spin {
+  to {
+    --state-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget[data-state='ok']::after,
+  .widget[data-state='alert']::after {
+    animation: none;
+  }
+}
+
+.tablet-page .widget h2 {
   margin: 0 0 10px;
-  color: var(--accent);
-  font-size: 17px;
-  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .status-grid .widget {
@@ -194,6 +308,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.status-grid .widget span {
+  color: var(--muted);
+  font-size: clamp(14px, 1.4vw, 18px);
+}
+
+.status-grid .widget [data-thermor-heating] {
+  color: var(--state-alert);
+}
+
 .weather {
   display: flex;
   align-items: center;
@@ -201,7 +324,6 @@ body {
   gap: 20px;
   min-height: 58px;
   width: 100%;
-  border: 1px solid var(--panel-border);
   font: inherit;
   color: var(--muted);
   text-align: center;
@@ -218,7 +340,7 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 7px 0;
-  border-bottom: 1px solid #405563;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
 }
 
 .fuel-row strong {

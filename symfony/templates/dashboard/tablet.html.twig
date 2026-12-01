@@ -38,17 +38,23 @@
   </button>
 
   <section class="status-grid">
-    <article class="widget" data-widget="solar">
+    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production > 0 %} data-state="ok"{% endif %}>
       <h2>Solaire</h2>
       {% if solar.production is defined %}
         <strong>{{ solar.production / 100 }} W</strong>
       {% else %}<strong>—</strong>{% endif %}
     </article>
-    <article class="widget" data-widget="thermor">
+    <article
+      class="widget"
+      data-widget="thermor"
+      {% if thermor.available40Degrees is defined %}
+        data-state="{{ thermor.absenceMode ? 'off' : (thermor.heatingState ? 'alert' : 'standby') }}"
+      {% endif %}
+    >
       <h2>Chauffe-eau</h2>
       {% if thermor.available40Degrees is defined %}
         <strong>{{ ((thermor.available40Degrees * 100) / 200)|round(0) }} %</strong>
-        {% if thermor.heatingState %}<span>En chauffe</span>{% endif %}
+        {% if thermor.heatingState %}<span data-thermor-heating>En chauffe</span>{% endif %}
       {% else %}<strong>—</strong>{% endif %}
     </article>
     <article class="widget" data-widget="water-quality">

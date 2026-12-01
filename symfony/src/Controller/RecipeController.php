@@ -47,7 +47,7 @@ class RecipeController extends AbstractController
         return $this->json($this->serializer->normalize($recipes, 'json', ['groups' => 'recipe:list']));
     }
 
-    #[Route('/api/recipes/latest', name: 'recipes', methods: ['GET'])]
+    #[Route('/api/recipes/latest', name: 'recipes_latest', methods: ['GET'])]
     public function getLatestRecipes(RecipeRepository $recipeRepository): JsonResponse
     {
         $recipes = $recipeRepository->findBy([], ['id' => 'DESC'], 10);

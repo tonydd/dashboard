@@ -25,7 +25,8 @@ final readonly class WaterQualityService
         $this->keyValueRepository->setValue(KeyValueKey::WaterQuality, $waterQuality);
     }
 
-    private function evaluateWaterQuality($data) {
+    private function evaluateWaterQuality(array $data): array
+    {
         $weights = [
             'bacteria' => 0.4,
             'chemistry' => 0.35,
@@ -76,14 +77,10 @@ final readonly class WaterQualityService
             }
         }
 
-        function average($scores) {
-            return count($scores) ? array_sum($scores) / count($scores) : 10;
-        }
-
         $finalScore = (
-            average($categories['bacteria']) * $weights['bacteria'] +
-            average($categories['chemistry']) * $weights['chemistry'] +
-            average($categories['sensory']) * $weights['sensory']
+            self::average($categories['bacteria']) * $weights['bacteria'] +
+            self::average($categories['chemistry']) * $weights['chemistry'] +
+            self::average($categories['sensory']) * $weights['sensory']
         );
 
         $status = $finalScore >= 9 ? "Excellente qualité" :
@@ -92,5 +89,13 @@ final readonly class WaterQualityService
                     ($finalScore >= 3 ? "Qualité médiocre" : "Eau non conforme")));
 
         return ["score" => round($finalScore, 1), "status" => $status];
+    }
+
+    /**
+     * @param list<int> $scores
+     */
+    private static function average(array $scores): float
+    {
+        return $scores === [] ? 10.0 : array_sum($scores) / count($scores);
     }
 }

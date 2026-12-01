@@ -1,0 +1,48 @@
+# Tests
+
+## PHPUnit
+
+Les tests backend utilisent PHPUnit, WebTestCase et BrowserKit dans `symfony/tests/`. La base PHPUnit est `symfony_test`, distincte de la base applicative par le suffixe Doctrine `_test`.
+
+Avec le service PHP local démarré :
+
+```sh
+docker compose exec php sh -c 'cd /var/www/html && php bin/console doctrine:database:create --if-not-exists --env=test && php bin/console doctrine:migrations:migrate --no-interaction --env=test && php bin/phpunit'
+```
+
+Pour afficher la couverture de lignes avec l’extension Xdebug du conteneur :
+
+```sh
+docker compose exec php sh -c 'cd /var/www/html && XDEBUG_MODE=coverage php bin/phpunit --coverage-text'
+```
+
+## Parcours E2E Playwright
+
+Pré-requis : Docker Compose et Node.js 22+. Playwright démarre Symfony dans un conteneur de test dédié sur `http://127.0.0.1:8001`, crée/migre `dashboard_e2e_test`, puis y prépare les comptes `e2e-admin` et `e2e-viewer`. Ce conteneur n’hérite ni des secrets d’intégration ni du montage du socket Docker. Il partage le serveur MySQL local mais pas la base PHPUnit ou applicative.
+
+```sh
+cd e2e
+npm ci
+npx playwright install chromium
+npm test
+```
+
+Les tests UI s’exécutent en Chromium sur un viewport desktop et tablette. Les appels vers l’image externe du slideshow sont simulés. L’application et les données de test restent isolées; ne modifie pas `DATABASE_URL` du conteneur E2E vers une base contenant des données réelles. Le serveur E2E est arrêté par Playwright après les tests; la base de test est conservée pour éviter toute suppression de volumes Compose.
+
+## Matrice de couverture
+
+| Écran / domaine | Couverture |
+|---|---|
+| Connexion, session et accès API | PHPUnit (session, refus sans session, authentification réussie); Playwright (connexion, erreur d’identifiants) |
+| Tablette / dashboard | WebTestCase (accès anonyme); Playwright (rendu desktop/tablette, minuteur) |
+| Slideshow | WebTestCase (accès anonyme); Playwright (rendu, image externe simulée) |
+| Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |
+| Statut | WebTestCase (accès anonyme et API protégée); Playwright (rendu, API de statut et changement de période d’historique) |
+| Appareils de confiance | WebTestCase (rôles, cookie, confiance/révocation); Playwright (rendu administrateur) |
+| Image de fond tablette | WebTestCase (authentification, sauvegarde); Playwright (rendu administrateur) |
+| Solaire, carburant, qualité de l’eau | WebTestCase (JSON protégé pour les endpoints de lecture); WaterQualityServiceTest et tests de données Docker/serveur |
+| Recettes | WebTestCase (listes, ressource inconnue, refus viewer, cycle création/lecture/suppression admin) |
+| Ingrédients, unités et tags | WebTestCase (listes, pagination, autocomplete et JSON) |
+| Intégrations fournisseurs externes | Tests de services avec clients/réponses simulés; aucun appel réel en E2E |
+
+Le relevé initial avant l’ajout de ces cas était de **68 tests / 211 assertions** avec **20,78 % de lignes** couvertes (Xdebug, 30 novembre 2026). La suite compte maintenant **83 tests / 294 assertions** et atteint **33,92 % de lignes** couvertes; elle reste pilotée par la matrice fonctionnelle, sans seuil global arbitraire.

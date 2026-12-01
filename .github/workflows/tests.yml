@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run PHPUnit with coverage
+        run: >-
+          docker compose run --build --rm php
+          sh -c 'cd /var/www/html
+          && composer install --no-interaction --prefer-dist
+          && php bin/console doctrine:database:create --if-not-exists --env=test
+          && php bin/console doctrine:migrations:migrate --no-interaction --env=test
+          && XDEBUG_MODE=coverage php bin/phpunit --coverage-text'
+
+  playwright:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install Playwright
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated E2E application
+        run: docker compose -f compose.yml -f compose.e2e.yml up --build -d php-e2e
+
+      - name: Wait for E2E application
+        run: timeout 180 bash -c 'until curl --fail --silent http://127.0.0.1:8001/api/session >/dev/null; do sleep 2; done'
+
+      - name: Run browser tests
+        working-directory: e2e
+        run: npm test
+
+      - name: Upload browser test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: ignore
