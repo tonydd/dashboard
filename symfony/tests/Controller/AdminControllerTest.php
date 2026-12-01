@@ -97,6 +97,11 @@ final class AdminControllerTest extends WebTestCase
             self::assertResponseRedirects();
 
             static::getContainer()->get('doctrine')->getManager()->clear();
+
+            // The test client may reboot the kernel between requests, so a
+            // repository handle held from before the delete could serve a
+            // stale per-boot cache: re-fetch the current one.
+            $repository = static::getContainer()->get(KeyValueRepository::class);
             self::assertNull($repository->getValue(KeyValueKey::DashboardSlideshowDurationSeconds));
         } finally {
             $this->removeUser($admin);

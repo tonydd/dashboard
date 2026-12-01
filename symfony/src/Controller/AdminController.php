@@ -6,7 +6,6 @@ use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\DashboardSettingsService;
 use App\Service\ServerMetricsService;
-use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -46,7 +45,6 @@ class AdminController extends AbstractController
         private readonly KeyValueRepository $keyValues,
         private readonly DashboardSettingsService $settings,
         private readonly ServerMetricsService $serverMetrics,
-        private readonly ManagerRegistry $doctrine,
     ) {
     }
 
@@ -278,10 +276,6 @@ class AdminController extends AbstractController
 
     private function removeByKey(KeyValueKey $key): void
     {
-        $entityManager = $this->doctrine->getManager();
-        foreach ($this->keyValues->findBy(['key' => $key]) as $keyValue) {
-            $entityManager->remove($keyValue);
-        }
-        $entityManager->flush();
+        $this->keyValues->removeByKey($key);
     }
 }

@@ -6,26 +6,63 @@ use App\Entity\KeyValue;
 use App\Enum\KeyValueKey;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
 
 /**
  * @extends ServiceEntityRepository<KeyValue>
  */
 class KeyValueRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry)
+    private const CACHE_PREFIX = 'key_value.';
+
+    public function __construct(ManagerRegistry $registry, private CacheInterface $cache)
     {
         parent::__construct($registry, KeyValue::class);
     }
 
     public function getValue(KeyValueKey $key): mixed
     {
-        return $this->findOneBy(['key' => $key])?->getValue();
+        return $this->getCachedEntry($key)['value'];
     }
 
     public function getUpdatedAt(KeyValueKey $key): ?\DateTimeInterface
     {
-        return $this->findOneBy(['key' => $key])?->getUpdatedAt();
+        return $this->getCachedEntry($key)['updatedAt'];
+    }
+
+    /**
+     * Values are cached in Valkey without expiry; setValue() invalidates the
+     * entry on every write, so a cached value is always the last written one.
+     */
+    private function getCachedEntry(KeyValueKey $key): array
+    {
+        return $this->cache->get(self::CACHE_PREFIX.$key->name, function (ItemInterface $item) use ($key): array {
+            $item->expiresAfter(null);
+
+            $storedKeyValue = $this->findStoredEntry($key);
+
+            return [
+                'value' => $storedKeyValue?->getValue(),
+                'updatedAt' => $storedKeyValue?->getUpdatedAt(),
+            ];
+        });
+    }
+
+    /**
+     * HINT_REFRESH bypasses the identity map: a long-lived worker holding a
+     * stale entity must not repopulate the cache with it.
+     */
+    protected function findStoredEntry(KeyValueKey $key): ?KeyValue
+    {
+        return $this->createQueryBuilder('k')
+            ->where('k.key = :key')
+            ->setParameter('key', $key)
+            ->getQuery()
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getOneOrNullResult();
     }
 
     public function setValue(KeyValueKey $key, mixed $value): void
@@ -37,7 +74,20 @@ class KeyValueRepository extends ServiceEntityRepository
             // insert and update the winning row instead.
             $this->getEntityManager()->clear(KeyValue::class);
             $this->doSetValue($key, $value);
+        } finally {
+            $this->cache->delete(self::CACHE_PREFIX.$key->name);
         }
+    }
+
+    public function removeByKey(KeyValueKey $key): void
+    {
+        $entityManager = $this->getEntityManager();
+        foreach ($this->findBy(['key' => $key]) as $keyValue) {
+            $entityManager->remove($keyValue);
+        }
+        $entityManager->flush();
+
+        $this->cache->delete(self::CACHE_PREFIX.$key->name);
     }
 
     private function doSetValue(KeyValueKey $key, mixed $value): void

@@ -7,6 +7,7 @@ use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 
 final class KeyValueRepositoryTest extends TestCase
 {
@@ -14,8 +15,8 @@ final class KeyValueRepositoryTest extends TestCase
     {
         $repository = $this->repositoryMock();
         $repository->expects($this->once())
-            ->method('findOneBy')
-            ->with(['key' => KeyValueKey::Fuel])
+            ->method('findStoredEntry')
+            ->with(KeyValueKey::Fuel)
             ->willReturn(null);
 
         self::assertNull($repository->getValue(KeyValueKey::Fuel));
@@ -28,11 +29,58 @@ final class KeyValueRepositoryTest extends TestCase
             ->setValue(['fuel' => ['price' => 1.5]]);
         $repository = $this->repositoryMock();
         $repository->expects($this->once())
-            ->method('findOneBy')
-            ->with(['key' => KeyValueKey::Fuel])
+            ->method('findStoredEntry')
+            ->with(KeyValueKey::Fuel)
             ->willReturn($stored);
 
         self::assertSame(['fuel' => ['price' => 1.5]], $repository->getValue(KeyValueKey::Fuel));
+    }
+
+    public function testSecondReadIsServedFromCacheWithoutQueryingDatabase(): void
+    {
+        $stored = (new KeyValue())
+            ->setKey(KeyValueKey::Fuel)
+            ->setValue('cached');
+
+        $repository = $this->repositoryMock();
+        $repository->expects($this->once())
+            ->method('findStoredEntry')
+            ->with(KeyValueKey::Fuel)
+            ->willReturn($stored);
+
+        self::assertSame('cached', $repository->getValue(KeyValueKey::Fuel));
+        self::assertSame('cached', $repository->getValue(KeyValueKey::Fuel));
+        self::assertSame($stored->getUpdatedAt(), $repository->getUpdatedAt(KeyValueKey::Fuel));
+    }
+
+    public function testSetValueInvalidatesTheCache(): void
+    {
+        $first = (new KeyValue())
+            ->setKey(KeyValueKey::Fuel)
+            ->setValue('old');
+        $second = (new KeyValue())
+            ->setKey(KeyValueKey::Fuel)
+            ->setValue('new');
+
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->expects($this->once())->method('flush');
+
+        $repository = $this->repositoryMock($entityManager);
+        $repository->method('findOneBy')->willReturn($first);
+
+        $storedByKeyRead = [$first, $second];
+        $reads = 0;
+        $repository->expects($this->exactly(2))
+            ->method('findStoredEntry')
+            ->willReturnCallback(static function () use (&$reads, $storedByKeyRead): KeyValue {
+                return $storedByKeyRead[$reads++];
+            });
+
+        self::assertSame('old', $repository->getValue(KeyValueKey::Fuel));
+
+        $repository->setValue(KeyValueKey::Fuel, 'new');
+
+        self::assertSame('new', $repository->getValue(KeyValueKey::Fuel));
     }
 
     public function testCreatesAndPersistsValueWhenKeyIsNew(): void
@@ -79,12 +127,16 @@ final class KeyValueRepositoryTest extends TestCase
     {
         $repository = $this->getMockBuilder(KeyValueRepository::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['findOneBy', 'getEntityManager'])
+            ->onlyMethods(['findOneBy', 'getEntityManager', 'findStoredEntry'])
             ->getMock();
 
         if ($entityManager !== null) {
             $repository->method('getEntityManager')->willReturn($entityManager);
         }
+
+        $cache = new ArrayAdapter();
+        $cacheProperty = new \ReflectionProperty(KeyValueRepository::class, 'cache');
+        $cacheProperty->setValue($repository, $cache);
 
         return $repository;
     }
