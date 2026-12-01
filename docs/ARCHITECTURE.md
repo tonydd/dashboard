@@ -1,0 +1,115 @@
+# Architecture du projet dashboard
+
+Vue d'ensemble des trois environnements du projet et des flux entre eux.
+Pour le détail solaire, voir [SOLAR_LOCAL_COLLECTOR.md](SOLAR_LOCAL_COLLECTOR.md) ;
+pour le déploiement production, [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md).
+
+## Vue d'ensemble
+
+```text
+┌─────────────────────────┐      ┌──────────────────────────────────┐
+│  Poste de dev (local)   │      │  Serveur home — DELL-SERVER-HOME │
+│  ~/Workspace/dashboard  │      │  192.168.1.59 (Debian, Docker)   │
+│                         │      │                                  │
+│  compose.yml (dev)      │      │  ~/docker/homeassistant  (HA)    │
+│   php       :8000       │      │  ~/docker/mosquitto      (MQTT)  │
+│   db  MySQL :33061      │      │  ~/docker/solar-collector        │
+│   valkey    :6379       │      │       │        ▲                 │
+│   webcam-ws :8081       │      │       │ MQTT    │ TCP 6668      │
+└─────────────────────────┘      │       ▼        │                 │
+                                 │  Home Assistant └─ Micro-onduleur│
+                                 │  (MQTT discovery)  192.168.1.24  │
+                                 └───────────────┬──────────────────┘
+                                                 │ POST HTTPS + Bearer token
+                                                 ▼
+                                 ┌──────────────────────────────────┐
+                                 │  Serveur public — 217.154.14.130 │
+                                 │  (Ubuntu, deploy@, Docker)       │
+                                 │                                  │
+                                 │  Apache hôte (TLS, reverse proxy)│
+                                 │  compose.prod.yml:               │
+                                 │   php (API)   scheduler/messenger│
+                                 │   web         webcam-ws          │
+                                 │   database (MySQL)  valkey       │
+                                 └──────────────────────────────────┘
+```
+
+## 1. Poste de dev (local)
+
+- Le code vit dans `~/Workspace/dashboard` (ce dépôt) ; aucun PHP/Composer
+  n'est installé sur la machine, tout passe par Docker (`compose.yml`).
+- `php` : Symfony 7.4 servi par `php -S` sur `http://localhost:8000`,
+  `composer install` au démarrage du conteneur.
+- `db` : MySQL 8.0 (`localhost:33061`), volume `database_data`.
+- `valkey` : cache, sessions, transports Messenger (`127.0.0.1:6379`).
+- `webcam-ws` : serveur de signalisation caméra (`app:camera:ws`, port 8081).
+- Test de l'endpoint solaire local : `SOLAR_PUSH_TOKEN` lu à la racine du
+  `.env` racine, route `POST http://localhost:8000/api/solar/measurements`.
+- Voir [LOCAL_SETUP.md](LOCAL_SETUP.md) et [TESTING.md](TESTING.md).
+
+## 2. Serveur home (192.168.1.59) — collecte et domotique
+
+Machine Debian sur le LAN (Ethernet vers la box SFR), héberge trois services
+Docker indépendants, chacun dans son dossier sous `~/docker/` :
+
+| Service | Dossier | Rôle |
+|---|---|---|
+| Home Assistant | `~/docker/homeassistant` | Conteneur HA en `network_mode: host`, interface sur `:8123` |
+| Mosquitto | `~/docker/mosquitto` | Broker MQTT LAN-only (`192.168.1.59:1883`), `allow_anonymous false`, comptes + ACL séparés (`collector` écrit, `homeassistant` lit la découverte, `symfony` lecture seule de `home/solar/#`) |
+| solar-collector | `~/docker/solar-collector` | Poll du micro-onduleur Tuya (TCP 6668, protocole 3.5, TinyTuya), publication MQTT + push HTTPS vers le serveur public |
+
+Flux solaire (voir [SOLAR_LOCAL_COLLECTOR.md](SOLAR_LOCAL_COLLECTOR.md)) :
+
+```text
+Micro-onduleur 192.168.1.24:6668
+   │ poll 2 s (TinyTuya 3.5, clé locale en secret 0600)
+   ▼
+solar-collector
+   ├─ MQTT : home/solar/inverter/{state,availability,raw}
+   │         + découverte → 11 capteurs Home Assistant
+   └─ HTTPS : POST https://dendrijver.duckdns.org/api/solar/measurements
+             (Bearer SOLAR_PUSH_TOKEN, throttlé : changement ou 60 s)
+```
+
+Aucun port du serveur home n'est exposé sur Internet ; le collecteur est
+le seul à initier une connexion sortante (vers le serveur public).
+
+## 3. Serveur public (217.154.14.130) — dashboard Symfony
+
+Machine Ubuntu joignable en SSH (`deploy@217.154.14.130`), déploiement via
+`scripts/deploy-prod.sh` (clone GitHub → build image → `compose.prod.yml`,
+secrets déchiffrés en RAM depuis `~/secrets/secrets.tar.gz.gpg`).
+
+- **Apache sur l'hôte** termine le TLS des deux domaines et reverse-proxy
+  vers les conteneurs (interface sur `127.0.0.1:9100`, signalisation caméra
+  `/camera-ws` sur `127.0.0.1:9102`).
+- `php` : API Symfony (`APP_ENV=prod`), sert aussi l'ingestion solaire
+  `POST /api/solar/measurements` (token `SOLAR_PUSH_TOKEN`, chemin cloud
+  Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`).
+- `scheduler` / `messenger` : workers Messenger (tâches périodiques, caméra,
+  thermor, fuel…), redémarrés toutes les heures (`--time-limit=3600`).
+- `database` (MySQL 8) et `valkey` : volumes persistants.
+- `webcam-ws` : WebSocket caméra, relais par Apache en `wss`.
+
+Les secrets de production vivent uniquement dans l'archive GPG symétrique
+`~/secrets/secrets.tar.gz.gpg` (manipulation par `scripts/{add,update,read,
+copy}-prod-env.sh`, passphrase demandée interactivement). Rien de sensible
+dans le dépôt Git ni dans les images.
+
+## Flux récapitulatifs
+
+| Flux | Protocole | Origine → Destination |
+|---|---|---|
+| Mesures onduleur | TCP 6668 (Tuya 3.5) | collecteur → micro-onduleur (LAN) |
+| Capteurs domotiques | MQTT 1883 | collecteur → Mosquitto → Home Assistant (LAN) |
+| Ingestion dashboard | HTTPS POST + Bearer | collecteur (home) → Symfony (public) |
+| Déploiement | git push + deploy-prod.sh | poste dev → GitHub → serveur public |
+
+## Règles de sécurité transverses
+
+- Aucun secret dans le dépôt Git : `.env` locaux (0600), archive GPG pour la
+  prod, secrets du collecteur dans `secrets/tuya.env`.
+- Le broker MQTT n'écoute que le LAN, avec authentification et ACL par compte.
+- Le serveur public n'ouvre que les ports nécessaires ; le collecteur initie
+  la connexion sortante (pas d'entrée réseau sur le serveur home).
+- Lecture seule côté onduleur : jamais de commande DP105/DP108.
