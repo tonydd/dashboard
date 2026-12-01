@@ -5,6 +5,8 @@ namespace App\Enum;
 enum KeyValueKey: string
 {
     case Fuel = 'fuel';
+    case WasteCollections = 'waste_collections';
+    case TrainDepartures = 'train_departures';
     case Solar = 'solar';
     case Home = 'home';
     case Heating = 'heating';

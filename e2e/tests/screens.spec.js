@@ -42,6 +42,35 @@ test('tablet timer supports selecting and starting a preset', async ({ page }) =
   await expect.poll(() => page.evaluate(() => localStorage.getItem('timer-oven'))).toMatch(/^\d+$/);
 });
 
+test('local widgets fit the 1280×800 tablet and show collection and train status', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/api/local/waste', (route) => route.fulfill({
+    json: { household: '2027-01-13', recycling: '2027-01-08' },
+  }));
+  await page.route('**/api/local/trains', (route) => route.fulfill({
+    json: {
+      available: true, stale: false, collectedAt: '2026-12-01T17:38:00+01:00',
+      departures: [
+        { destination: 'Strasbourg', scheduled: '2026-12-01T18:00:00+01:00', delay: 300, platform: 'A', cancelled: false, noRealtime: false },
+        { destination: 'Wissembourg', scheduled: '2026-12-01T18:15:00+01:00', delay: 0, platform: null, cancelled: true, noRealtime: false },
+        { destination: 'Strasbourg', scheduled: '2026-12-01T18:30:00+01:00', delay: 0, platform: null, cancelled: false, noRealtime: true },
+      ],
+    },
+  }));
+  await page.goto('/tablet');
+  await expect(page.locator('[data-widget="waste"]')).toContainText('13 janv.');
+  await expect(page.locator('[data-widget="trains"]')).toContainText('+5 min');
+  await expect(page.locator('[data-widget="trains"]')).toContainText('supprimé');
+  await expect(page.locator('[data-widget="trains"]')).toContainText('horaire');
+  for (const name of ['fuel', 'waste', 'trains', 'news']) {
+    const widget = page.locator(`[data-widget="${name}"]`);
+    const box = await widget.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(800);
+    expect(await widget.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true);
+  }
+});
+
 test('tablet opens and closes the weather forecast dialog', async ({ page }) => {
   await page.goto('/tablet');
   await page.locator('[data-widget="weather"]').click();

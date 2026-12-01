@@ -206,9 +206,42 @@ body {
 
 .fuel-news {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1.15fr 1.4fr 1.45fr;
   gap: 14px;
   min-height: 0;
+}
+
+.local-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.local-widget h2 {
+  margin-bottom: 4px;
+}
+
+.local-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 15px;
+}
+
+.local-row strong {
+  color: var(--accent-cool);
+  white-space: nowrap;
+}
+
+.local-widget small {
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.local-widget [data-trains-status][data-stale='true'] {
+  color: #ffcb82;
 }
 
 .widget {

@@ -147,6 +147,10 @@ Les tâches planifiées de l'application partagent le transport Symfony Schedule
 docker compose exec -T php sh -c 'cd /var/www/html && php bin/console messenger:consume scheduler_default --time-limit=3600'
 ```
 
+Le tableau des trains de Soultz-sous-Forêts est alimenté toutes les deux minutes par Train Nomade (données SNCF, licence ODbL), puis stocké dans `key_value`. En l'absence du worker, une actualisation ponctuelle est possible avec `docker compose exec -T php sh -c 'cd /var/www/html && php bin/console app:trains:refresh'`. La date de péremption de la source est affichée comme une indisponibilité du direct.
+
+Les collectes SMICTOM de Soultz-sous-Forêts/Hohwiller proviennent d'une extraction ponctuelle des PDF 2026 et 2027, importée par migration dans `key_value` (`waste_collections`). Il n'y a pas d'import automatique : une nouvelle extraction et une migration sont nécessaires pour 2028 ; après la dernière date enregistrée, le widget indique que le calendrier est indisponible. Après une modification directe en base ou par migration, invalider l'entrée partagée avec `php bin/console cache:pool:delete cache.app key_value.WasteCollections`.
+
 En production Docker, le service `scheduler` maintient ce consommateur et le service `messenger` traite les messages async; ils redémarrent automatiquement. En local, lancer un consommateur async séparé si l'application a placé des messages en file :
 
 ```sh

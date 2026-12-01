@@ -80,6 +80,8 @@ La validation, la bascule et le retour arrière du proxy sont documentés dans l
 
 Les services Docker `scheduler` et `messenger` remplacent respectivement le worker de tâches planifiées et le consommateur de messages async. Valkey persiste les files avec AOF dans son volume Docker; inclure ce volume dans la stratégie de sauvegarde/récupération. Pour les déploiements suivants, l'archive peut omettre `database.sql.gz`.
 
+Le scheduler relève les départs de Soultz-sous-Forêts depuis Train Nomade toutes les deux minutes. Le calendrier des déchets 2026–2027 est importé en base par migration ; une nouvelle extraction et une migration sont nécessaires pour 2028.
+
 Après avoir vérifié que le worker Docker `dashboard-prod-scheduler-1` fonctionne, désactiver l'ancien worker Supervisor. Si aucun autre programme n'est géré par Supervisor :
 
 ```sh

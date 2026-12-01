@@ -499,6 +499,65 @@ if (tablet) {
       target.appendChild(row);
     });
   });
+  const refreshWaste = () => refreshEndpoint('/api/local/waste', '[data-widget="waste"]', (data) => {
+    const target = document.querySelector('[data-waste-list]');
+    if (!target || !data || typeof data !== 'object') throw new Error('Calendrier des déchets indisponible.');
+    clearChildren(target);
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
+    [['household', 'Ordures'], ['recycling', 'Tri']].forEach(([key, label]) => {
+      const row = document.createElement('div');
+      row.className = 'local-row';
+      const name = document.createElement('span');
+      const date = document.createElement('strong');
+      name.textContent = label;
+      if (typeof data[key] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data[key])) {
+        const value = new Date(`${data[key]}T12:00:00+01:00`);
+        date.textContent = data[key] === today ? "Aujourd’hui" : value.toLocaleDateString('fr-FR', {
+          timeZone: 'Europe/Paris', weekday: 'short', day: 'numeric', month: 'short',
+        });
+      } else {
+        date.textContent = 'Indisponible';
+      }
+      row.append(name, date);
+      target.appendChild(row);
+    });
+  });
+  const refreshTrains = () => refreshEndpoint('/api/local/trains', '[data-widget="trains"]', (data) => {
+    const target = document.querySelector('[data-trains-list]');
+    const status = document.querySelector('[data-trains-status]');
+    if (!target || !status || !data || typeof data.available !== 'boolean') throw new Error('Horaires indisponibles.');
+    clearChildren(target);
+    if (!data.available) {
+      target.textContent = 'Horaires indisponibles.';
+      status.textContent = 'Train Nomade · SNCF';
+      status.dataset.stale = 'true';
+      return;
+    }
+    if (!Array.isArray(data.departures)) throw new Error('Réponse trains invalide.');
+    const collected = new Date(data.collectedAt);
+    status.dataset.stale = String(data.stale);
+    const time = Number.isFinite(collected.getTime())
+      ? collected.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+    status.textContent = `${data.stale ? 'Direct indisponible · relevé' : 'Relevé'} ${time} · Train Nomade / SNCF`;
+    if (data.departures.length === 0) {
+      target.textContent = 'Aucun départ connu dans le flux.';
+    }
+    data.departures.forEach((train) => {
+      const row = document.createElement('div');
+      row.className = 'local-row';
+      const destination = document.createElement('span');
+      const departure = document.createElement('strong');
+      const scheduled = new Date(train.scheduled);
+      const timeLabel = Number.isFinite(scheduled.getTime())
+        ? scheduled.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+      destination.textContent = train.destination;
+      departure.textContent = !data.stale && train.cancelled ? `${timeLabel} supprimé`
+        : `${timeLabel}${!data.stale && !train.noRealtime && train.delay >= 60 ? ` +${Math.round(train.delay / 60)} min` : ''}${!data.stale && train.platform ? ` · ${train.platform}` : ''}`;
+      if (!data.stale && train.noRealtime && !train.cancelled) departure.textContent += ' · horaire';
+      row.append(destination, departure);
+      target.appendChild(row);
+    });
+  });
   const refreshWeather = () => refreshEndpoint('/api/weather', '[data-widget="weather"]', (data) => {
     const target = document.querySelector('[data-widget="weather"] [data-weather-current]');
     if (!target || !data.current) throw new Error('Réponse météo invalide.');
@@ -581,11 +640,15 @@ if (tablet) {
   refreshThermor();
   refreshWaterQuality();
   refreshFuel();
+  refreshWaste();
+  refreshTrains();
   refreshWeather();
   refreshNews();
   setInterval(refreshThermor, 120000);
   setInterval(refreshWaterQuality, 720000);
   setInterval(refreshFuel, 21600000);
+  setInterval(refreshWaste, 3600000);
+  setInterval(refreshTrains, 120000);
   setInterval(refreshWeather, 600000);
   setInterval(refreshNews, 900000);
 }

@@ -41,6 +41,15 @@ final class DashboardControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(401);
     }
 
+    public function testLocalInfoApisRequireAuthentication(): void
+    {
+        $client = static::createClient();
+        foreach (['/api/local/trains', '/api/local/waste'] as $path) {
+            $client->request('GET', $path);
+            self::assertResponseStatusCodeSame(401);
+        }
+    }
+
     public function testCameraTokenRefusesUnsupportedRolesForAnonymousUsersToo(): void
     {
         $client = static::createClient();

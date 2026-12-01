@@ -7,6 +7,7 @@ use App\Scheduler\Message\ServerMetricsMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
 use App\Scheduler\Message\ThermorScheduleMessage;
+use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
@@ -31,6 +32,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
             RecurringMessage::every(300, new ServerMetricsMessage()),
+            RecurringMessage::every(120, new TrainDeparturesMessage()),
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
         );
 
