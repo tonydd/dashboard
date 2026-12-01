@@ -5,6 +5,7 @@
   <header class="status-header">
     <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
     <a href="{{ path('tablet_background_settings') }}" class="status-return">Image de fond</a>
+    <a href="{{ path('notifications') }}" class="status-return">Notifications</a>
     {% if is_granted('ROLE_ADMIN') %}
       <a href="{{ path('trusted_devices') }}" class="status-return">Appareils de confiance</a>
       <a href="{{ path('dashboard_admin') }}" class="status-return">Admin</a>

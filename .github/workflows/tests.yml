@@ -36,6 +36,10 @@ jobs:
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
+      - name: Run notification frontend tests
+        working-directory: symfony
+        run: node --test tests/Frontend/*.test.cjs
+
       - name: Install Playwright
         working-directory: e2e
         run: npm ci

@@ -35,6 +35,26 @@ La configuration serveur de la météo et du nom de station carburant se place d
 
 `THERMOR_API_TOKEN` est facultatif : sans cette variable, la lecture de l'état du chauffe-eau reste disponible, mais les commandes de pilotage répondent `503` jusqu'à sa configuration.
 
+### Infrastructure Web Push
+
+Les inscriptions sont accessibles depuis la page Notifications ; les administrateurs y gèrent les envois, rappels et règles. Les variables `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` et `VAPID_SUBJECT` sont facultatives et vides par défaut, mais nécessaires pour envoyer. Les placer ensemble dans le `.env` Symfony de l'archive chiffrée, et non dans `.env.compose.prod` : ce fichier Symfony alimente les services `php`, `scheduler` et `messenger` sans être remplacé par l'interpolation Compose. Le sujet est une URL HTTPS ou une adresse de contact `mailto:`.
+
+Sur une base existante, la migration `Version20261202130000` doit être appliquée avant l'utilisation de la page ; prévoir une sauvegarde et noter que le script de déploiement applique les migrations après le démarrage de MySQL.
+
+Les services `scheduler` et `messenger` doivent tous deux fonctionner : le premier recherche chaque minute les livraisons en attente, le second les transmet. Une acceptation par le fournisseur ne garantit pas la réception sur l'appareil et un doublon reste possible après un incident. Les livraisons terminées sont purgées après sept jours.
+
+Les rappels sont également balayés chaque minute par `scheduler`. Ils utilisent `APP_TIMEZONE` pour le calcul des dates et les deux workers pour l'envoi. Après un arrêt, le rattrapage est limité à 24 heures et une récurrence ne produit que sa dernière échéance ; les détails des calendriers et des états sont décrits dans [la configuration locale](LOCAL_SETUP.md#infrastructure-web-push).
+
+Les règles conditionnelles utilisent aussi ce balayage et les deux workers ; une règle météo active ajoute une collecte OpenWeatherMap toutes les 15 minutes. Vérifier le quota du fournisseur et la fraîcheur des sources décrite dans [la configuration locale](LOCAL_SETUP.md#infrastructure-web-push).
+
+Le proxy doit servir `/notification-worker.js` à la racine en HTTPS. Les conditions d'installation, notamment sur iOS/iPadOS, et la réactivation après révocation ou expiration sont décrites dans [la configuration locale](LOCAL_SETUP.md#infrastructure-web-push).
+
+Le fichier frontend optionnel `DASHBOARD_ENV_FILE`, chargé ensuite par `php`, ne doit pas définir ces variables : il primerait sur le fichier Symfony pour ce seul service.
+
+Générer la paire avec la procédure protégée de [configuration locale](LOCAL_SETUP.md#infrastructure-web-push), puis transférer le fichier obtenu par un canal sécurisé et reporter ses valeurs dans le `.env` Symfony de l'archive chiffrée. Supprimer ensuite les copies en clair ; ne jamais afficher ou journaliser la clé privée, la placer dans une commande ou l'exposer au navigateur. Limiter l'accès à l'archive, aux environnements des conteneurs et à Docker.
+
+Pour la rotation, générer une nouvelle paire, remplacer les deux clés simultanément dans l'archive et redéployer afin de recréer `php`, `scheduler` et `messenger` avec les mêmes valeurs. Prévoir une réactivation sur chaque appareil inscrit avec l'ancienne clé publique ; ne pas supprimer l'ancienne paire avant d'avoir organisé cette transition.
+
 Pour préparer l'archive, partir de l'archive actuelle, la déchiffrer dans un dossier temporaire sous `/dev/shm`, puis y ajouter ou remplacer `.env.compose.prod`. Copier les valeurs du modèle `.env.compose.prod.example` et renseigner les identifiants MySQL et les ports loopback libres (`9100` pour PHP, `9101` pour l'ancien proxy et `9102` pour la caméra par défaut).
 
 Deux scripts modifient l'archive chiffrée en place (déchiffrement en RAM, vérification post-réencrypt, sauvegarde `.bak` puis remplacement atomique) :

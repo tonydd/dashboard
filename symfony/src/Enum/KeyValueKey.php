@@ -16,6 +16,7 @@ enum KeyValueKey: string
     case ThermorApiRateLimit = 'thermor_api_rate_limit';
 
     case WaterQuality = 'water_quality';
+    case Weather = 'weather';
     case Background = 'day_image';
     case DashboardSlideshowReturnSeconds = 'dashboard_slideshow_return_seconds';
     case DashboardSlideshowDurationSeconds = 'dashboard_slideshow_duration_seconds';

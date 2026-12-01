@@ -3,12 +3,14 @@
 namespace App\Scheduler;
 
 use App\Scheduler\Message\FuelMessage;
+use App\Scheduler\Message\NotificationSweepMessage;
 use App\Scheduler\Message\ServerMetricsMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
 use App\Scheduler\Message\ThermorScheduleMessage;
 use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
+use App\Scheduler\Message\WeatherSnapshotMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule;
@@ -29,6 +31,8 @@ class ScheduleProvider implements ScheduleProviderInterface
             // fire reliably across worker restarts (fuel silently stopped for
             // days in production because of this).
             RecurringMessage::cron('5 * * * *', new FuelMessage()),
+            RecurringMessage::cron('* * * * *', new NotificationSweepMessage()),
+            RecurringMessage::cron('*/15 * * * *', new WeatherSnapshotMessage()),
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
             RecurringMessage::every(300, new ServerMetricsMessage()),

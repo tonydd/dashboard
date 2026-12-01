@@ -27,6 +27,9 @@ services:
       CAMERA_WS_URL: ${CAMERA_WS_URL:-ws://{host}:8081}
       SOLAR_PUSH_TOKEN: ${SOLAR_PUSH_TOKEN:-}
       HOME_PUSH_TOKEN: ${HOME_PUSH_TOKEN:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       # The built-in server is single-threaded by default; workers are needed
       # so the solar SSE stream does not block every other dev request.
       PHP_CLI_SERVER_WORKERS: 8

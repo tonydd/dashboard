@@ -118,7 +118,7 @@ compose run --rm --no-deps --user www-data php \
     --no-interaction --allow-no-migration --env=prod
 
 echo "=== Démarrage des services applicatifs ==="
-compose up -d php scheduler webcam-ws
+compose up -d php scheduler messenger webcam-ws
 compose exec --user www-data --no-TTY php php bin/console about --env=prod
 
 echo

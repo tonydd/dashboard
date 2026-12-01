@@ -88,7 +88,26 @@ final readonly class WaterQualityService
                 ($finalScore >= 5 ? "Qualité moyenne" :
                     ($finalScore >= 3 ? "Qualité médiocre" : "Eau non conforme")));
 
-        return ["score" => round($finalScore, 1), "status" => $status];
+        $samples = $data['data'] ?? [];
+        $oldestSample = null;
+        foreach ($samples as $sample) {
+            $date = $sample['date_prelevement'] ?? null;
+            if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T.*)?$/', $date)) {
+                $oldestSample = null;
+                break;
+            }
+            $day = substr($date, 0, 10);
+            $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, new \DateTimeZone('UTC'));
+            if ($parsed === false || $parsed->format('Y-m-d') !== $day) {
+                $oldestSample = null;
+                break;
+            }
+            if ($oldestSample === null || $day < $oldestSample) {
+                $oldestSample = $day;
+            }
+        }
+
+        return ["score" => round($finalScore, 1), "status" => $status, "sampleCount" => count($samples), "oldestSampleAt" => $oldestSample];
     }
 
     /**

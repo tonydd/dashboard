@@ -42,6 +42,7 @@ services:
     ports:
       - "127.0.0.1:${PHP_BIND_PORT:-9100}:80"
     env_file:
+      # VAPID settings are supplied by this file, not Compose interpolation.
       - ${SYMFONY_ENV_FILE:?Set SYMFONY_ENV_FILE to the decrypted Symfony env file}
       - ${DASHBOARD_ENV_FILE:-/dev/null}
     environment: &app_environment
@@ -70,6 +71,7 @@ services:
     user: www-data
     working_dir: /var/www/html
     env_file:
+      # The same Symfony env file supplies VAPID settings to the worker.
       - ${SYMFONY_ENV_FILE:?Set SYMFONY_ENV_FILE to the decrypted Symfony env file}
     command:
       [
@@ -99,6 +101,7 @@ services:
     user: www-data
     working_dir: /var/www/html
     env_file:
+      # The same Symfony env file supplies VAPID settings to the worker.
       - ${SYMFONY_ENV_FILE:?Set SYMFONY_ENV_FILE to the decrypted Symfony env file}
     command:
       [

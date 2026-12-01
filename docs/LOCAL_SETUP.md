@@ -69,6 +69,42 @@ Le lancement direct requiert aussi l'extension PHP Redis et Valkey accessible vi
 
 Les paramètres MySQL et le dossier hôte des fonds d’écran peuvent être adaptés dans `.env` avec `BACKGROUND_HOST_PATH`. Docker utilise `./symfony/var/backgrounds` par défaut.
 
+## Infrastructure Web Push
+
+Les appareils peuvent être inscrits depuis la page « Notifications » accessible depuis Statut. Les trois variables peuvent rester vides sans empêcher le démarrage, mais l'envoi exige une configuration VAPID valide.
+
+Sur une base existante, appliquer les migrations avant d'ouvrir la page Notifications : la migration `Version20261202130000` crée les tables nécessaires. La commande locale figure dans les étapes de démarrage ci-dessus.
+
+L'envoi manuel depuis la page Notifications est réservé aux administrateurs et exige l'identité secrète d'un appareil actif. Il met les notifications en attente pour les autres appareils actifs. Les envois acceptés sont limités globalement à 10 par minute dans Valkey ; si Valkey est indisponible, la limite ne peut pas être vérifiée et la requête échoue.
+
+La reprise nécessite les deux consommateurs `scheduler_default` et `async` décrits ci-dessous. Le scheduler recherche les livraisons en attente chaque minute, y compris après un arrêt ; une livraison confirmée par le fournisseur n'atteste pas sa réception par l'appareil. Les erreurs temporaires sont retentées au maximum trois fois au total ; un abonnement expiré (404 ou 410) est désactivé. Le fournisseur conserve le message au maximum une heure. Un incident après l'acceptation peut produire un doublon. Les données de livraison terminées sont purgées après sept jours.
+
+Les administrateurs créent et gèrent les rappels sur la page Notifications. Les dates sont saisies dans `APP_TIMEZONE` (par défaut `Europe/Paris`) et stockées en UTC ; tous les services doivent utiliser le même fuseau. Si ce fuseau change, vérifier et modifier les rappels existants : leur prochaine échéance déjà enregistrée ne change pas automatiquement. La saisie guidée propose des intervalles divisant 60 minutes, des jours de semaine et des mois ; les intervalles mensuels divisant 12 sont ancrés sur janvier. Le mode avancé accepte cinq champs cron numériques (listes, plages et pas). La prévisualisation indique l'expression exécutée et la prochaine échéance. Une heure inexistante est sautée pour une récurrence et refusée pour une saisie ponctuelle ; une heure répétée ne déclenche qu'à sa première occurrence. Le 29, 30 ou 31 d'un mois absent est sauté, sans report. La date de fin est incluse.
+
+Après un arrêt du scheduler, les rappels uniques sont rattrapés pendant 24 heures ; pour une récurrence seule la dernière échéance de cette fenêtre est émise. Les échéances plus anciennes sont signalées expirées. Sans appareil cible actif, l'échéance est signalée et ne sera pas rejouée. Une réactivation ignore les échéances survenues pendant la désactivation ; une échéance unique passée doit être modifiée. Modifier ou supprimer un rappel ne retire pas les notifications déjà mises en file.
+
+Les règles conditionnelles sont évaluées chaque minute par le scheduler et partagent la file de livraison des rappels. La page Notifications permet aux administrateurs de les configurer et affiche leur état, leur mesure et leurs cibles actives. Une condition vraie à l'activation déclenche une notification ; le retour à faux réarme la règle. Une répétition facultative est comprise entre 60 secondes et 30 jours. Une mesure indisponible ne modifie pas l'état ; sans cible active, une notification due reste en attente d'une prochaine évaluation valide. La modification de la condition ou la réactivation réinitialise l'état ; les notifications déjà en file ne sont pas annulées.
+
+L'API `GET /api/push/sources` décrit les sources, unités, opérateurs et paramètres disponibles. `POST /api/push/rules` et `PUT /api/push/rules/{id}` acceptent les champs JSON `name`, `title`, `message`, `source`, `condition` (`operator`, `threshold`, `parameter` facultatif), `repeatIntervalSeconds` (entier ou null), `enabled`, `targetAll` et `targets` (identifiants numériques). Les opérateurs numériques sont `lt`, `lte`, `eq`, `gte` et `gt` ; pour une suppression de train, seul `eq` avec un booléen est admis. `PATCH /api/push/rules/{id}/enabled` reçoit `{"enabled":true}` ou `false` ; `DELETE /api/push/rules/{id}` supprime la règle. Toutes les mutations exigent le jeton `X-CSRF-Token` de `/api/session`.
+
+Les limites de fraîcheur sont de 30 min pour la météo (observation et collecte), 5 min pour chauffage et solaire, 15 min pour le chauffe-eau, 10 min pour les trains (avec temps réel et expiration fournisseur), 3 h pour les carburants et 36 h pour la collecte d'eau. Le score d'eau exige aussi des prélèvements datés de moins de 366 jours : une réponse vide ou non datée est indisponible pour les règles. Les collectes de déchets utilisent les dates futures du calendrier configuré. Le prochain train est identifié par son numéro et son heure prévue. Une règle extérieure active ajoute une collecte OpenWeatherMap toutes les 15 min, partagée entre les règles, en plus des requêtes météo du tableau de bord ; tenir compte de cette cadence dans le quota fournisseur. Une modification des unités météo nécessite d'attendre la prochaine collecte.
+
+Web Push exige HTTPS, sauf sur `localhost` ; l'accès depuis un téléphone à l'adresse IP locale en HTTP ne suffit pas. Sur iOS/iPadOS 16.4 ou ultérieur, ajouter le site à l'écran d'accueil puis l'ouvrir depuis son icône avant d'activer les notifications. Le navigateur doit également prendre en charge les notifications et les service workers ; l'autorisation est demandée uniquement lors de l'activation. Si elle est refusée, la modifier dans les réglages du navigateur ou du système. Une PWA et un navigateur peuvent avoir des inscriptions distinctes sur le même appareil.
+
+Chaque inscription conserve une identité secrète dans le stockage local du navigateur ; effacer ces données peut nécessiter un désabonnement local et une nouvelle inscription. Un appareil révoqué par l'administrateur reste désactivé jusqu'à une activation explicite sur cet appareil. Si un abonnement expire ou si la clé VAPID change, ouvrir la page Notifications et suivre l'instruction de réactivation.
+
+En cas d'échec, vérifier d'abord la configuration VAPID, la permission et les appareils actifs dans la page, puis Valkey et les deux workers. Une règle dont la source est indisponible ou périmée attend une mesure valide ; consulter les états affichés et les journaux applicatifs sans y copier de secrets ni d'abonnements. Une mise en file ne confirme pas la réception.
+
+Pour préparer une paire de clés, après le démarrage du conteneur PHP, générer un fichier local ignoré par Git, lisible uniquement par son propriétaire :
+
+```sh
+(umask 077; set -C; docker compose exec -T php sh -c 'cd /var/www/html && php -r '"'"'require "vendor/autoload.php"; $keys = \Minishlink\WebPush\VAPID::createVapidKeys(); echo "VAPID_PUBLIC_KEY=".$keys["publicKey"].PHP_EOL."VAPID_PRIVATE_KEY=".$keys["privateKey"].PHP_EOL;'"'"'' > .vapid-keys.local)
+```
+
+Copier les valeurs dans le `.env` racine avec un éditeur sécurisé, puis supprimer `.vapid-keys.local`. Définir aussi `VAPID_SUBJECT` comme une adresse `mailto:` de contact ou une URL HTTPS. Ne pas publier, journaliser ou transmettre la clé privée au navigateur ; éviter les commandes affichant les environnements et les secrets dans l'historique du shell. Recréer le conteneur `php` après modification de `.env` ; les workers locaux lancés avec `docker compose exec php` héritent de sa configuration. Sans Docker, utiliser `symfony/.env.local`.
+
+Pour une rotation, générer une nouvelle paire, remplacer les deux clés ensemble et recréer le conteneur et ses workers. Les abonnements liés à l'ancienne clé publique doivent être réactivés sur chaque appareil ; conserver la paire existante tant que cette transition n'est pas organisée.
+
 ## Pilotage du mode absence
 
 Le pilotage du chauffe-eau via l’API exige un jeton Bearer distinct, gardé côté serveur. Générer un secret puis le définir dans le `.env` à la racine :

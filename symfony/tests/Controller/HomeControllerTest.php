@@ -115,6 +115,9 @@ final class HomeControllerTest extends WebTestCase
         self::assertResponseIsSuccessful();
         $body = json_decode($client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('Salon', $body['rooms'][0]['name']);
+
+        $client->request('GET', '/tablet');
+        self::assertResponseIsSuccessful();
     }
 
     public function testHeatingEndpointsRequireAuthentication(): void

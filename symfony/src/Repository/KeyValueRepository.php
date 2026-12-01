@@ -33,6 +33,12 @@ class KeyValueRepository extends ServiceEntityRepository
         return $this->getCachedEntry($key)['updatedAt'];
     }
 
+    /** @return array{value: mixed, updatedAt: ?\DateTimeInterface} */
+    public function getSnapshot(KeyValueKey $key): array
+    {
+        return $this->getCachedEntry($key);
+    }
+
     /**
      * Values are cached in Valkey without expiry; setValue() invalidates the
      * entry on every write, so a cached value is always the last written one.

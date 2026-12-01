@@ -51,6 +51,7 @@ final class KeyValueRepositoryTest extends TestCase
         self::assertSame('cached', $repository->getValue(KeyValueKey::Fuel));
         self::assertSame('cached', $repository->getValue(KeyValueKey::Fuel));
         self::assertSame($stored->getUpdatedAt(), $repository->getUpdatedAt(KeyValueKey::Fuel));
+        self::assertSame(['value' => 'cached', 'updatedAt' => $stored->getUpdatedAt()], $repository->getSnapshot(KeyValueKey::Fuel));
     }
 
     public function testSetValueInvalidatesTheCache(): void
