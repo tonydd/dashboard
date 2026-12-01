@@ -135,7 +135,9 @@ async function pollCurrentHeating() {
 }
 
 function startHeatingStream() {
-  if (!document.querySelector('[data-heating-rooms]')) return;
+  // Only the /heating page has the live room grid; the tablet widget also
+  // carries a [data-heating-rooms] container but is rendered by dashboard.js.
+  if (!document.querySelector('main.heating-page [data-heating-rooms]')) return;
   pollCurrentHeating();
   const source = new EventSource('/api/heating/stream');
   source.addEventListener('heating', (event) => {
