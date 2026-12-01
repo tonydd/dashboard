@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function worker() {
+function worker(windows = []) {
   const handlers = {};
   const shown = [];
   const opened = [];
   const self = {
     location: { origin: 'https://dashboard.example' },
     registration: { showNotification: async (title, options) => shown.push({ title, options }) },
-    clients: { matchAll: async () => [], openWindow: async (url) => opened.push(url) },
+    clients: { matchAll: async () => windows, openWindow: async (url) => { opened.push(url); return {}; } },
     addEventListener: (type, handler) => { handlers[type] = handler; },
   };
   vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL });
@@ -30,15 +30,77 @@ test('push displays payload and limits its destination to the same origin', asyn
   }
 });
 
-test('malformed push remains visible and clicks cannot open an external site', async () => {
+test('push also sends its contents to tablet and slideshow windows only', async () => {
+  const messages = [];
+  const windows = ['/tablet', '/slideshow?test=1', '/notifications', 'https://other.example/tablet']
+    .map((path) => ({
+      url: new URL(path, 'https://dashboard.example').href,
+      postMessage: (message) => messages.push({ path, message }),
+    }));
+  const { handlers, shown } = worker(windows);
+  let task;
+  handlers.push({ data: { json: () => ({ title: 'Rappel', message: 'Bonjour', id: 'one' }) }, waitUntil: (promise) => { task = promise; } });
+  await task;
+  assert.equal(shown.length, 1);
+  assert.deepEqual(messages.map(({ path }) => path), ['/tablet', '/slideshow?test=1']);
+  for (const { message } of messages) {
+    assert.equal(message.type, 'push-notification');
+    assert.equal(message.title, 'Rappel');
+    assert.equal(message.message, 'Bonjour');
+    assert.equal(message.id, 'one');
+  }
+});
+
+test('a click opens the full notification and rejects an external destination', async () => {
   const { handlers, shown, opened } = worker();
   let task;
   handlers.push({ data: { json: () => { throw new Error('invalid'); } }, waitUntil: (promise) => { task = promise; } });
   await task;
   assert.equal(shown[0].title, 'Dashboard');
   let closed = false;
-  handlers.notificationclick({ notification: { data: { url: 'https://evil.example/' }, close: () => { closed = true; } }, waitUntil: (promise) => { task = promise; } });
+  handlers.notificationclick({ notification: {
+    title: 'Rappel', body: 'Message complet', data: { url: 'https://evil.example/' }, close: () => { closed = true; },
+  }, waitUntil: (promise) => { task = promise; } });
   await task;
   assert.ok(closed);
-  assert.equal(opened[0], 'https://dashboard.example/tablet');
+  const url = new URL(opened[0]);
+  assert.equal(url.origin + url.pathname, 'https://dashboard.example/notification-detail');
+  assert.deepEqual(JSON.parse(decodeURIComponent(url.hash.slice(1))), {
+    title: 'Rappel', message: 'Message complet', url: '/tablet',
+  });
+});
+
+test('click navigates an existing window and preserves an internal destination', async () => {
+  let destination;
+  let focused = false;
+  let closed = false;
+  const window = {
+    url: 'https://dashboard.example/notifications',
+    navigate: async (url) => { destination = url; return { focus: async () => { focused = true; } }; },
+  };
+  const { handlers, opened } = worker([window]);
+  let task;
+  handlers.notificationclick({ notification: {
+    title: 'Test', body: 'Contenu', data: { url: '/heating?q=1' }, close: () => { closed = true; },
+  }, waitUntil: (promise) => { task = promise; } });
+  await task;
+  assert.equal(JSON.parse(decodeURIComponent(new URL(destination).hash.slice(1))).url, '/heating?q=1');
+  assert.ok(focused);
+  assert.ok(closed);
+  assert.equal(opened.length, 0);
+});
+
+test('does not close a notification when its details cannot be opened', async () => {
+  let closed = false;
+  const window = {
+    url: 'https://dashboard.example/tablet',
+    navigate: async () => { throw new Error('navigation failed'); },
+  };
+  const { handlers } = worker([window]);
+  let task;
+  handlers.notificationclick({ notification: {
+    title: 'Test', body: 'Message', close: () => { closed = true; },
+  }, waitUntil: (promise) => { task = promise; } });
+  await assert.rejects(task, /navigation failed/);
+  assert.equal(closed, false);
 });

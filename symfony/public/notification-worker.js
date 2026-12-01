@@ -23,25 +23,41 @@ self.addEventListener('push', (event) => {
     data: { url },
   };
   if (typeof payload.id === 'string' && payload.id.length <= 128) options.tag = payload.id;
-  event.waitUntil(self.registration.showNotification(
-    typeof payload.title === 'string' && payload.title ? payload.title : 'Dashboard',
-    options,
-  ));
+  const title = typeof payload.title === 'string' && payload.title ? payload.title : 'Dashboard';
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, options);
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const window of windows) {
+      const clientUrl = new URL(window.url);
+      if (clientUrl.origin === self.location.origin && ['/tablet', '/slideshow'].includes(clientUrl.pathname)) {
+        window.postMessage({ type: 'push-notification', title, message: options.body, id: options.tag || null });
+      }
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const target = new URL(event.notification.data?.url || '/tablet', self.location.origin);
-  const url = target.origin === self.location.origin ? target.href : new URL('/tablet', self.location.origin).href;
+  const notification = event.notification;
+  let destination = '/tablet';
+  try {
+    const target = new URL(notification.data?.url || '/tablet', self.location.origin);
+    if (target.origin === self.location.origin) destination = target.pathname + target.search + target.hash;
+  } catch {
+    // Keep the dashboard destination for malformed URLs.
+  }
+  const details = { title: notification.title || 'Dashboard', message: notification.body || '', url: destination };
+  const url = new URL('/notification-detail#' + encodeURIComponent(JSON.stringify(details)), self.location.origin).href;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find((window) => new URL(window.url).origin === self.location.origin);
     if (client) {
-      await client.navigate(url);
-      await client.focus();
+      const navigated = await client.navigate(url);
+      if (navigated) await navigated.focus();
+      else if (!await self.clients.openWindow(url)) throw new Error('Unable to open notification details');
     } else {
-      await self.clients.openWindow(url);
+      if (!await self.clients.openWindow(url)) throw new Error('Unable to open notification details');
     }
+    notification.close();
   })());
 });
 

@@ -21,6 +21,10 @@ final class PushDeviceControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(401);
         $client->request('GET', '/notifications');
         self::assertSelectorExists('#dashboard-login');
+        $client->request('GET', '/notification-detail');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('[data-notification-detail]');
+        self::assertResponseHeaderSame('Referrer-Policy', 'no-referrer');
     }
 
     public function testViewerCannotAdministerDevicesAndMutationRequiresCsrf(): void

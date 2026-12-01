@@ -1,5 +1,60 @@
 const { test, expect } = require('@playwright/test');
 
+test('notification detail displays the full message and keeps it on reload', async ({ page }) => {
+  const details = { title: 'Rappel <important>', message: 'Première ligne\n<b>Message complet</b>', url: '/tablet' };
+  const fragment = encodeURIComponent(JSON.stringify(details));
+  const response = await page.goto(`/notification-detail#${fragment}`);
+  expect(response.status()).toBe(200);
+  await expect(page.locator('[data-notification-title]')).toHaveText(details.title);
+  await expect(page.locator('[data-notification-message]')).toHaveText(details.message);
+  await expect(page.locator('[data-notification-message] b')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/notification-detail$/);
+  await page.reload();
+  await expect(page.locator('[data-notification-message]')).toHaveText(details.message);
+  await expect(page.locator('[data-notification-link]')).toHaveAttribute('href', 'http://127.0.0.1:8001/tablet');
+
+  const invalid = encodeURIComponent(JSON.stringify({ title: 'Test', message: 'Texte', url: '//evil.example/' }));
+  await page.goto(`/notification-detail#${invalid}`);
+  await expect(page.locator('[data-notification-title]')).toHaveText('Test');
+  await expect(page.locator('[data-notification-message]')).toHaveText('Texte');
+  await expect(page.locator('[data-notification-link]')).toHaveAttribute('href', '/tablet');
+  await page.goto('/notification-detail#not-json');
+  await expect(page.locator('[data-notification-title]')).toHaveText('Notification indisponible');
+  await page.reload();
+  await expect(page.locator('[data-notification-title]')).toHaveText('Notification indisponible');
+});
+
+test('tablet and slideshow keep push overlays until individually dismissed', async ({ page }) => {
+  expect((await page.goto('/tablet')).status()).toBe(200);
+  await expect(page.locator('.notification-overlays')).toHaveCount(1);
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.register('/notification-worker.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    const send = (id, title, message) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+      source: registration.active,
+      data: { type: 'push-notification', id, title, message },
+    }));
+    send('one', 'Premier', '<b>Texte</b>');
+    send('one', 'Premier', '<b>Texte</b>');
+    send('two', 'Second', 'Autre message');
+  });
+  const overlays = page.locator('.notification-overlay');
+  await expect(overlays).toHaveCount(2);
+  await expect(overlays.first()).toContainText('<b>Texte</b>');
+  await expect(overlays.first().locator('b')).toHaveCount(0);
+
+  expect((await page.goto('/slideshow')).status()).toBe(200);
+  await expect(overlays).toHaveCount(2);
+  await overlays.first().click();
+  await expect(overlays).toHaveCount(1);
+  await expect(overlays.first()).toContainText('Second');
+  await page.goto('/tablet');
+  await expect(overlays).toHaveCount(1);
+  await overlays.first().click();
+  await page.reload();
+  await expect(overlays).toHaveCount(0);
+});
+
 test('registers and removes a simulated push subscription', async ({ page }) => {
   let device = null;
   let permissionRequests = 0;

@@ -5,5 +5,7 @@ import './camera.js';
 import './status.js';
 import './heating.js';
 import './notifications.js';
+import './notification-overlay.js';
+import './notification-detail.js';
 import './reminders.js';
 import './rule-status.js';

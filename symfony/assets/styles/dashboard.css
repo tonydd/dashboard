@@ -295,6 +295,10 @@ body {
   --state-border: var(--state-alert);
 }
 
+.widget[data-state='notification'] {
+  --state-border: #b66cff;
+}
+
 .widget[data-state='off'] {
   --state-border: var(--state-off);
 }
@@ -305,8 +309,13 @@ body {
 }
 
 @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .widget[data-state='notification'] {
+    border-color: transparent;
+  }
+
   .widget[data-state='ok']::after,
-  .widget[data-state='alert']::after {
+  .widget[data-state='alert']::after,
+  .widget[data-state='notification']::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -342,9 +351,39 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .widget[data-state='ok']::after,
-  .widget[data-state='alert']::after {
+  .widget[data-state='alert']::after,
+  .widget[data-state='notification']::after {
     animation: none;
   }
+}
+
+.notification-overlays {
+  position: fixed;
+  z-index: 1000;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  display: grid;
+  gap: 10px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+
+.notification-overlay {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  background: rgb(13 22 30 / 95%);
+}
+
+.notification-overlay strong {
+  font-size: 1.1em;
 }
 
 .tablet-page .widget h2 {
@@ -1067,6 +1106,11 @@ dialog::backdrop {
   border: 1px solid var(--panel-border);
   border-radius: 14px;
   background: var(--panel);
+}
+
+.notification-detail-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .background-current h2,

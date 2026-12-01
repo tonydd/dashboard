@@ -40,6 +40,16 @@ class PushDeviceController extends AbstractController
         ]);
     }
 
+    #[Route('/notification-detail', name: 'notification_detail', methods: ['GET'])]
+    public function detail(): Response
+    {
+        $response = $this->render('dashboard/notification_detail.html.twig');
+        $response->headers->addCacheControlDirective('no-store');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response;
+    }
+
     #[Route('/api/push/device', name: 'api_push_device', methods: ['GET'])]
     public function current(Request $request): JsonResponse
     {
