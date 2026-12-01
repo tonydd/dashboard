@@ -71,11 +71,11 @@
             <div class="heating-row">
               <span>{{ room.name }}</span>
               <strong>
-                {{ room.temperature is not null ? (room.temperature|round(1)) ~ ' °C' : '—' }}
-                {% if room.setpoint is not null %}<em>→ {{ room.setpoint|round(1) }} °C</em>{% endif %}
+                {{ room.temperature|default(null) is not null ? (room.temperature|round(1)) ~ ' °C' : '—' }}
+                {% if room.setpoint|default(null) is not null %}<em>→ {{ room.setpoint|round(1) }} °C</em>{% endif %}
               </strong>
-              {% if room.humidity is not null %}<span class="heating-humidity">{{ room.humidity|round(0) }} %</span>{% endif %}
-              {% if room.heating %}<span class="heating-active" data-heating-active>En chauffe</span>{% endif %}
+              {% if room.humidity|default(null) is not null %}<span class="heating-humidity">{{ room.humidity|round(0) }} %</span>{% endif %}
+              {% if room.heating|default(false) %}<span class="heating-active" data-heating-active>En chauffe</span>{% endif %}
             </div>
           {% endfor %}
         </div>
