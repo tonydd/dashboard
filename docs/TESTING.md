@@ -34,7 +34,7 @@ Les tests UI s’exécutent en Chromium sur un viewport desktop et tablette. Les
 | Écran / domaine | Couverture |
 |---|---|
 | Connexion, session et accès API | PHPUnit (session, refus sans session, authentification réussie); Playwright (connexion, erreur d’identifiants) |
-| Tablette / dashboard | WebTestCase (accès anonyme); Playwright (rendu desktop/tablette, minuteur) |
+| Tablette / dashboard | WebTestCase (accès anonyme); Playwright (rendu desktop/tablette, minuteur, carrousel des actus) |
 | Chauffage Home Assistant (Wiser) | WebTestCase (ingestion 401/503/400/202, synthèse, SSE, lecture /api/heating); Playwright (rejet sans token, push 202, mise à jour du widget Chauffage par SSE) |
 | Slideshow | WebTestCase (accès anonyme); Playwright (rendu, image externe simulée) |
 | Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |

@@ -89,7 +89,9 @@ body {
 
 .tablet-page {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr) minmax(0, 1.3fr);
+  /* Clock, timers, status widgets, fuel + news: the weather is part of the
+   * status grid since the six-column layout. */
+  grid-template-rows: minmax(0, 0.65fr) auto minmax(0, 1.75fr) minmax(0, 1.1fr);
   gap: 14px;
   width: min(1280px, 100vw, 160vh);
   height: min(800px, 100vh, 62.5vw);
@@ -164,16 +166,47 @@ body {
   letter-spacing: 0.08em;
 }
 
-.status-grid {
+/* Scoped to .tablet-page: the /status page reuses .status-grid with its own
+ * auto-fit columns declared further down this file. */
+.tablet-page .status-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Six columns: three widgets per row, the heating widget spans two rows
+   * worth of columns so every room fits on a single line. */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
   min-height: 0;
 }
 
+.tablet-page .status-grid [data-widget='weather'],
+.tablet-page .status-grid [data-widget='solar'],
+.tablet-page .status-grid [data-widget='thermor'],
+.tablet-page .status-grid [data-widget='water-quality'] {
+  grid-column: span 2;
+}
+
+.tablet-page .status-grid [data-widget='heating'] {
+  grid-column: span 4;
+  /* Top-aligned with bottom clipping: the room list must never push the
+   * widget title out of view (the status widgets default to centered
+   * content, which scrolls the heading away when the list overflows). */
+  justify-content: flex-start;
+  overflow: hidden;
+  /* Tighter padding so three room rows + title always fit the row. */
+  padding: 10px 16px;
+  gap: 4px;
+}
+
+/* The room list absorbs height changes (stream error banner, extra rooms):
+ * it clips itself instead of pushing the title or the error out of sight. */
+.tablet-page .status-grid [data-widget='heating'] [data-heating-rooms] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .fuel-news {
   display: grid;
-  grid-template-columns: 1fr 2fr;
+  grid-template-columns: 1fr 1fr;
   gap: 14px;
   min-height: 0;
 }
@@ -330,9 +363,23 @@ body {
   cursor: pointer;
 }
 
-.weather strong {
+.weather-current {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.weather-current strong {
   color: var(--accent-cool);
-  font-size: 28px;
+  font-size: clamp(24px, 3vw, 36px);
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-current span {
+  color: var(--muted);
+  font-size: clamp(14px, 1.4vw, 18px);
 }
 
 .fuel-row {
@@ -351,12 +398,22 @@ body {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 5px 0;
+  padding: 3px 0;
   border-bottom: 1px solid rgb(255 255 255 / 10%);
 }
 
 .heating-row:last-child {
   border-bottom: none;
+}
+
+/* Room rows stay compact: without this the status-grid strong size
+ * (up to 36px) makes three rooms overflow the widget. */
+.status-grid [data-widget='heating'] strong {
+  font-size: clamp(15px, 1.6vw, 21px);
+}
+
+.status-grid [data-widget='heating'] h2 {
+  margin-bottom: 2px;
 }
 
 .heating-row span:first-child {
@@ -389,6 +446,47 @@ body {
   padding: 7px 0;
   color: #d7eee8;
   text-decoration-color: #709b90;
+}
+
+/* News carousel: all slides share the same grid cell so the widget keeps a
+ * stable height while only the active one is visible and clickable. */
+.news-carousel {
+  display: grid;
+  min-height: 3.2em;
+  align-items: center;
+}
+
+.news-carousel > a {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.news-carousel > a.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.news-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.news-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 25%);
+  cursor: pointer;
+}
+
+.news-dot.active {
+  background: var(--accent-cool);
 }
 
 .widget-error {
@@ -627,12 +725,23 @@ dialog::backdrop {
 
 @media (max-width: 700px), (orientation: portrait) {
   .tablet-page {
-    grid-template-rows: auto auto auto auto auto;
+    grid-template-rows: auto auto auto auto;
     overflow: auto;
   }
 
-  .status-grid {
+  .tablet-page .status-grid {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .tablet-page .status-grid [data-widget='weather'],
+  .tablet-page .status-grid [data-widget='solar'],
+  .tablet-page .status-grid [data-widget='thermor'],
+  .tablet-page .status-grid [data-widget='water-quality'] {
+    grid-column: auto;
+  }
+
+  .tablet-page .status-grid [data-widget='heating'] {
+    grid-column: 1 / -1;
   }
 
   .fuel-news {

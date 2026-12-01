@@ -415,7 +415,7 @@ if (tablet) {
       label.textContent = room.name || room.entityId || '?';
       const value = document.createElement('strong');
       const temperature = Number(room.temperature);
-      const setpoint = Number(room.setpoint);
+      const setpoint = room.setpoint === null ? NaN : Number(room.setpoint);
       value.textContent = `${Number.isFinite(temperature) ? temperature.toFixed(1) : '—'} °C`;
       if (Number.isFinite(setpoint)) {
         const target = document.createElement('em');
@@ -488,7 +488,7 @@ if (tablet) {
     });
   });
   const refreshWeather = () => refreshEndpoint('/api/weather', '[data-widget="weather"]', (data) => {
-    const target = document.querySelector('[data-widget="weather"]');
+    const target = document.querySelector('[data-widget="weather"] [data-weather-current]');
     if (!target || !data.current) throw new Error('Réponse météo invalide.');
     latestWeather = data;
     if (weatherDialog?.open) renderWeatherForecast(data);
@@ -503,26 +503,67 @@ if (tablet) {
     target.appendChild(description);
     target.appendChild(humidity);
   });
-  const refreshNews = () => refreshEndpoint('/api/news', '[data-widget="news"]', (data) => {
-    const target = document.querySelector('[data-widget="news"]');
-    if (!target || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
-    clearChildren(target);
-    const heading = document.createElement('h2');
-    heading.textContent = 'Actus SSF';
-    target.appendChild(heading);
-    if (data.items.length === 0) {
-      const empty = document.createElement('span');
-      empty.textContent = 'Aucune actualité disponible.';
-      target.appendChild(empty);
+  // News carousel: only the three latest items, one visible at a time,
+  // rotating every NEWS_SLIDE_SECONDS with clickable dots. The widget keeps
+  // its height stable by stacking all slides in the same grid cell.
+  const NEWS_SLIDE_SECONDS = 6;
+  const NEWS_MAX_ITEMS = 3;
+  let newsSlides = [];
+  let newsIndex = 0;
+  let newsTimer = null;
+
+  const showNewsSlide = (index) => {
+    const dots = document.querySelectorAll('[data-widget="news"] .news-dot');
+    if (newsSlides.length === 0) return;
+    newsIndex = (index + newsSlides.length) % newsSlides.length;
+    newsSlides.forEach((slide, i) => slide.classList.toggle('active', i === newsIndex));
+    dots.forEach((dot, i) => dot.classList.toggle('active', i === newsIndex));
+  };
+
+  const startNewsRotation = () => {
+    clearInterval(newsTimer);
+    if (newsSlides.length > 1) {
+      newsTimer = setInterval(() => showNewsSlide(newsIndex + 1), NEWS_SLIDE_SECONDS * 1000);
     }
-    data.items.forEach((item) => {
+  };
+
+  const refreshNews = () => refreshEndpoint('/api/news', '[data-widget="news"]', (data) => {
+    const widget = document.querySelector('[data-widget="news"]');
+    const container = widget?.querySelector('[data-news-carousel]');
+    const dots = widget?.querySelector('[data-news-dots]');
+    if (!container || !dots || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
+    clearInterval(newsTimer);
+    clearChildren(container);
+    clearChildren(dots);
+    newsSlides = [];
+    data.items.slice(0, NEWS_MAX_ITEMS).forEach((item) => {
       const link = document.createElement('a');
       link.href = item.link;
       link.dataset.newsArticle = '';
       link.dataset.newsTitle = item.title;
       link.textContent = item.title;
-      target.appendChild(link);
+      container.appendChild(link);
+      newsSlides.push(link);
     });
+    newsSlides.forEach((_, i) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'news-dot';
+      dot.setAttribute('aria-label', `Actualité ${i + 1} sur ${newsSlides.length}`);
+      dot.addEventListener('click', () => {
+        showNewsSlide(i);
+        startNewsRotation();
+      });
+      dots.appendChild(dot);
+    });
+    dots.hidden = newsSlides.length < 2;
+    if (newsSlides.length === 0) {
+      const empty = document.createElement('span');
+      empty.textContent = 'Aucune actualité disponible.';
+      container.appendChild(empty);
+    }
+    showNewsSlide(0);
+    startNewsRotation();
   });
 
   refreshThermor();

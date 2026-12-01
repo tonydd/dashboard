@@ -53,6 +53,38 @@ test('tablet opens and closes the weather forecast dialog', async ({ page }) => 
   await expect(dialog).not.toBeVisible();
 });
 
+test('tablet news carousel shows the three latest items one at a time', async ({ page }) => {
+  await page.route('**/api/news', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ items: [
+      { link: 'https://ssf.example/1', title: 'Première actualité' },
+      { link: 'https://ssf.example/2', title: 'Deuxième actualité' },
+      { link: 'https://ssf.example/3', title: 'Troisième actualité' },
+      { link: 'https://ssf.example/4', title: 'Quatrième actualité (ignorée)' },
+    ] }),
+  }));
+
+  await page.goto('/tablet');
+  const widget = page.locator('[data-widget="news"]');
+
+  // Only the three latest items become slides; the first one is visible.
+  await expect(widget.locator('.news-carousel a')).toHaveCount(3);
+  await expect(widget.locator('.news-carousel a').first()).toContainText('Première actualité');
+  await expect(widget.locator('.news-carousel a.active')).toHaveCount(1);
+  await expect(widget.locator('.news-dot')).toHaveCount(3);
+
+  // The dots switch slides without waiting for the rotation timer.
+  await widget.locator('.news-dot').nth(1).click();
+  await expect(widget.locator('.news-carousel a').nth(1)).toContainText('Deuxième actualité');
+  await expect(widget.locator('.news-carousel a.active')).toHaveCount(1);
+  await expect(widget.locator('.news-dot').nth(1)).toHaveClass(/active/);
+
+  // Clicking the visible slide opens the existing news dialog.
+  await widget.locator('.news-carousel a.active').click();
+  await expect(page.locator('#news-dialog')).toBeVisible();
+});
+
 test('status data and history range load from the authenticated APIs', async ({ page }) => {
   const statusResponse = page.waitForResponse((response) => response.url().endsWith('/api/status'));
   await page.goto('/status');

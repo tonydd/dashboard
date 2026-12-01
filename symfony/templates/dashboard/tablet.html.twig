@@ -26,18 +26,20 @@
     </button>
   </section>
 
-  <button
-    class="weather widget"
-    type="button"
-    data-widget="weather"
-    aria-live="polite"
-    aria-haspopup="dialog"
-    aria-controls="weather-dialog"
-  >
-    <strong>Météo : chargement…</strong>
-  </button>
-
-  <section class="status-grid">
+  <section class="status-grid" aria-label="Statuts">
+    <button
+      class="widget weather"
+      type="button"
+      data-widget="weather"
+      aria-live="polite"
+      aria-haspopup="dialog"
+      aria-controls="weather-dialog"
+    >
+      <h2>Météo</h2>
+      <div class="weather-current" data-weather-current>
+        <span>Chargement…</span>
+      </div>
+    </button>
     <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production > 0 %} data-state="ok"{% endif %}>
       <h2>Solaire</h2>
       {% if solar.production is defined %}
@@ -93,7 +95,10 @@
     </article>
     <article class="widget" data-widget="news" aria-live="polite">
       <h2>Actus SSF</h2>
-      <span>Chargement des actualités…</span>
+      <div class="news-carousel" data-news-carousel>
+        <a href="#" data-news-article data-news-title>Chargement des actualités…</a>
+      </div>
+      <div class="news-dots" data-news-dots hidden></div>
     </article>
   </section>
 
