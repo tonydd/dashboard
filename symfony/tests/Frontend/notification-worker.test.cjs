@@ -30,6 +30,25 @@ test('push displays payload and limits its destination to the same origin', asyn
   }
 });
 
+test('new worker activates immediately and takes control of existing windows', async () => {
+  const { handlers } = worker();
+  let skipped = false;
+  let claimed = false;
+  const self = {
+    skipWaiting: async () => { skipped = true; },
+    clients: { claim: async () => { claimed = true; } },
+    addEventListener: (type, handler) => { handlers[type] = handler; },
+  };
+  vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL });
+  let task;
+  handlers.install({ waitUntil: (promise) => { task = promise; } });
+  await task;
+  handlers.activate({ waitUntil: (promise) => { task = promise; } });
+  await task;
+  assert.ok(skipped);
+  assert.ok(claimed);
+});
+
 test('push also sends its contents to tablet and slideshow windows only', async () => {
   const messages = [];
   const windows = ['/tablet', '/slideshow?test=1', '/notifications', 'https://other.example/tablet']

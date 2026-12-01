@@ -12,6 +12,49 @@ async function until(predicate) {
   throw new Error('Timed out waiting for UI state');
 }
 
+test('updates only the existing notification worker, throttles checks and retries failures', async () => {
+  let now = 1_000_000;
+  let registration = null;
+  let checks = 0;
+  let updates = 0;
+  let fail = false;
+  let warnings = 0;
+  let visibility;
+  const storage = new Map();
+  vm.runInNewContext(fs.readFileSync('assets/notification-worker-update.js', 'utf8'), {
+    navigator: { serviceWorker: { getRegistration: async () => { checks++; return registration; } } },
+    document: { visibilityState: 'visible', addEventListener: (_, listener) => { visibility = listener; } },
+    location: { origin: 'https://dashboard.example' },
+    sessionStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    Date: { now: () => now },
+    URL,
+    console: { warn: () => { warnings++; } },
+  });
+  await until(() => storage.size === 1);
+  assert.equal(checks, 1);
+  visibility();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checks, 1);
+
+  registration = {
+    active: { scriptURL: 'https://dashboard.example/another-worker.js' },
+    update: async () => { updates++; if (fail) throw new Error('offline'); },
+  };
+  now += 300_001;
+  visibility();
+  await until(() => checks === 2);
+  assert.equal(updates, 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  registration.active.scriptURL = 'https://dashboard.example/notification-worker.js';
+  now += 300_001;
+  fail = true;
+  visibility();
+  await until(() => warnings === 1);
+  fail = false;
+  visibility();
+  await until(() => updates === 2);
+});
+
 test('activation is explicit, sync respects revocation, and local removal unsubscribes', async () => {
   const callbacks = {};
   const status = { textContent: '' };

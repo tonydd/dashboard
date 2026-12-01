@@ -1,4 +1,57 @@
 const { test, expect } = require('@playwright/test');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+test('updates the notification worker while an existing page is controlled', async ({ page }) => {
+  const worker = fs.readFileSync(path.join(__dirname, '../../symfony/public/notification-worker.js'), 'utf8');
+  const updater = fs.readFileSync(path.join(__dirname, '../../symfony/assets/notification-worker-update.js'), 'utf8');
+  let version = 'old';
+  const server = http.createServer((request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    if (request.url === '/notification-worker.js') {
+      response.setHeader('Content-Type', 'text/javascript');
+      response.end((version === 'old' ? '' : worker) + `
+        self.addEventListener('message', (event) => event.ports[0].postMessage('${version}'));
+      `);
+    } else if (request.url === '/update.js') {
+      response.setHeader('Content-Type', 'text/javascript');
+      response.end(updater);
+    } else {
+      response.setHeader('Content-Type', 'text/html');
+      response.end('<!doctype html><script type="module" src="/update.js"></script>');
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register('/notification-worker.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.getRegistration('/')).update();
+    });
+    version = 'new';
+    await page.evaluate(() => {
+      sessionStorage.removeItem('dashboard-push-worker-update');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(() => page.evaluate(async () => {
+      if (!navigator.serviceWorker.controller) return null;
+      return await new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => resolve(event.data);
+        navigator.serviceWorker.controller.postMessage('version', [channel.port2]);
+      });
+    })).toBe('new');
+  } finally {
+    await page.goto('about:blank');
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
 
 test('notification detail displays the full message and keeps it on reload', async ({ page }) => {
   const details = { title: 'Rappel <important>', message: 'Première ligne\n<b>Message complet</b>', url: '/tablet' };
