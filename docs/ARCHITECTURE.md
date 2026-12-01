@@ -28,7 +28,7 @@ pour le déploiement production, [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMEN
                                  │  Serveur public — 217.154.14.130 │
                                  │  (Ubuntu, deploy@, Docker)       │
                                  │                                  │
-                                 │  Apache hôte (TLS, reverse proxy)│
+                                 │  Caddy Docker (TLS, proxy)       │
                                  │  compose.prod.yml:               │
                                  │   php (API)   scheduler/messenger│
                                  │   web         webcam-ws          │
@@ -95,9 +95,9 @@ Machine Ubuntu joignable en SSH (`deploy@217.154.14.130`), déploiement via
 `scripts/deploy-prod.sh` (clone GitHub → build image → `compose.prod.yml`,
 secrets déchiffrés en RAM depuis `~/secrets/secrets.tar.gz.gpg`).
 
-- **Apache sur l'hôte** termine le TLS des deux domaines et reverse-proxy
-  vers les conteneurs (interface sur `127.0.0.1:9100`, signalisation caméra
-  `/camera-ws` sur `127.0.0.1:9102`).
+- **Caddy Docker** termine le TLS et route le dashboard vers PHP, la
+  signalisation `/camera-ws` vers `webcam-ws`, et Nextcloud et les images
+  vers leurs tunnels sur l'hôte. Apache reste dans l'image PHP.
 - `php` : API Symfony (`APP_ENV=prod`), sert aussi l'ingestion solaire
   `POST /api/solar/measurements` (token `SOLAR_PUSH_TOKEN`, chemin cloud
   Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`), l'ingestion Home

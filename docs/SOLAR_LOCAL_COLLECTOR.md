@@ -34,9 +34,15 @@ Unités : `solar_stat.production` est en **watts** (puissance AC, DP `out_power`
 La migration `Version20261201140000` convertit les anciennes lignes brutes du
 cloud (÷100). Le front lit directement les watts.
 
-Le push du collecteur est throttlé : envoi si `ac_power` change ou toutes les
-60 s (cadence de l'ancien poll cloud), uniquement pendant la période de
-production solaire (fenêtre sunrise/sunset de `SolarService`).
+Le collecteur signale immédiatement les transitions de disponibilité et
+envoie les mesures si `ac_power` change ou toutes les 60 s. Une lecture
+valide de 0 W reste une mesure ; sans réponse ou sans puissance AC valide,
+l'onduleur est indisponible, sans inventer de zéro. Home Assistant reçoit
+`offline` sur le topic MQTT de disponibilité et le dashboard affiche
+« Indisponible ». Les lectures reprennent périodiquement et le retour est
+signalé. Le dashboard reçoit les mesures courantes même hors de la fenêtre
+solaire, mais l'historique `solar_stat` reste limité à cette fenêtre.
+Les anciens payloads sans `available` gardent leur comportement historique.
 
 ## Diffusion vers le front (SSE)
 

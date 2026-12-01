@@ -53,6 +53,30 @@ test('tablet opens and closes the weather forecast dialog', async ({ page }) => 
   await expect(dialog).not.toBeVisible();
 });
 
+test('tablet distinguishes an unavailable inverter from zero production', async ({ page }) => {
+  await page.addInitScript(() => {
+    const NativeEventSource = window.EventSource;
+    window.EventSource = function (url) {
+      if (url !== '/api/solar/stream') return new NativeEventSource(url);
+      return {
+        addEventListener(type, handler) {
+          if (type === 'solar') window.emitSolar = (data) => handler({ data: JSON.stringify(data) });
+        },
+      };
+    };
+  });
+  await page.goto('/tablet');
+  await page.waitForFunction(() => typeof window.emitSolar === 'function');
+
+  const value = page.locator('[data-widget="solar"] strong');
+  await page.evaluate(() => window.emitSolar({ available: false, production: null }));
+  await expect(value).toHaveText('Indisponible');
+  await page.evaluate(() => window.emitSolar({ production: 0 }));
+  await expect(value).toHaveText('0 W');
+  await page.evaluate(() => window.emitSolar({ production: 123 }));
+  await expect(value).toHaveText('123 W');
+});
+
 test('tablet news carousel shows the three latest items one at a time', async ({ page }) => {
   await page.route('**/api/news', (route) => route.fulfill({
     status: 200,

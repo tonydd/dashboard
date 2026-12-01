@@ -3,6 +3,7 @@
 namespace App\Service;
 
 use App\Entity\SolarStat;
+use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Repository\SolarStatRepository;
 use Doctrine\ORM\EntityManagerInterface;
@@ -206,6 +207,28 @@ final readonly class SolarService
             SolarStat::currentValueKey(),
             $this->serializer->normalize($solarStat),
         );
+    }
+
+    public function recordCurrentProduction(float $production): void
+    {
+        $this->keyValueRepository->setValue(KeyValueKey::Solar, [
+            'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
+            'production' => $production,
+        ]);
+    }
+
+    public function markUnavailable(): void
+    {
+        $current = $this->keyValueRepository->getValue(KeyValueKey::Solar);
+        if (is_array($current) && ($current['available'] ?? null) === false) {
+            return;
+        }
+
+        $this->keyValueRepository->setValue(KeyValueKey::Solar, [
+            'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
+            'production' => null,
+            'available' => false,
+        ]);
     }
 
     public function isSolarProductionPeriod(): bool

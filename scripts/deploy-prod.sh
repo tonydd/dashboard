@@ -68,7 +68,7 @@ mkdir -p "${CLONE_DIR}/symfony/var/backgrounds"
 
 echo "=== Validation et build des images de production ==="
 compose config --quiet
-compose build
+compose build php scheduler messenger webcam-ws
 
 echo "=== Démarrage de MySQL ==="
 compose up -d database
@@ -118,9 +118,9 @@ compose run --rm --no-deps --user www-data php \
     --no-interaction --allow-no-migration --env=prod
 
 echo "=== Démarrage des services applicatifs ==="
-compose up -d php web scheduler webcam-ws
+compose up -d php scheduler webcam-ws
 compose exec --user www-data --no-TTY php php bin/console about --env=prod
 
 echo
 echo "Déploiement Docker terminé : ${TIMESTAMP} (branche ${BRANCH})"
-echo "Configurer Apache vers les ports PHP et frontend indiqués dans .env.compose.prod."
+echo "Le proxy Caddy public est déployé séparément ; consulter docs/PRODUCTION_DEPLOYMENT.md."

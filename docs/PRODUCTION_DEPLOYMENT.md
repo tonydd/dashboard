@@ -1,10 +1,11 @@
 # Déploiement Docker en production
 
-La production conserve Apache sur l'hôte pour les certificats TLS et les deux noms de domaine actuels. Docker fournit l'interface, l'API Symfony en `APP_ENV=prod`, MySQL, Valkey et des workers Scheduler et Messenger indépendants. L'hôte n'a plus besoin de PHP, Composer, Node.js, MySQL ni Supervisor pour ces composants. L'image Symfony utilise PHP 8.4, conformément à la version minimale requise par le `composer.lock`, et Composer s'exécute uniquement pendant le build de l'image.
+Le service Caddy Docker termine le TLS et sert de point d'entrée au dashboard et à Nextcloud. Docker fournit également Symfony en `APP_ENV=prod`, MySQL, Valkey et les workers Scheduler et Messenger. L'image Symfony utilise PHP 8.4 avec Apache interne ; Composer s'exécute uniquement pendant le build de l'image.
 
-Les services exposent uniquement des ports loopback :
+Services et ports :
 
-- `web` est un proxy Caddy léger vers Symfony sur `127.0.0.1:9101` par défaut.
+- Le projet externe `caddy-front` publie les ports TCP 80/443 et UDP 443 ; ses volumes persistent les certificats et la configuration.
+- L'ancien service `web` de `compose.prod.yml` est conservé pour le retour arrière. Le script de déploiement de cette version ne le démarre plus ; une ancienne version peut encore le redémarrer.
 - `php` sert Symfony/Apache sur `127.0.0.1:9100` par défaut.
 - `scheduler` exécute `messenger:consume scheduler_default` et redémarre automatiquement.
 - `messenger` exécute `messenger:consume async` et redémarre automatiquement.
@@ -12,33 +13,13 @@ Les services exposent uniquement des ports loopback :
 - `database` utilise un volume Docker persistant et n'expose aucun port à l'hôte.
 - `valkey` n'expose aucun port à l'hôte; son volume persistant et AOF conservent les files Messenger lors d'un redémarrage.
 
-## Apache hôte
+## Proxy Caddy
 
-Activer les modules `proxy`, `proxy_http` et `proxy_wstunnel`. Dans le VirtualHost frontend, remplacer le `DocumentRoot` et les anciennes règles de fallback par ces relais :
+La configuration et les procédures du proxy se trouvent dans le projet indépendant [Caddy-front](file:///home/anthony/Nextcloud/Logiciels/Caddy-front) sur le poste de développement, copié dans `/home/deploy/caddy-front` sur le serveur. Il route les domaines dashboard et ancien domaine API vers Symfony, `/camera-ws` vers `webcam-ws`, et le domaine Nextcloud vers le tunnel hôte sur le port 8888. Le service d'images utilise le port hôte 9000 et exige le jeton de slideshow. L'ancien domaine API reste actif par précaution ; le site de test n'est plus servi. `host.docker.internal` est relié à la passerelle Docker de l'hôte : les tunnels doivent être accessibles depuis celle-ci, sans être accessibles depuis Internet.
 
-```apache
-ProxyPreserveHost On
-ProxyPass /camera-ws ws://127.0.0.1:9102/camera-ws
-ProxyPassReverse /camera-ws ws://127.0.0.1:9102/camera-ws
-ProxyPass /api/ http://127.0.0.1:9101/api/
-ProxyPassReverse /api/ http://127.0.0.1:9101/api/
-ProxyPass / http://127.0.0.1:9101/
-ProxyPassReverse / http://127.0.0.1:9101/
-```
+Caddy obtient et renouvelle ses certificats automatiquement ; les domaines doivent résoudre vers le serveur et les ports 80/443 être accessibles depuis Internet. Ne pas supprimer `caddy_data` lors d'un redéploiement et inclure ce volume dans les sauvegardes. L'Apache hôte doit être arrêté avant le démarrage de Caddy sur ces ports. Désactiver le timer Certbot utilisant Apache après avoir validé les certificats Caddy.
 
-Le relais `/camera-ws` sert la signalisation WebSocket de la caméra (page tablette et page caméra) ; il doit être déclaré avant la règle générique `/`. En HTTPS, Apache termine le TLS et le navigateur utilise `wss://…/camera-ws` automatiquement. Laisser `CAMERA_WS_URL` vide dans le `.env` Symfony : le front déduit alors l'URL depuis le domaine visité (`ws` ou `wss` selon le schéma). Ne la renseigner que si la signalisation doit passer par un domaine ou un port distinct, par exemple `ws://{host}:8081` (`{host}` est remplacé par le nom d'hôte du navigateur).
-
-Le VirtualHost de l'API doit aussi remplacer son `DocumentRoot` et son `FallbackResource` pour relayer vers Symfony :
-
-```apache
-ProxyPreserveHost On
-ProxyPass / http://127.0.0.1:9100/
-ProxyPassReverse / http://127.0.0.1:9100/
-```
-
-Garder les directives SSL et les certificats existants. Si le VirtualHost frontend conserve une règle dédiée pour `/api/random-image/`, la placer avant les règles génériques et la faire pointer vers le port frontend choisi. Tester les deux VirtualHosts et recharger Apache avant de basculer le trafic. Choisir deux ports loopback libres dans `.env.compose.prod`.
-
-Le navigateur accède uniquement à Symfony via Caddy/Apache. Les intégrations de données utilisent les endpoints relatifs `/api/...` et les secrets restent dans l'environnement Symfony. Sans images `.jpg`, `/api/background` répond `404`.
+Laisser `CAMERA_WS_URL` vide dans le `.env` Symfony : le navigateur déduit automatiquement `wss://…/camera-ws`. Les intégrations utilisent `/api/...`. Sans images `.jpg` locales, `/api/background` répond `404`.
 
 ## Configuration et secrets
 
@@ -50,11 +31,11 @@ Le script de déploiement s'attend à trouver dans l'archive GPG, extraite sous 
 
 Ces fichiers doivent être à la racine de l'archive, pas dans un sous-dossier. `.env.compose.prod.example` et `.env.example` sont des modèles du dépôt, pas des fichiers à inclure dans l'archive. Le script exige `.env` et `.env.compose.prod`, ainsi que le dump uniquement si le volume MySQL Docker est vide.
 
-La configuration serveur de la météo et du nom de station carburant se place dans le `.env` Symfony chiffré sous `OPENWEATHERMAP_API_URL`, `OPENWEATHERMAP_API_KEY`, `OPENWEATHERMAP_LAT`, `OPENWEATHERMAP_LON`, `OPENWEATHERMAP_UNITS`, `OPENWEATHERMAP_LANG` et `FUEL_API_STATION_NAME`. La clé météo reste dans l'environnement du conteneur PHP et n'est jamais intégrée aux assets ni renvoyée au navigateur. Pour le slideshow, renseigner au besoin `BACKGROUND_TOKEN` dans le même fichier : il est ajouté à l'URL de l'image distante et sera donc visible dans la requête du navigateur. Pour faciliter la bascule, les anciens fichiers `.env.production.vue` ou `.env.vue` de l'archive sont facultatifs : le script en passe un au conteneur PHP seulement si présent, et Symfony accepte les anciennes clés `VITE_OPENWEATHERMAP_*`, `VITE_FUEL_API_STATION_NAME` et `VITE_BACKGROUND_TOKEN` comme repli. Les nouveaux noms sans `VITE_` sont prioritaires.
+La configuration serveur de la météo et du nom de station carburant se place dans le `.env` Symfony chiffré sous `OPENWEATHERMAP_API_URL`, `OPENWEATHERMAP_API_KEY`, `OPENWEATHERMAP_LAT`, `OPENWEATHERMAP_LON`, `OPENWEATHERMAP_UNITS`, `OPENWEATHERMAP_LANG` et `FUEL_API_STATION_NAME`. La clé météo reste dans l'environnement du conteneur PHP et n'est jamais intégrée aux assets ni renvoyée au navigateur. Le jeton `BACKGROUND_TOKEN`, ou l'ancien `VITE_BACKGROUND_TOKEN`, est requis par Caddy pour protéger le service d'images : le script Caddy-front le récupère dans l'environnement PHP et refuse un jeton vide ou contenant d'autres caractères que lettres, chiffres, `_` et `-`. Il est ajouté à l'URL de l'image et est donc visible dans le navigateur. Les anciens fichiers `.env.production.vue` ou `.env.vue` restent facultatifs ; les nouveaux noms sans `VITE_` sont prioritaires.
 
 `THERMOR_API_TOKEN` est facultatif : sans cette variable, la lecture de l'état du chauffe-eau reste disponible, mais les commandes de pilotage répondent `503` jusqu'à sa configuration.
 
-Pour préparer l'archive, partir de l'archive actuelle, la déchiffrer dans un dossier temporaire sous `/dev/shm`, puis y ajouter ou remplacer `.env.compose.prod`. Copier les valeurs du modèle `.env.compose.prod.example` et renseigner les identifiants MySQL et trois ports loopback libres (`9100` pour l'API, `9101` pour le frontend et `9102` pour la signalisation caméra par défaut).
+Pour préparer l'archive, partir de l'archive actuelle, la déchiffrer dans un dossier temporaire sous `/dev/shm`, puis y ajouter ou remplacer `.env.compose.prod`. Copier les valeurs du modèle `.env.compose.prod.example` et renseigner les identifiants MySQL et les ports loopback libres (`9100` pour PHP, `9101` pour l'ancien proxy et `9102` pour la caméra par défaut).
 
 Deux scripts modifient l'archive chiffrée en place (déchiffrement en RAM, vérification post-réencrypt, sauvegarde `.bak` puis remplacement atomique) :
 
@@ -94,6 +75,8 @@ Remplacer l'ancien script de déploiement par `scripts/deploy-prod.sh`. Il clone
 scripts/deploy-prod.sh            # branche main
 scripts/deploy-prod.sh revamp-front
 ```
+
+La validation, la bascule et le retour arrière du proxy sont documentés dans le projet Caddy-front. Son script lit le jeton d'images depuis le conteneur PHP et le transmet à Caddy ; toute personne ayant accès à Docker peut le consulter. Ne pas publier les sorties de `docker inspect` ni les URLs d'images contenant ce jeton.
 
 Les services Docker `scheduler` et `messenger` remplacent respectivement le worker de tâches planifiées et le consommateur de messages async. Valkey persiste les files avec AOF dans son volume Docker; inclure ce volume dans la stratégie de sauvegarde/récupération. Pour les déploiements suivants, l'archive peut omettre `database.sql.gz`.
 

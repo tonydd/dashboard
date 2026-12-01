@@ -70,7 +70,20 @@ class SolarController extends AbstractController
         }
 
         $payload = json_decode($request->getContent(), true);
-        if (!is_array($payload) || !array_key_exists('ac_power', $payload) || !is_numeric($payload['ac_power'])) {
+        if (!is_array($payload) || (array_key_exists('available', $payload) && !is_bool($payload['available']))) {
+            return $this->json(['error' => 'A JSON object with a boolean availability is required.'], JsonResponse::HTTP_BAD_REQUEST);
+        }
+
+        if (($payload['available'] ?? null) === false) {
+            if (array_key_exists('ac_power', $payload)) {
+                return $this->json(['error' => 'An unavailable inverter cannot provide a power measurement.'], JsonResponse::HTTP_BAD_REQUEST);
+            }
+            $this->solarService->markUnavailable();
+
+            return $this->json(['status' => 'unavailable'], JsonResponse::HTTP_ACCEPTED);
+        }
+
+        if (!array_key_exists('ac_power', $payload) || !is_numeric($payload['ac_power']) || !is_finite((float) $payload['ac_power'])) {
             return $this->json(
                 ['error' => 'A JSON payload with a numeric ac_power value is required.'],
                 JsonResponse::HTTP_BAD_REQUEST,
@@ -78,6 +91,12 @@ class SolarController extends AbstractController
         }
 
         if (!$this->solarService->isSolarProductionPeriod()) {
+            if (($payload['available'] ?? null) === true) {
+                $this->solarService->recordCurrentProduction((float) $payload['ac_power']);
+
+                return $this->json(['status' => 'current'], JsonResponse::HTTP_ACCEPTED);
+            }
+
             return $this->json(['status' => 'ignored_outside_production_period']);
         }
 

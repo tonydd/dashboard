@@ -40,10 +40,12 @@
         <span>Chargement…</span>
       </div>
     </button>
-    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production > 0 %} data-state="ok"{% endif %}>
+    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok"{% endif %}>
       <h2>Solaire</h2>
-      {% if solar.production is defined %}
-        <strong>{{ solar.production / 100 }} W</strong>
+      {% if solar.available is defined and solar.available == false %}
+        <strong>Indisponible</strong>
+      {% elseif solar.production is defined and solar.production is not null %}
+        <strong>{{ solar.production }} W</strong>
       {% else %}<strong>—</strong>{% endif %}
     </article>
     <article

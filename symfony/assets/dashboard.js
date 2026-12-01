@@ -368,7 +368,13 @@ if (tablet) {
   // replaces periodic polling and pushes each change as soon as it is recorded.
   const renderSolar = (data) => {
     const target = document.querySelector('[data-widget="solar"] strong');
-    if (!target || data.production === undefined) throw new Error('Production solaire indisponible.');
+    if (target && data.available === false) {
+      target.textContent = 'Indisponible';
+      setWidgetState('solar', null);
+      clearWidgetError('[data-widget="solar"]');
+      return;
+    }
+    if (!target || typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
     const watts = data.production;
     target.textContent = `${watts} W`;
     setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
