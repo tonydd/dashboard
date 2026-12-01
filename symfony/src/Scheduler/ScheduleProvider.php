@@ -16,19 +16,28 @@ use Symfony\Component\Scheduler\ScheduleProviderInterface;
 #[AsSchedule]
 class ScheduleProvider implements ScheduleProviderInterface
 {
+    public function __construct(private readonly bool $solarCloudEnabled)
+    {
+    }
+
     public function getSchedule(): Schedule
     {
-        return (new Schedule())->add(
+        $schedule = (new Schedule())->add(
             // Cron triggers are wall-clock anchored; periodical triggers whose
             // interval matches or exceeds the worker --time-limit=3600 never
             // fire reliably across worker restarts (fuel silently stopped for
             // days in production because of this).
             RecurringMessage::cron('5 * * * *', new FuelMessage()),
-            RecurringMessage::every(60, new SolarMessage()),
             RecurringMessage::every(60, new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
             RecurringMessage::every(300, new ServerMetricsMessage()),
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
         );
+
+        if ($this->solarCloudEnabled) {
+            $schedule = $schedule->add(RecurringMessage::every(60, new SolarMessage()));
+        }
+
+        return $schedule;
     }
 }

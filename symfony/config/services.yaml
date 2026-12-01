@@ -10,6 +10,11 @@ parameters:
     solarClientSecret: '%env(string:SOLAR_CLIENT_SECRET)%'
     solarDeviceId: '%env(string:SOLAR_DEVICE_ID)%'
     solarApiUrl: '%env(string:SOLAR_API_URL)%'
+    solarPushTokenDefault: ''
+    solarPushToken: '%env(string:default:solarPushTokenDefault:SOLAR_PUSH_TOKEN)%'
+    # Cloud Tuya polling fallback; the local collector push replaces it.
+    solarCloudEnabledDefault: true
+    solarCloudEnabled: '%env(bool:default:solarCloudEnabledDefault:SOLAR_CLOUD_ENABLED)%'
     atlanticTokenUrl: '%env(string:ATLANTIC_TOKEN_URL)%'
     atlanticTokenAuthorization: '%env(string:ATLANTIC_TOKEN_AUTHORIZATION)%'
     atlanticUsername: '%env(string:ATLANTIC_USERNAME)%'
@@ -62,6 +67,8 @@ services:
             $solarClientSecret: '%solarClientSecret%'
             $solarDeviceId: '%solarDeviceId%'
             $solarApiUrl: '%solarApiUrl%'
+            $solarPushToken: '%solarPushToken%'
+            $solarCloudEnabled: '%solarCloudEnabled%'
             $atlanticTokenUrl: '%atlanticTokenUrl%'
             $atlanticTokenAuthorization: '%atlanticTokenAuthorization%'
             $atlanticUsername: '%atlanticUsername%'

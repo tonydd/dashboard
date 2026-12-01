@@ -367,7 +367,7 @@ if (tablet) {
   const refreshSolar = () => refreshEndpoint('/api/solar', '[data-widget="solar"]', (data) => {
     const target = document.querySelector('[data-widget="solar"] strong');
     if (!target || data.production === undefined) throw new Error('Production solaire indisponible.');
-    const watts = data.production / 100;
+    const watts = data.production;
     target.textContent = `${watts} W`;
     setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
   });
