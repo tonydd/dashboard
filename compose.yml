@@ -14,6 +14,8 @@ services:
       BACKGROUND_TOKEN: ${BACKGROUND_TOKEN:-${VITE_BACKGROUND_TOKEN:-}}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
       DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-root}@db:3306/${MYSQL_DATABASE:-symfony}?serverVersion=8.0.39&charset=utf8mb4"
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN:-redis://valkey:6379/messages}
       THERMOR_API_TOKEN: ${THERMOR_API_TOKEN:-}
       OPENWEATHERMAP_API_URL: "${OPENWEATHERMAP_API_URL:-${VITE_OPENWEATHERMAP_API_URL:-https://api.openweathermap.org/data/3.0/onecall}}"
       OPENWEATHERMAP_API_KEY: "${OPENWEATHERMAP_API_KEY:-${VITE_OPENWEATHERMAP_API_KEY:-}}"
@@ -29,6 +31,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      valkey:
+        condition: service_healthy
 
   webcam-ws:
     build:
@@ -38,9 +42,25 @@ services:
     volumes:
       - ./symfony:/var/www/html
     working_dir: /var/www/html
+    environment:
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
     command: php bin/console app:camera:ws --host=0.0.0.0 --port=8080
     ports:
       - "8081:8080"
+    depends_on:
+      valkey:
+        condition: service_healthy
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: app_valkey
+    ports:
+      - "127.0.0.1:${VALKEY_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   db:
     image: mysql:8.0

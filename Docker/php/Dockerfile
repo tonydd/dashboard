@@ -39,6 +39,10 @@ RUN echo "xdebug.mode=debug" >> /usr/local/etc/php/conf.d/xdebug.ini \
 # Installer Composer
 RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 
+# Installer l'extension Redis pour Valkey
+RUN pecl install redis \
+    && docker-php-ext-enable redis
+
 # Install logrotate & cron (for daily metric rotation)
 RUN apt-get update && apt-get install -y logrotate cron && rm -rf /var/lib/apt/lists/*
 

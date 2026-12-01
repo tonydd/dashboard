@@ -5,15 +5,18 @@
 - `symfony/templates/dashboard/` : pages `/tablet` et `/slideshow` rendues par Twig.
 - `symfony/` : API Symfony 7.4/PHP servie sur `http://localhost:8000`.
 - `db` : MySQL 8.0, publié sur `localhost:33061`.
-- Docker Compose orchestre Symfony et MySQL.
+- `valkey` : cache partagé Symfony, sessions et files Messenger async, publié uniquement sur `127.0.0.1:6379`.
+- Docker Compose orchestre Symfony, MySQL et Valkey.
 
 ## Prérequis
 
 Docker Engine avec la commande `docker compose` est recommandé. Pour un lancement sans Docker :
 
 - PHP 8.4+
+- Extension PHP Redis
 - Composer 2
 - MySQL 8
+- Valkey 8
 
 ## Configuration
 
@@ -46,6 +49,7 @@ Symfony sert directement le dashboard sur `http://localhost:8000/tablet` et `htt
 ## Base de données
 
 Compose injecte dans le conteneur PHP une `DATABASE_URL` vers le service MySQL `db`; elle suit `MYSQL_ROOT_PASSWORD` et `MYSQL_DATABASE` du `.env` racine. PHPUnit utilise la suffixe `_test` configuré par Doctrine, donc sa base est `${MYSQL_DATABASE}_test`.
+Le conteneur utilise aussi `VALKEY_URL` et `MESSENGER_TRANSPORT_DSN`, définis avec les valeurs par défaut `redis://valkey:6379` et `redis://valkey:6379/messages`. Valkey héberge le cache applicatif Symfony (dont le cache de résultats Doctrine en production), les sessions et le transport async Messenger. Les sessions restent isolées sur le gestionnaire mock-file dans l'environnement de test. Twig garde ses templates compilés sur disque et PHP OPcache reste en mémoire partagée.
 
 ```dotenv
 DATABASE_URL="mysql://root:root@db:3306/symfony?serverVersion=8.0.39&charset=utf8mb4"
@@ -59,6 +63,7 @@ docker compose exec php sh -c 'cd /var/www/html && php bin/phpunit'
 ```
 
 Pour lancer Symfony directement depuis l’hôte, définir `DATABASE_URL` dans `symfony/.env.local` avec l’adresse publiée, par exemple `mysql://root:root@127.0.0.1:33061/symfony?serverVersion=8.0.39&charset=utf8mb4`.
+Le lancement direct requiert aussi l'extension PHP Redis et Valkey accessible via `VALKEY_URL` (par défaut `redis://127.0.0.1:6379`). Pour traiter les messages async depuis l'hôte, définir `MESSENGER_TRANSPORT_DSN=redis://127.0.0.1:6379/messages` et lancer un consommateur `messenger:consume async`.
 
 Les paramètres MySQL et le dossier hôte des fonds d’écran peuvent être adaptés dans `.env` avec `BACKGROUND_HOST_PATH`. Docker utilise `./symfony/var/backgrounds` par défaut.
 
@@ -140,7 +145,13 @@ Les tâches planifiées de l'application partagent le transport Symfony Schedule
 docker compose exec -T php sh -c 'cd /var/www/html && php bin/console messenger:consume scheduler_default --time-limit=3600'
 ```
 
-En production Docker, le service `scheduler` maintient le consommateur et redémarre automatiquement. Le cache applicatif et le cache Doctrine sont stockés dans `var/cache` et doivent être accessibles en écriture par `www-data`, l'utilisateur du worker et des commandes Symfony du script de déploiement.
+En production Docker, le service `scheduler` maintient ce consommateur et le service `messenger` traite les messages async; ils redémarrent automatiquement. En local, lancer un consommateur async séparé si l'application a placé des messages en file :
+
+```sh
+docker compose exec -T php sh -c 'cd /var/www/html && php bin/console messenger:consume async --time-limit=3600'
+```
+
+Le cache applicatif partagé et les sessions sont stockés dans Valkey. Le cache système Symfony, les templates compilés et les fichiers de cache de compilation restent locaux au conteneur.
 
 Pour un lancement sans Docker, depuis `symfony/`, utilisez de même :
 

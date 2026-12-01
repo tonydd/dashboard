@@ -4,6 +4,8 @@
 # Put parameters here that don't need to change on each machine where the app is deployed
 # https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
 parameters:
+    valkeyUrlDefault: 'redis://127.0.0.1:6379'
+    valkeyUrl: '%env(default:valkeyUrlDefault:VALKEY_URL)%'
     solarClientId: '%env(string:SOLAR_CLIENT_ID)%'
     solarClientSecret: '%env(string:SOLAR_CLIENT_SECRET)%'
     solarDeviceId: '%env(string:SOLAR_DEVICE_ID)%'
@@ -100,3 +102,14 @@ services:
     App\Utils\SearchSlugger:
         public: true
     Symfony\Component\String\Slugger\SluggerInterface: '@App\Utils\SearchSlugger'
+
+    app.valkey:
+        class: Redis
+        factory: ['Symfony\Component\Cache\Adapter\RedisAdapter', 'createConnection']
+        arguments:
+            - '%valkeyUrl%'
+
+    Symfony\Component\HttpFoundation\Session\Storage\Handler\RedisSessionHandler:
+        arguments:
+            - '@app.valkey'
+            - { prefix: 'dashboard_session_' }

@@ -1,4 +1,17 @@
 services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - valkey_data:/data
+
   database:
     image: mysql:8.0
     restart: unless-stopped
@@ -36,12 +49,16 @@ services:
       APP_DEBUG: "0"
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
       DATABASE_URL: "mysql://${MYSQL_USER:?}:${MYSQL_PASSWORD:?}@database:3306/${MYSQL_DATABASE:?}?serverVersion=8.0.39&charset=utf8mb4"
+      VALKEY_URL: redis://valkey:6379
+      MESSENGER_TRANSPORT_DSN: redis://valkey:6379/messages
       BACKGROUND_PATH: /srv/backgrounds
     volumes:
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:/srv/backgrounds:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       database:
+        condition: service_healthy
+      valkey:
         condition: service_healthy
 
   scheduler:
@@ -70,6 +87,34 @@ services:
     depends_on:
       database:
         condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  messenger:
+    build:
+      context: .
+      dockerfile: Docker/php/Dockerfile.prod
+    restart: unless-stopped
+    init: true
+    user: www-data
+    working_dir: /var/www/html
+    env_file:
+      - ${SYMFONY_ENV_FILE:?Set SYMFONY_ENV_FILE to the decrypted Symfony env file}
+    command:
+      [
+        "php",
+        "bin/console",
+        "messenger:consume",
+        "async",
+        "--time-limit=3600",
+        "--memory-limit=128M",
+      ]
+    environment: *app_environment
+    depends_on:
+      database:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
 
   webcam-ws:
     build:
@@ -86,6 +131,9 @@ services:
     ports:
       # Loopback only; the host Apache reverse-proxies /camera-ws (mod_proxy_wstunnel) to it.
       - "127.0.0.1:${CAM_WS_BIND_PORT:-9102}:8080"
+    depends_on:
+      valkey:
+        condition: service_healthy
 
   web:
     build:
@@ -99,3 +147,4 @@ services:
 
 volumes:
   database_data:
+  valkey_data:

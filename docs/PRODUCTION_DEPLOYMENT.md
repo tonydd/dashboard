@@ -1,14 +1,16 @@
 # Déploiement Docker en production
 
-La production conserve Apache sur l'hôte pour les certificats TLS et les deux noms de domaine actuels. Docker fournit l'interface, l'API Symfony en `APP_ENV=prod`, MySQL, et un worker Scheduler indépendant. L'hôte n'a plus besoin de PHP, Composer, Node.js, MySQL ni Supervisor pour ces composants. L'image Symfony utilise PHP 8.4, conformément à la version minimale requise par le `composer.lock`, et Composer s'exécute uniquement pendant le build de l'image.
+La production conserve Apache sur l'hôte pour les certificats TLS et les deux noms de domaine actuels. Docker fournit l'interface, l'API Symfony en `APP_ENV=prod`, MySQL, Valkey et des workers Scheduler et Messenger indépendants. L'hôte n'a plus besoin de PHP, Composer, Node.js, MySQL ni Supervisor pour ces composants. L'image Symfony utilise PHP 8.4, conformément à la version minimale requise par le `composer.lock`, et Composer s'exécute uniquement pendant le build de l'image.
 
 Les services exposent uniquement des ports loopback :
 
 - `web` est un proxy Caddy léger vers Symfony sur `127.0.0.1:9101` par défaut.
 - `php` sert Symfony/Apache sur `127.0.0.1:9100` par défaut.
 - `scheduler` exécute `messenger:consume scheduler_default` et redémarre automatiquement.
+- `messenger` exécute `messenger:consume async` et redémarre automatiquement.
 - `webcam-ws` exécute le serveur de signalisation caméra (`app:camera:ws`) sur `127.0.0.1:9102` par défaut ; il ne dépend pas de MySQL (jetons signés HMAC avec `APP_SECRET`).
 - `database` utilise un volume Docker persistant et n'expose aucun port à l'hôte.
+- `valkey` n'expose aucun port à l'hôte; son volume persistant et AOF conservent les files Messenger lors d'un redémarrage.
 
 ## Apache hôte
 
@@ -93,7 +95,7 @@ scripts/deploy-prod.sh            # branche main
 scripts/deploy-prod.sh revamp-front
 ```
 
-Le service Docker `scheduler` remplace l'ancien worker Supervisor. Pour les déploiements suivants, l'archive peut omettre `database.sql.gz`.
+Les services Docker `scheduler` et `messenger` remplacent respectivement le worker de tâches planifiées et le consommateur de messages async. Valkey persiste les files avec AOF dans son volume Docker; inclure ce volume dans la stratégie de sauvegarde/récupération. Pour les déploiements suivants, l'archive peut omettre `database.sql.gz`.
 
 Après avoir vérifié que le worker Docker `dashboard-prod-scheduler-1` fonctionne, désactiver l'ancien worker Supervisor. Si aucun autre programme n'est géré par Supervisor :
 
@@ -111,5 +113,5 @@ Les commandes Compose utilisent le nom de projet fixe `dashboard-prod` afin de c
 
 ```sh
 docker compose -p dashboard-prod --env-file /dev/shm/.../.env.compose.prod -f compose.prod.yml ps
-docker compose -p dashboard-prod --env-file /dev/shm/.../.env.compose.prod -f compose.prod.yml logs -f web php scheduler webcam-ws database
+docker compose -p dashboard-prod --env-file /dev/shm/.../.env.compose.prod -f compose.prod.yml logs -f web php scheduler messenger webcam-ws database valkey
 ```
