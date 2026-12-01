@@ -441,6 +441,12 @@ body {
   white-space: nowrap;
 }
 
+.heating-row .heating-humidity {
+  color: var(--muted);
+  font-size: clamp(12px, 1.1vw, 14px);
+  white-space: nowrap;
+}
+
 .widget a {
   display: block;
   padding: 7px 0;

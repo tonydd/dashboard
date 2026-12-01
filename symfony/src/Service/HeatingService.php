@@ -38,7 +38,14 @@ final class HeatingService
      * kWh as sensor.<room>_wiser_heatingactuator_energie_fournie[_N]; several
      * actuators can serve the same room and their counters are summed.
      */
-    private const ENERGY_SENSOR_PATTERN = '/^sensor\.(?<room>.+)_wiser_heatingactuator_energie_fournie(?:_\d+)?$/';
+    private const ENERGY_SENSOR_PATTERN = '/^sensor\.(?<room>.+)_wiser_heatingactuator_energie_fournie(?:_(?<index>\d+))?$/';
+
+    /**
+     * Wiser room thermostats report relative humidity as
+     * sensor.<room>_wiser_room_humidite (%); one sensor per room, matched to
+     * the climate entity through the same room slug.
+     */
+    private const HUMIDITY_SENSOR_PATTERN = '/^sensor\.(?<room>.+)_wiser_room_humidite$/';
 
     /**
      * History rows older than this are deleted on each recording pass; the
@@ -71,6 +78,7 @@ final class HeatingService
             'updatedAt' => $updatedAt,
             'heatingRooms' => count(array_filter($rooms, static fn (array $room): bool => $room['heating'])),
             'rooms' => $rooms,
+            'actuators' => $this->buildActuators($states, $rooms),
         ]);
 
         $this->recordHistory($rooms);
@@ -219,6 +227,7 @@ final class HeatingService
     private function buildRooms(array $states): array
     {
         $energyByRoom = $this->energyByRoomSlug($states);
+        $humidityByRoom = $this->humidityByRoomSlug($states);
         $rooms = [];
         foreach ($states as $state) {
             $entityId = $state['entity_id'] ?? null;
@@ -253,6 +262,7 @@ final class HeatingService
                 'hvacAction' => is_string($attributes['hvac_action'] ?? null) ? $attributes['hvac_action'] : null,
                 'heating' => ($attributes['hvac_action'] ?? null) === 'heating',
                 'energyKwh' => $this->energyForClimateEntity($entityId, $energyByRoom),
+                'humidity' => $this->roomValueForClimateEntity($entityId, $humidityByRoom),
                 'updatedAt' => is_string($state['last_updated'] ?? null) ? $state['last_updated'] : null,
             ];
         }
@@ -260,6 +270,31 @@ final class HeatingService
         usort($rooms, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
 
         return $rooms;
+    }
+
+    /**
+     * Relative humidity (%) per Wiser room slug, e.g. "salon" for
+     * sensor.salon_wiser_room_humidite.
+     *
+     * @param array<int, array<string, mixed>> $states
+     * @return array<string, float>
+     */
+    private function humidityByRoomSlug(array $states): array
+    {
+        $humidity = [];
+        foreach ($states as $state) {
+            $entityId = $state['entity_id'] ?? null;
+            if (!is_string($entityId) || preg_match(self::HUMIDITY_SENSOR_PATTERN, $entityId, $matches) !== 1) {
+                continue;
+            }
+            $value = $this->numericOrNull($state['state'] ?? null);
+            if ($value === null) {
+                continue;
+            }
+            $humidity[$matches['room']] = $value;
+        }
+
+        return $humidity;
     }
 
     /**
@@ -300,11 +335,99 @@ final class HeatingService
         if ($energyByRoom === []) {
             return null;
         }
+
+        $room = $this->roomSlugForClimateEntity($entityId);
+        if ($room === null) {
+            return null;
+        }
+
+        return $energyByRoom[$room] ?? null;
+    }
+
+    /**
+     * Wiser room slug shared by a climate entity and its room sensors, e.g.
+     * "salon" for climate.salon_wiser_room_chauffage.
+     */
+    private function roomSlugForClimateEntity(string $entityId): ?string
+    {
         if (preg_match('/^climate\.(?<room>.+?)_wiser_room/', $entityId, $matches) !== 1) {
             return null;
         }
 
-        return $energyByRoom[$matches['room']] ?? null;
+        return $matches['room'];
+    }
+
+    /**
+     * Value of a per-room Wiser sensor map for the room a climate entity
+     * belongs to.
+     *
+     * @param array<string, float> $valuesByRoom
+     */
+    private function roomValueForClimateEntity(string $entityId, array $valuesByRoom): ?float
+    {
+        if ($valuesByRoom === []) {
+            return null;
+        }
+
+        $room = $this->roomSlugForClimateEntity($entityId);
+        if ($room === null) {
+            return null;
+        }
+
+        return $valuesByRoom[$room] ?? null;
+    }
+
+    /**
+     * One entry per heating actuator energy counter, named after its room
+     * (from the climate entities) and numbered when a room has several
+     * actuators. This is the "since commissioning" hardware counter, consumed
+     * by the /heating page per-actuator totals.
+     *
+     * @param array<int, array<string, mixed>> $states
+     * @param array<int, array<string, mixed>> $rooms normalized rooms from buildRooms()
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildActuators(array $states, array $rooms): array
+    {
+        // Room names by Wiser slug, so actuators are labelled like the rooms.
+        $namesBySlug = [];
+        foreach ($states as $state) {
+            $entityId = $state['entity_id'] ?? null;
+            if (!is_string($entityId)) {
+                continue;
+            }
+            $slug = $this->roomSlugForClimateEntity($entityId);
+            $name = is_array($state['attributes'] ?? null) && is_string($state['attributes']['name'] ?? null)
+                ? $state['attributes']['name']
+                : null;
+            if ($slug !== null && $name !== null && $name !== '') {
+                $namesBySlug[$slug] = $this->ucfirst($name);
+            }
+        }
+
+        $actuators = [];
+        foreach ($states as $state) {
+            $entityId = $state['entity_id'] ?? null;
+            if (!is_string($entityId) || preg_match(self::ENERGY_SENSOR_PATTERN, $entityId, $matches) !== 1) {
+                continue;
+            }
+            $value = $this->numericOrNull($state['state'] ?? null);
+            if ($value === null) {
+                continue;
+            }
+            $slug = $matches['room'];
+            $index = isset($matches['index']) ? (int) $matches['index'] : 1;
+            $actuators[] = [
+                'entityId' => $entityId,
+                'room' => $namesBySlug[$slug] ?? $this->ucfirst($slug),
+                'index' => $index,
+                'energyKwh' => $value,
+            ];
+        }
+
+        usort($actuators, static fn (array $a, array $b): int => [$a['room'], $a['index']] <=> [$b['room'], $b['index']]);
+
+        return $actuators;
     }
 
     private function ucfirst(string $name): string

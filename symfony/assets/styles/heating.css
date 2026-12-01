@@ -217,3 +217,36 @@
 .heating-duty-row strong {
   text-align: right;
 }
+
+.heating-actuator-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--panel-border);
+  font-size: 14px;
+}
+
+.heating-actuator-row:last-child {
+  border-bottom: none;
+}
+
+.heating-actuator-row strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.heating-actuator-row.is-total {
+  border-top: 2px solid var(--panel-border);
+  font-weight: 600;
+}
+
+.heating-actuator-row.is-total strong {
+  color: var(--accent-cool);
+}
+
+.heating-card-note {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}

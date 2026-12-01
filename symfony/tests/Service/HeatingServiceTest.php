@@ -136,6 +136,7 @@ final class HeatingServiceTest extends KernelTestCase
             // Two actuators serve the salon; their counters are summed.
             ['entity_id' => 'sensor.salon_wiser_heatingactuator_energie_fournie', 'state' => '10.5', 'attributes' => []],
             ['entity_id' => 'sensor.salon_wiser_heatingactuator_energie_fournie_2', 'state' => '5.0', 'attributes' => []],
+            ['entity_id' => 'sensor.salon_wiser_room_humidite', 'state' => '56', 'attributes' => ['unit_of_measurement' => '%']],
             ['entity_id' => 'sensor.wiser_heathub_04c883_signal', 'state' => 'VeryGood', 'attributes' => []],
         ]);
 
@@ -145,7 +146,21 @@ final class HeatingServiceTest extends KernelTestCase
 
         $salon = $heating['rooms'][1];
         self::assertSame(15.5, $salon['energyKwh']);
+        self::assertSame(56.0, $salon['humidity']);
         self::assertNull($heating['rooms'][0]['energyKwh']);
+        self::assertNull($heating['rooms'][0]['humidity']);
+
+        // Each actuator counter is listed individually, named after its room.
+        self::assertSame(
+            [
+                ['sensor.salon_wiser_heatingactuator_energie_fournie', 'Salon', 1, 10.5],
+                ['sensor.salon_wiser_heatingactuator_energie_fournie_2', 'Salon', 2, 5.0],
+            ],
+            array_map(
+                static fn (array $actuator): array => [$actuator['entityId'], $actuator['room'], $actuator['index'], $actuator['energyKwh']],
+                $heating['actuators'],
+            ),
+        );
     }
 
     public function testHistoryAggregatesPerRoomStatistics(): void

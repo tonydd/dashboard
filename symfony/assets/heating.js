@@ -77,6 +77,52 @@ function renderRooms(data) {
 
   const updated = document.querySelector('[data-heating-updated]');
   if (updated) updated.textContent = formatUpdatedAt(data.updatedAt);
+
+  renderActuators(data);
+}
+
+function renderActuators(data) {
+  const container = document.querySelector('[data-heating-actuators]');
+  if (!container) return;
+
+  const actuators = Array.isArray(data.actuators) ? data.actuators : [];
+  container.replaceChildren();
+  if (actuators.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'heating-empty';
+    empty.textContent = 'Aucun compteur d’énergie d’actionneur reçu pour le moment.';
+    container.append(empty);
+    return;
+  }
+
+  // Wiser hardware counters: cumulative kWh delivered by each actuator since
+  // commissioning; the total is the sum of all actuators.
+  let total = 0;
+  for (const actuator of actuators) {
+    const energy = Number(actuator.energyKwh);
+    if (Number.isFinite(energy)) total += energy;
+
+    const row = document.createElement('div');
+    row.className = 'heating-actuator-row';
+
+    const name = document.createElement('span');
+    name.textContent = actuator.index > 1 ? `${actuator.room} · ${actuator.index}` : actuator.room;
+
+    const value = document.createElement('strong');
+    value.textContent = Number.isFinite(energy) ? `${energy.toFixed(1)} kWh` : '—';
+
+    row.append(name, value);
+    container.append(row);
+  }
+
+  const totalRow = document.createElement('div');
+  totalRow.className = 'heating-actuator-row is-total';
+  const label = document.createElement('span');
+  label.textContent = 'Total cumulé';
+  const value = document.createElement('strong');
+  value.textContent = `${total.toFixed(1)} kWh`;
+  totalRow.append(label, value);
+  container.append(totalRow);
 }
 
 async function pollCurrentHeating() {

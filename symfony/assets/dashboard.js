@@ -424,6 +424,12 @@ if (tablet) {
       }
       row.appendChild(label);
       row.appendChild(value);
+      if (room.humidity !== null && room.humidity !== undefined && Number.isFinite(Number(room.humidity))) {
+        const humidity = document.createElement('span');
+        humidity.className = 'heating-humidity';
+        humidity.textContent = `${Math.round(Number(room.humidity))} %`;
+        row.appendChild(humidity);
+      }
       // Widget-level animated alert border as soon as one actuator heats,
       // on top of the per-room "En chauffe" label.
       if (room.heating) {
