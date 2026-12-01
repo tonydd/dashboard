@@ -5,6 +5,7 @@ namespace App\Repository;
 use App\Entity\KeyValue;
 use App\Enum\KeyValueKey;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -28,6 +29,18 @@ class KeyValueRepository extends ServiceEntityRepository
     }
 
     public function setValue(KeyValueKey $key, mixed $value): void
+    {
+        try {
+            $this->doSetValue($key, $value);
+        } catch (UniqueConstraintViolationException) {
+            // Two workers can insert the same key concurrently: drop the lost
+            // insert and update the winning row instead.
+            $this->getEntityManager()->clear(KeyValue::class);
+            $this->doSetValue($key, $value);
+        }
+    }
+
+    private function doSetValue(KeyValueKey $key, mixed $value): void
     {
         $storedKeyValue = $this->findOneBy(['key' => $key]);
         $entityManager = $this->getEntityManager();

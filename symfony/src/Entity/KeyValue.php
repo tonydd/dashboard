@@ -8,6 +8,7 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Table(name: 'key_value')]
+#[ORM\UniqueIndex(name: 'UNIQ_KEY_VALUE_KEY_NAME', fields: ['key'])]
 #[ORM\Entity(repositoryClass: KeyValueRepository::class)]
 class KeyValue
 {
