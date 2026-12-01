@@ -389,6 +389,68 @@ if (tablet) {
     logClientFailure('Dashboard solar stream', new Error('stream interrompu'));
     setWidgetError('[data-widget="solar"]', 'Flux solaire interrompu, reconnexion…');
   };
+  // Heating rooms come from Home Assistant through the same push-then-SSE
+  // pattern as the solar value: the collector records states, this stream
+  // pushes each change to the tablet.
+  const renderHeating = (data) => {
+    const widget = document.querySelector('[data-widget="heating"]');
+    if (!widget || !Array.isArray(data.rooms)) throw new Error('Données chauffage invalides.');
+    let container = widget.querySelector('[data-heating-rooms]');
+    // The server renders the empty state without a rooms container; create it
+    // on the first event that carries rooms.
+    if (!container) {
+      if (data.rooms.length === 0) return;
+      container = document.createElement('div');
+      container.dataset.heatingRooms = '';
+      const placeholder = widget.querySelector('strong');
+      if (placeholder) placeholder.remove();
+      widget.appendChild(container);
+    }
+    clearChildren(container);
+    let heatingRooms = 0;
+    data.rooms.forEach((room) => {
+      const row = document.createElement('div');
+      row.className = 'heating-row';
+      const label = document.createElement('span');
+      label.textContent = room.name || room.entityId || '?';
+      const value = document.createElement('strong');
+      const temperature = Number(room.temperature);
+      const setpoint = Number(room.setpoint);
+      value.textContent = `${Number.isFinite(temperature) ? temperature.toFixed(1) : '—'} °C`;
+      if (Number.isFinite(setpoint)) {
+        const target = document.createElement('em');
+        target.textContent = `→ ${setpoint.toFixed(1)} °C`;
+        value.appendChild(target);
+      }
+      row.appendChild(label);
+      row.appendChild(value);
+      // Widget-level animated alert border as soon as one actuator heats,
+      // on top of the per-room "En chauffe" label.
+      if (room.heating) {
+        heatingRooms += 1;
+        const active = document.createElement('span');
+        active.className = 'heating-active';
+        active.textContent = 'En chauffe';
+        row.appendChild(active);
+      }
+      container.appendChild(row);
+    });
+    setWidgetState('heating', heatingRooms > 0 ? 'alert' : 'standby');
+    clearWidgetError('[data-widget="heating"]');
+  };
+  const heatingSource = new EventSource('/api/heating/stream');
+  heatingSource.addEventListener('heating', (event) => {
+    try {
+      renderHeating(JSON.parse(event.data));
+    } catch (error) {
+      logClientFailure('Dashboard heating stream payload', error);
+      setWidgetError('[data-widget="heating"]', 'Données chauffage invalides.');
+    }
+  });
+  heatingSource.onerror = () => {
+    logClientFailure('Dashboard heating stream', new Error('stream interrompu'));
+    setWidgetError('[data-widget="heating"]', 'Flux chauffage interrompu, reconnexion…');
+  };
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
     const widget = document.querySelector('[data-widget="thermor"]');
     if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');

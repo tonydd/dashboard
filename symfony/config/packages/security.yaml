@@ -37,6 +37,9 @@ security:
         # Machine-to-machine ingestion by the local solar collector; the
         # controller itself enforces the SOLAR_PUSH_TOKEN bearer token.
         - { path: ^/api/solar/measurements$, roles: PUBLIC_ACCESS }
+        # Machine-to-machine ingestion by the local ha-collector; the
+        # controller itself enforces the HOME_PUSH_TOKEN bearer token.
+        - { path: ^/api/home/states$, roles: PUBLIC_ACCESS }
         - { path: ^/api, roles: ROLE_VIEWER }
 
 when@test:

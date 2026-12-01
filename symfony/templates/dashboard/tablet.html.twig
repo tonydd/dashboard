@@ -57,6 +57,23 @@
         {% if thermor.heatingState %}<span data-thermor-heating>En chauffe</span>{% endif %}
       {% else %}<strong>—</strong>{% endif %}
     </article>
+    <article class="widget" data-widget="heating"{% if heating.heatingRooms is defined and heating.heatingRooms > 0 %} data-state="alert"{% endif %}>
+      <h2>Chauffage</h2>
+      {% if heating.rooms is defined and heating.rooms|length > 0 %}
+        <div data-heating-rooms>
+          {% for room in heating.rooms %}
+            <div class="heating-row">
+              <span>{{ room.name }}</span>
+              <strong>
+                {{ room.temperature is not null ? (room.temperature|round(1)) ~ ' °C' : '—' }}
+                {% if room.setpoint is not null %}<em>→ {{ room.setpoint|round(1) }} °C</em>{% endif %}
+              </strong>
+              {% if room.heating %}<span class="heating-active" data-heating-active>En chauffe</span>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}<strong>—</strong>{% endif %}
+    </article>
     <article class="widget" data-widget="water-quality">
       <h2>Qualité de l'eau</h2>
       {% if waterQuality.score is defined %}

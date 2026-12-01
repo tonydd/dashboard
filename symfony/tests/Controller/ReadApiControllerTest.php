@@ -12,7 +12,7 @@ final class ReadApiControllerTest extends WebTestCase
         $client = static::createClient();
         $client->loginUser($this->persistViewer('api-read-test'));
 
-        foreach (['/api/fuel', '/api/solar', '/api/waterQuality'] as $path) {
+        foreach (['/api/fuel', '/api/solar', '/api/waterQuality', '/api/heating'] as $path) {
             $client->request('GET', $path);
 
             self::assertResponseIsSuccessful();

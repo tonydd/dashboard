@@ -22,6 +22,7 @@ services:
       OPENWEATHERMAP_UNITS: metric
       OPENWEATHERMAP_LANG: fr
       FUEL_API_STATION_NAME: ""
+      HOME_PUSH_TOKEN: e2e-home-push-token
     command: >-
       sh -c 'cd /var/www/html
       && composer install --no-interaction --prefer-dist

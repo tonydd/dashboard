@@ -19,3 +19,10 @@ Notes for coding agents working in this repository.
   `docs/PRODUCTION_DEPLOYMENT.md`).
 - Local dev runs through Docker Compose (`compose.yml`): `php` on
   `localhost:8000`, camera signaling WebSocket on `localhost:8081`.
+
+## Testing
+
+- Full test suites (PHPUnit, Playwright E2E) are run by GitHub Actions
+  (`.github/workflows/tests.yml`): do not run entire suites at the end of a
+  task. When a quick check is useful, run only the test files covering the
+  change.

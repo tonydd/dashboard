@@ -2,6 +2,8 @@
 
 Vue d'ensemble des trois environnements du projet et des flux entre eux.
 Pour le détail solaire, voir [SOLAR_LOCAL_COLLECTOR.md](SOLAR_LOCAL_COLLECTOR.md) ;
+pour les données Home Assistant (Wiser, chauffage), voir
+[HA_LOCAL_COLLECTOR.md](HA_LOCAL_COLLECTOR.md) ;
 pour le déploiement production, [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md).
 
 ## Vue d'ensemble
@@ -54,9 +56,10 @@ Docker indépendants, chacun dans son dossier sous `~/docker/` :
 
 | Service | Dossier | Rôle |
 |---|---|---|
-| Home Assistant | `~/docker/homeassistant` | Conteneur HA en `network_mode: host`, interface sur `:8123` |
+| Home Assistant | `~/docker/homeassistant` | Conteneur HA en `network_mode: host`, interface sur `:8123` (intégration Schneider Wiser : passerelle, thermostats, actionneurs de chauffage) |
 | Mosquitto | `~/docker/mosquitto` | Broker MQTT LAN-only (`192.168.1.59:1883`), `allow_anonymous false`, comptes + ACL séparés (`collector` écrit, `homeassistant` lit la découverte, `symfony` lecture seule de `home/solar/#`) |
 | solar-collector | `~/docker/solar-collector` | Poll du micro-onduleur Tuya (TCP 6668, protocole 3.5, TinyTuya), publication MQTT + push HTTPS vers le serveur public |
+| ha-collector | `~/docker/ha-collector` | Poll de l'API REST Home Assistant (`/api/states`, token long-lived), push HTTPS des états filtrés vers le serveur public |
 
 Flux solaire (voir [SOLAR_LOCAL_COLLECTOR.md](SOLAR_LOCAL_COLLECTOR.md)) :
 
@@ -71,8 +74,20 @@ solar-collector
              (Bearer SOLAR_PUSH_TOKEN, throttlé : changement ou 60 s)
 ```
 
-Aucun port du serveur home n'est exposé sur Internet ; le collecteur est
-le seul à initier une connexion sortante (vers le serveur public).
+Aucun port du serveur home n'est exposé sur Internet ; les collecteurs sont
+les seuls à initier une connexion sortante (vers le serveur public).
+
+Flux Home Assistant (voir [HA_LOCAL_COLLECTOR.md](HA_LOCAL_COLLECTOR.md)) :
+
+```text
+Home Assistant 192.168.1.59:8123 (Wiser + futures intégrations)
+   │ poll /api/states 30 s (token long-lived)
+   ▼
+ha-collector
+   └─ HTTPS : POST https://dendrijver.duckdns.org/api/home/states
+             (Bearer HOME_PUSH_TOKEN, throttlé : changement ou 60 s)
+             -> key_value 'home' (snapshot) + 'heating' (synthèse)
+```
 
 ## 3. Serveur public (217.154.14.130) — dashboard Symfony
 
@@ -85,8 +100,10 @@ secrets déchiffrés en RAM depuis `~/secrets/secrets.tar.gz.gpg`).
   `/camera-ws` sur `127.0.0.1:9102`).
 - `php` : API Symfony (`APP_ENV=prod`), sert aussi l'ingestion solaire
   `POST /api/solar/measurements` (token `SOLAR_PUSH_TOKEN`, chemin cloud
-  Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`) et le flux SSE
-  `GET /api/solar/stream` consommé par le widget solaire de la tablette.
+  Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`), l'ingestion Home
+  Assistant `POST /api/home/states` (token `HOME_PUSH_TOKEN`) et les flux SSE
+  `GET /api/solar/stream` et `GET /api/heating/stream` consommés par les
+  widgets de la tablette.
 - `scheduler` / `messenger` : workers Messenger (tâches périodiques, caméra,
   thermor, fuel…), redémarrés toutes les heures (`--time-limit=3600`).
 - `database` (MySQL 8) et `valkey` : volumes persistants.
@@ -103,7 +120,8 @@ dans le dépôt Git ni dans les images.
 |---|---|---|
 | Mesures onduleur | TCP 6668 (Tuya 3.5) | collecteur → micro-onduleur (LAN) |
 | Capteurs domotiques | MQTT 1883 | collecteur → Mosquitto → Home Assistant (LAN) |
-| Ingestion dashboard | HTTPS POST + Bearer | collecteur (home) → Symfony (public) |
+| Ingestion dashboard (solaire) | HTTPS POST + Bearer | solar-collector (home) → Symfony (public) |
+| États Home Assistant | HTTPS POST + Bearer | ha-collector (home) → Symfony (public) |
 | Déploiement | git push + deploy-prod.sh | poste dev → GitHub → serveur public |
 
 ## Règles de sécurité transverses

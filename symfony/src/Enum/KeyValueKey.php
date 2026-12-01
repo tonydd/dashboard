@@ -6,6 +6,8 @@ enum KeyValueKey: string
 {
     case Fuel = 'fuel';
     case Solar = 'solar';
+    case Home = 'home';
+    case Heating = 'heating';
     case Thermor = 'thermor';
     case ThermorSchedule = 'thermor_schedule';
     case ThermorScheduleState = 'thermor_schedule_state';
