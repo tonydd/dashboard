@@ -252,11 +252,11 @@ function setWidgetState(name, state, { duration } = {}) {
 // in watts (inclusive) to the border spin duration; 600 W and above spin
 // at the fastest speed.
 const SOLAR_SPEED_TIERS = [
-  [600, '1s'],
-  [400, '1.6s'],
-  [250, '2.4s'],
-  [100, '3.2s'],
-  [0, '4s'],
+  [600, '3.2s'],
+  [400, '4s'],
+  [250, '5s'],
+  [100, '6.4s'],
+  [0, '8s'],
 ];
 
 function solarBorderDuration(watts) {
