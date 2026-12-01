@@ -1,0 +1,147 @@
+{% extends 'base.html.twig' %}
+{% block title %}Administration{% endblock %}
+{% block body %}
+{% macro ago(seconds) %}{% apply spaceless %}
+  {%- if seconds is null -%}jamais
+  {%- elseif seconds < 90 -%}{{ seconds }} s
+  {%- elseif seconds < 3600 -%}{{ (seconds / 60)|round }} min
+  {%- elseif seconds < 86400 -%}{{ (seconds / 3600)|round }} h
+  {%- else -%}{{ (seconds / 86400)|round }} j
+  {%- endif -%}
+{% endapply %}{% endmacro %}
+{% import _self as ui %}
+<main class="admin-page">
+  <header class="status-header">
+    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+    <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
+    <h1>Administration</h1>
+  </header>
+
+  {% if message is defined and message %}
+    <p class="admin-flash is-ok">{{ message }}</p>
+  {% endif %}
+  {% if error is defined and error %}
+    <p class="admin-flash is-error">{{ error }}</p>
+  {% endif %}
+
+  <section class="widget admin-menu">
+    <h2>Interfaces</h2>
+    <ul class="admin-links">
+      <li><a href="{{ path('dashboard_tablet') }}">Tablette</a><span class="status-detail">Écran d’accueil, widgets et bordures d’état</span></li>
+      <li><a href="{{ path('dashboard_slideshow') }}">Slideshow</a><span class="status-detail">Diaporama plein écran</span></li>
+      <li><a href="{{ path('dashboard_status') }}">Statut des services</a><span class="status-detail">Vue détaillée : serveur, Docker, feeds</span></li>
+      <li><a href="{{ path('tablet_background_settings') }}">Image de fond</a><span class="status-detail">Fond de l’écran tablette</span></li>
+      <li><a href="{{ path('trusted_devices') }}">Appareils de confiance</a><span class="status-detail">Connexion persistante des appareils</span></li>
+      <li><a href="{{ path('dashboard_camera') }}">Caméra</a><span class="status-detail">Flux et signalisation</span></li>
+      <li><a href="{{ path('dashboard_camera_node') }}">Nœud caméra</a><span class="status-detail">Page distante du capteur caméra</span></li>
+    </ul>
+  </section>
+
+  <h2 class="status-section-title">Stats</h2>
+  <section class="status-grid admin-stats">
+    <article class="widget">
+      <h2>Charge CPU</h2>
+      <strong>{{ server.load1 is null ? '—' : server.load1|round(2) }}</strong>
+      <span class="status-detail">{{ server.cores ?? '?' }} cœurs · uptime {{ server.uptimeDays ?? '?' }} j</span>
+    </article>
+    <article class="widget">
+      <h2>Mémoire</h2>
+      <strong>{{ server.memoryUsedPercent is null ? '—' : server.memoryUsedPercent ~ ' %' }}</strong>
+    </article>
+    <article class="widget">
+      <h2>Température CPU</h2>
+      <strong>{{ server.cpuTempCelsius is null ? '—' : server.cpuTempCelsius ~ ' °C' }}</strong>
+    </article>
+    <article class="widget">
+      <h2>Worker Messenger</h2>
+      <strong>{{ messenger.alive ? 'Actif' : (messenger.ageSeconds is null ? 'Jamais vu' : 'Silencieux') }}</strong>
+      <span class="status-detail">Dernier battement : {{ ui.ago(messenger.ageSeconds) }}</span>
+    </article>
+    <article class="widget">
+      <h2>Feeds</h2>
+      <ul class="admin-feeds">
+        {% for feed in feeds %}
+          <li class="{{ feed.stale ? 'is-stale' : 'is-fresh' }}">
+            {{ feed.label }} : {{ ui.ago(feed.ageSeconds) }}
+          </li>
+        {% endfor %}
+      </ul>
+    </article>
+  </section>
+
+  <h2 class="status-section-title">KeyValue</h2>
+
+  <section class="widget admin-keyvalue-form admin-settings">
+    <h2>Réglages slideshow</h2>
+    <div class="admin-settings-grid">
+      {% for setting in slideshowSettings %}
+      <form method="post" action="{{ path('admin_key_value_save') }}" class="admin-setting">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_key_value') }}">
+        <input type="hidden" name="key" value="{{ setting.key }}">
+        <label>
+          {{ setting.label }}
+          {% if setting.stored %}
+            <span class="status-detail">stockée · {{ setting.key }}</span>
+          {% else %}
+            <span class="status-detail">défaut · {{ setting.key }}</span>
+          {% endif %}
+        </label>
+        <div class="admin-setting-row">
+          <input type="number" name="value" value="{{ setting.seconds }}" min="60" max="86400" step="1" aria-label="{{ setting.label }} en secondes">
+          <span class="status-detail">secondes</span>
+          <button type="submit">Enregistrer</button>
+        </div>
+        <span class="status-detail">{{ setting.hint }}</span>
+      </form>
+      {% endfor %}
+    </div>
+  </section>
+
+  <p class="status-detail admin-keyvalue-hint">
+    Édition directe des valeurs brutes (JSON). Les clés internes (solar, thermor, slideshow_image…)
+    sont gérées par l’application : ne les modifier qu’en cas de besoin. Une valeur vide enregistre <code>null</code>.
+  </p>
+
+  {% for row in keyValueRows %}
+  <form method="post" action="{{ path('admin_key_value_save') }}" class="widget admin-keyvalue-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_key_value') }}">
+    <input type="hidden" name="key" value="{{ row.key }}">
+    <div class="admin-keyvalue-head">
+      <code>{{ row.key }}</code>
+      <span class="status-detail">MAJ : {{ row.updatedAt ? row.updatedAt|date('d/m/Y H:i') : '—' }}</span>
+    </div>
+    {% if row.editable %}
+      <textarea name="value" rows="{{ row.rows }}" spellcheck="false" aria-label="Valeur de {{ row.key }}">{{ row.json }}</textarea>
+      <div class="admin-keyvalue-actions">
+        <button type="submit">Enregistrer</button>
+        <button type="submit" name="action" value="delete" class="admin-delete">Supprimer</button>
+      </div>
+    {% else %}
+      <pre class="admin-keyvalue-preview">{{ row.json }}</pre>
+      <p class="status-detail">Valeur volumineuse — lecture seule.</p>
+      <div class="admin-keyvalue-actions">
+        <button type="submit" name="action" value="delete" class="admin-delete">Supprimer</button>
+      </div>
+    {% endif %}
+  </form>
+  {% else %}
+  <p class="status-detail">Aucune clé en base.</p>
+  {% endfor %}
+
+  {% if missingKeys %}
+  <form method="post" action="{{ path('admin_key_value_save') }}" class="widget admin-keyvalue-form admin-keyvalue-new">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_key_value') }}">
+    <h2>Nouvelle clé</h2>
+    <select name="key" aria-label="Clé à créer">
+      {% for key in missingKeys %}
+        <option value="{{ key }}">{{ key }}</option>
+      {% endfor %}
+    </select>
+    <textarea name="value" rows="3" spellcheck="false" placeholder="null, 1200, {&quot;a&quot;: 1}…" aria-label="Valeur de la nouvelle clé"></textarea>
+    <div class="admin-keyvalue-actions">
+      <button type="submit">Créer</button>
+    </div>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}
