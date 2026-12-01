@@ -15,7 +15,7 @@
   --state-go: #3ddc84;
   --state-alert: #ff5a5a;
   --state-off: #64757f;
-  --widget-border-width: 3px;
+  --widget-border-width: 5px;
 }
 
 * {
