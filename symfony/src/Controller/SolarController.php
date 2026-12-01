@@ -5,9 +5,11 @@ namespace App\Controller;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\SolarService;
+use App\Service\SolarStream;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Attribute\Route;
 
 #[Route('/api/solar')]
@@ -23,6 +25,37 @@ class SolarController extends AbstractController
     public function __invoke(KeyValueRepository $keyValueRepository): JsonResponse
     {
         return $this->json($keyValueRepository->getValue(KeyValueKey::Solar) ?? []);
+    }
+
+    /**
+     * Server-sent events feed for the dashboard tablet: pushes the stored
+     * production value every time it changes (the local collector records it
+     * every few seconds). Kept under the same firewall as the other /api
+     * read endpoints.
+     */
+    #[Route('/stream', name: 'api_solar_stream', methods: ['GET'])]
+    public function streamProduction(Request $request, SolarStream $solarStream): StreamedResponse
+    {
+        // Release the session lock: the stream outlives the request lifecycle
+        // and must not block the dashboard's other API calls.
+        $request->getSession()->save();
+
+        $response = new StreamedResponse(function () use ($solarStream): void {
+            $solarStream->run(function (string $chunk): void {
+                echo $chunk;
+                if (ob_get_level() > 0) {
+                    @ob_flush();
+                }
+                flush();
+            });
+        });
+        // X-Accel-Buffering is harmless behind Apache but keeps the stream
+        // unbuffered if the deployment ever gains an nginx layer.
+        $response->headers->set('Content-Type', 'text/event-stream');
+        $response->headers->set('Cache-Control', 'no-cache');
+        $response->headers->set('X-Accel-Buffering', 'no');
+
+        return $response;
     }
 
     /**

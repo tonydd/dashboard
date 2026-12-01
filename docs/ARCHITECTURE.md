@@ -85,7 +85,8 @@ secrets déchiffrés en RAM depuis `~/secrets/secrets.tar.gz.gpg`).
   `/camera-ws` sur `127.0.0.1:9102`).
 - `php` : API Symfony (`APP_ENV=prod`), sert aussi l'ingestion solaire
   `POST /api/solar/measurements` (token `SOLAR_PUSH_TOKEN`, chemin cloud
-  Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`).
+  Tuya conservé en repli via `SOLAR_CLOUD_ENABLED`) et le flux SSE
+  `GET /api/solar/stream` consommé par le widget solaire de la tablette.
 - `scheduler` / `messenger` : workers Messenger (tâches périodiques, caméra,
   thermor, fuel…), redémarrés toutes les heures (`--time-limit=3600`).
 - `database` (MySQL 8) et `valkey` : volumes persistants.

@@ -38,6 +38,19 @@ Le push du collecteur est throttlé : envoi si `ac_power` change ou toutes les
 60 s (cadence de l'ancien poll cloud), uniquement pendant la période de
 production solaire (fenêtre sunrise/sunset de `SolarService`).
 
+## Diffusion vers le front (SSE)
+
+Le widget solaire de la page tablette ne poll plus `/api/solar` : il
+s'abonne au flux server-sent events `GET /api/solar/stream` (même firewall
+ROLE_VIEWER que les autres endpoints de lecture). Le serveur lit la valeur
+stockée dans `key_value` toutes les 2 s (`App\Service\SolarStream`) et pousse
+un événement `solar` à chaque changement ; une ligne de commentaire
+keep-alive est envoyée après 60 s sans changement (la durée max entre deux
+push du collecteur). La connexion est recyclée au bout de 5 min (l'`EventSource` du navigateur
+reconnecte tout seul). En dev, le serveur built-in PHP a besoin de
+`PHP_CLI_SERVER_WORKERS` (défini dans `compose.yml`) pour ne pas bloquer les
+autres requêtes pendant le flux.
+
 ## Exploitation
 
 - Collecteur : voir `~/docker/solar-collector/README.md` sur le serveur local.

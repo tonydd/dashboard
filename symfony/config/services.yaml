@@ -123,3 +123,13 @@ services:
         arguments:
             - '@app.valkey'
             - { prefix: 'dashboard_session_' }
+# The solar SSE stream runs a long-lived loop in production; shrink its
+# lifetimes so the functional test completes after a single event.
+when@test:
+    services:
+        App\Service\SolarStream:
+            autowire: true
+            arguments:
+                $pollSeconds: 0
+                $keepAliveSeconds: 1
+                $maxLifetimeSeconds: 0

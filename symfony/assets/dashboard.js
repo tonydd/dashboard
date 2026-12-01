@@ -364,13 +364,31 @@ async function refreshEndpoint(endpoint, selector, render) {
 }
 
 if (tablet) {
-  const refreshSolar = () => refreshEndpoint('/api/solar', '[data-widget="solar"]', (data) => {
+  // The solar value changes every few seconds: a server-sent events stream
+  // replaces periodic polling and pushes each change as soon as it is recorded.
+  const renderSolar = (data) => {
     const target = document.querySelector('[data-widget="solar"] strong');
     if (!target || data.production === undefined) throw new Error('Production solaire indisponible.');
     const watts = data.production;
     target.textContent = `${watts} W`;
     setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
+    clearWidgetError('[data-widget="solar"]');
+  };
+  const solarSource = new EventSource('/api/solar/stream');
+  solarSource.addEventListener('solar', (event) => {
+    try {
+      renderSolar(JSON.parse(event.data));
+    } catch (error) {
+      logClientFailure('Dashboard solar stream payload', error);
+      setWidgetError('[data-widget="solar"]', 'Données solaires invalides.');
+    }
   });
+  solarSource.onerror = () => {
+    // EventSource reconnects on its own; the error state is cleared by the
+    // next event received after the reconnection.
+    logClientFailure('Dashboard solar stream', new Error('stream interrompu'));
+    setWidgetError('[data-widget="solar"]', 'Flux solaire interrompu, reconnexion…');
+  };
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
     const widget = document.querySelector('[data-widget="thermor"]');
     if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
@@ -445,13 +463,11 @@ if (tablet) {
     });
   });
 
-  refreshSolar();
   refreshThermor();
   refreshWaterQuality();
   refreshFuel();
   refreshWeather();
   refreshNews();
-  setInterval(refreshSolar, 60000);
   setInterval(refreshThermor, 120000);
   setInterval(refreshWaterQuality, 720000);
   setInterval(refreshFuel, 21600000);
