@@ -1,0 +1,219 @@
+/* /heating page: room cards, history chart and duty-cycle bars. */
+
+.heating-page {
+  display: grid;
+  gap: 16px;
+  width: min(980px, 100%);
+  padding: 24px;
+}
+
+.heating-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.heating-header h1 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.heating-header [data-heating-updated] {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.heating-nav {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.heating-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.heating-room {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.heating-room.is-heating {
+  border-color: var(--state-alert);
+}
+
+.heating-room h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.heating-room-temp {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.heating-room-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.heating-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.heating-badge.is-heating {
+  border-color: var(--state-alert);
+  color: var(--state-alert);
+  font-weight: 700;
+}
+
+.heating-section-title {
+  margin: 12px 0 0;
+  font-size: 18px;
+}
+
+.heating-range-tabs,
+.heating-room-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.heating-range-tabs button,
+.heating-room-tabs button {
+  padding: 6px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.heating-range-tabs button.is-active,
+.heating-room-tabs button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.heating-history-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+
+.heating-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.heating-empty {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.heating-chart-holder {
+  min-height: 120px;
+}
+
+.heating-band {
+  fill: rgba(255, 90, 90, 0.14);
+}
+
+.heating-temp-area {
+  fill: rgba(242, 179, 99, 0.16);
+}
+
+.heating-temp-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.heating-setpoint-line {
+  fill: none;
+  stroke: var(--accent-cool);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.heating-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.heating-legend .heating-legend-temp::before,
+.heating-legend .heating-legend-setpoint::before,
+.heating-legend .heating-legend-band::before {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.heating-legend .heating-legend-temp::before {
+  background: var(--accent);
+}
+
+.heating-legend .heating-legend-setpoint::before {
+  background: var(--accent-cool);
+}
+
+.heating-legend .heating-legend-band::before {
+  height: 10px;
+  background: rgba(255, 90, 90, 0.3);
+}
+
+.heating-duty-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) 1fr 64px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+
+.heating-duty-bar {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--panel-border);
+  overflow: hidden;
+}
+
+.heating-duty-bar span {
+  display: block;
+  height: 100%;
+  background: var(--state-alert);
+}
+
+.heating-duty-row strong {
+  text-align: right;
+}

@@ -69,6 +69,86 @@ final class HeatingServiceTest extends KernelTestCase
         self::assertFalse($chambre['heating']);
     }
 
+    public function testRecordStatesRecordsChangedRoomsInHistory(): void
+    {
+        self::bootKernel();
+        $container = static::getContainer();
+        /** @var HeatingService $service */
+        $service = $container->get(HeatingService::class);
+        /** @var \App\Repository\HeatingStatRepository $history */
+        $history = $container->get(\App\Repository\HeatingStatRepository::class);
+        $this->clearHeatingHistory($container);
+
+        $state = static fn (float $temperature, string $action): array => [
+            'entity_id' => 'climate.salon',
+            'state' => 'heat',
+            'attributes' => [
+                'friendly_name' => 'Salon',
+                'current_temperature' => $temperature,
+                'temperature' => 21.0,
+                'hvac_mode' => 'heat',
+                'hvac_action' => $action,
+            ],
+        ];
+
+        $service->recordStates([$state(20.4, 'heating')]);
+        $service->recordStates([$state(20.4, 'heating')]);
+        $service->recordStates([$state(20.8, 'idle')]);
+
+        $rows = $history->findAll();
+        self::assertCount(2, $rows);
+        self::assertSame(20.4, $rows[0]->getTemperature());
+        self::assertTrue($rows[0]->isHeating());
+        self::assertSame(20.8, $rows[1]->getTemperature());
+        self::assertSame('idle', $rows[1]->getHvacAction());
+    }
+
+    public function testHistoryAggregatesPerRoomStatistics(): void
+    {
+        self::bootKernel();
+        $container = static::getContainer();
+        /** @var HeatingService $service */
+        $service = $container->get(HeatingService::class);
+        /** @var \Doctrine\ORM\EntityManagerInterface $entityManager */
+        $entityManager = $container->get(\Doctrine\ORM\EntityManagerInterface::class);
+        /** @var \App\Repository\HeatingStatRepository $history */
+        $history = $container->get(\App\Repository\HeatingStatRepository::class);
+        $this->clearHeatingHistory($container);
+
+        $now = new \DateTimeImmutable();
+        $persist = static function (\App\Entity\HeatingStat $row) use ($entityManager): void {
+            $entityManager->persist($row);
+            $entityManager->flush();
+        };
+
+        $persist(
+            (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-40 minutes')))
+                ->setTemperature(19.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating'),
+        );
+        $persist(
+            (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-20 minutes')))
+                ->setTemperature(20.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('idle'),
+        );
+        $persist(
+            (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-5 minutes')))
+                ->setTemperature(20.5)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating'),
+        );
+
+        $result = $service->history(7);
+        self::assertSame(7, $result['days']);
+        self::assertCount(1, $result['rooms']);
+
+        $room = $result['rooms'][0];
+        self::assertSame('climate.bureau', $room['entityId']);
+        self::assertSame(20.5, $room['summary']['currentTemp']);
+        self::assertSame(19.0, $room['summary']['minTemp']);
+        self::assertSame(20.5, $room['summary']['maxTemp']);
+        self::assertSame(19.8, $room['summary']['avgTemp']);
+        self::assertSame(66.7, $room['summary']['heatingPercent']);
+        self::assertCount(3, $room['points']);
+        self::assertTrue($room['points'][0]['heating']);
+    }
+
     public function testRecordStatesWithoutClimateEntitiesStoresEmptySummary(): void
     {
         self::bootKernel();
@@ -86,5 +166,18 @@ final class HeatingServiceTest extends KernelTestCase
         self::assertIsArray($heating);
         self::assertSame([], $heating['rooms']);
         self::assertSame(0, $heating['heatingRooms']);
+    }
+
+    private function clearHeatingHistory(\Symfony\Component\DependencyInjection\ContainerInterface $container): void
+    {
+        /** @var \Doctrine\ORM\EntityManagerInterface $entityManager */
+        $entityManager = $container->get(\Doctrine\ORM\EntityManagerInterface::class);
+        /** @var \App\Repository\HeatingStatRepository $history */
+        $history = $container->get(\App\Repository\HeatingStatRepository::class);
+
+        foreach ($history->findAll() as $row) {
+            $entityManager->remove($row);
+        }
+        $entityManager->flush();
     }
 }

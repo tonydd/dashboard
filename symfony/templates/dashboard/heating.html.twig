@@ -1,0 +1,35 @@
+{% extends 'base.html.twig' %}
+{% block title %}Chauffage{% endblock %}
+{% block body %}
+<main class="heating-page">
+  <header class="heating-header">
+    <nav class="heating-nav">
+      <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+      <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
+    </nav>
+    <h1>Chauffage</h1>
+    <span data-heating-updated aria-live="polite"></span>
+  </header>
+
+  <section class="heating-grid" data-heating-rooms aria-label="Pièces"></section>
+
+  <h2 class="heating-section-title">Historique</h2>
+  <div class="heating-range-tabs" data-heating-ranges role="tablist">
+    <button type="button" data-days="1">24 h</button>
+    <button type="button" data-days="2">48 h</button>
+    <button type="button" data-days="7" class="is-active">7 jours</button>
+    <button type="button" data-days="30">30 jours</button>
+  </div>
+  <div class="heating-room-tabs" data-heating-room-tabs role="tablist"></div>
+
+  <section class="heating-history-card">
+    <div class="status-history-summary" data-heating-summary></div>
+    <div data-heating-chart class="heating-chart-holder"></div>
+  </section>
+
+  <section class="heating-history-card">
+    <h3 class="heating-card-title">Part de la période en chauffe, par pièce</h3>
+    <div data-heating-duty></div>
+  </section>
+</main>
+{% endblock %}
