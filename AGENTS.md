@@ -2,6 +2,36 @@
 
 Notes for coding agents working in this repository.
 
+## Infrastructure — accès serveurs autonomes
+
+SSH depuis le poste de dev fonctionne sans interaction (clé `~/.ssh/id_ed25519`)
+vers les deux serveurs du projet ; rôles détaillés dans
+`docs/ARCHITECTURE.md`.
+
+**État et évolution** : `217.154.14.130` est le serveur public définitif
+(IP fixe, héberge le web Symfony) — il ne bougera pas. `192.168.1.59` est le
+nouveau serveur local ; la machine `192.168.1.58` doit disparaître et ses
+services (Nextcloud, jdownloader) basculer sur `.59` — migration en cours,
+donc re-vérifier avant de supposer où tourne un service.
+
+- **Serveur public (production)** : `ssh anthony@217.154.14.130`
+  (hostname `ubuntu`). Fait tourner le dashboard Symfony en prod
+  (`dashboard-prod`, derrière Apache TLS, backend `127.0.0.1:9100`).
+  Diagnostic sans privilège : `curl http://127.0.0.1:9100/...` une fois
+  connecté. Docker et `/home/deploy` exigent un mot de passe sudo — les
+  demander à l'utilisateur plutôt qu'essayer de les contourner.
+  Déploiement : `scripts/deploy-prod.sh` lancé **sur ce serveur** (compte
+  `deploy`, secrets GPG). Serveur public définitif : il héberge durablement
+  le dashboard Symfony.
+- **Serveur home (domotique/collecte)** : `ssh anthony@192.168.1.59`
+  (hostname `DELL-SERVER-HOME`, Debian, docker accessible sans sudo).
+  Nouveau serveur local ; héberge actuellement sous `~/docker/` :
+  `homeassistant` (:8123, intégration Wiser), `mosquitto`, `ha-collector`,
+  `solar-collector`. Recevra à terme les services de `.58`.
+- **Machine à retirer** : `192.168.1.58` (Nextcloud, jdownloader, imager) —
+  ses services basculent sur `192.168.1.59`, puis la machine disparaît.
+  Passerelle Wiser : `192.168.1.24`.
+
 ## Architecture conventions
 
 - **Key-value storage**: application state that is not a business entity
