@@ -14,6 +14,10 @@ parameters:
     solarPushToken: '%env(string:default:solarPushTokenDefault:SOLAR_PUSH_TOKEN)%'
     homePushTokenDefault: ''
     homePushToken: '%env(string:default:homePushTokenDefault:HOME_PUSH_TOKEN)%'
+    vapidDefault: ''
+    vapidPublicKey: '%env(string:default:vapidDefault:VAPID_PUBLIC_KEY)%'
+    vapidPrivateKey: '%env(string:default:vapidDefault:VAPID_PRIVATE_KEY)%'
+    vapidSubject: '%env(string:default:vapidDefault:VAPID_SUBJECT)%'
     # Cloud Tuya polling fallback; the local collector push replaces it.
     solarCloudEnabledDefault: true
     solarCloudEnabled: '%env(bool:default:solarCloudEnabledDefault:SOLAR_CLOUD_ENABLED)%'
@@ -96,6 +100,9 @@ services:
             $cameraWsInternalHost: '%cameraWsInternalHost%'
             $cameraWsInternalPort: '%cameraWsInternalPort%'
             $appSecret: '%env(APP_SECRET)%'
+            $vapidPublicKey: '%vapidPublicKey%'
+            $vapidPrivateKey: '%vapidPrivateKey%'
+            $vapidSubject: '%vapidSubject%'
 
     # Automatically injects dependencies in your services.
     # Inject parameters as env variables
@@ -115,6 +122,14 @@ services:
     App\Utils\SearchSlugger:
         public: true
     Symfony\Component\String\Slugger\SluggerInterface: '@App\Utils\SearchSlugger'
+
+    App\Service\PushHttpClient:
+        arguments:
+            $transport: null
+
+    App\Service\ManualPushRateLimiter:
+        arguments:
+            $redis: '@app.valkey'
 
     app.valkey:
         class: Redis

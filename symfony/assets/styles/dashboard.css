@@ -1118,6 +1118,36 @@ dialog::backdrop {
   font-size: 16px;
 }
 
+.reminder-form textarea,
+.reminder-form select,
+.reminder-form input[type='datetime-local'],
+.reminder-form input[type='number'],
+.reminder-form input[type='time'] {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: #17232d;
+  color: inherit;
+  font-size: 16px;
+}
+
+.reminder-form fieldset,
+.reminder-form [data-guided] {
+  display: grid;
+  gap: 10px;
+}
+
+.reminder-form fieldset label {
+  display: flex;
+  align-items: center;
+}
+
+.reminder-form [hidden] {
+  display: none;
+}
+
 .background-hint {
   margin: 0;
   color: var(--muted);

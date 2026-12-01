@@ -16,6 +16,15 @@ Pour afficher la couverture de lignes avec l’extension Xdebug du conteneur :
 docker compose exec php sh -c 'cd /var/www/html && XDEBUG_MODE=coverage php bin/phpunit --coverage-text'
 ```
 
+Les tests JavaScript des inscriptions, rappels et du service worker utilisent le runner intégré à Node.js 22 :
+
+```sh
+cd symfony
+node --test tests/Frontend/notifications.test.cjs tests/Frontend/notification-worker.test.cjs tests/Frontend/reminders.test.cjs tests/Frontend/rule-status.test.cjs
+```
+
+Ils sont exécutés en CI et simulent les API navigateur ; ils ne prouvent pas la réception d'une notification par le système.
+
 ## Parcours E2E Playwright
 
 Pré-requis : Docker Compose et Node.js 22+. Playwright démarre Symfony dans un conteneur de test dédié sur `http://127.0.0.1:8001`, crée/migre `dashboard_e2e_test`, puis y prépare les comptes `e2e-admin` et `e2e-viewer`. Ce conteneur n’hérite ni des secrets d’intégration ni du montage du socket Docker. Il partage le serveur MySQL local mais pas la base PHPUnit ou applicative.
@@ -29,6 +38,8 @@ npm test
 
 Les tests UI s’exécutent en Chromium sur un viewport desktop et tablette. Les appels vers l’image externe du slideshow sont simulés. L’application et les données de test restent isolées; ne modifie pas `DATABASE_URL` du conteneur E2E vers une base contenant des données réelles. Le serveur E2E est arrêté par Playwright après les tests; la base de test est conservée pour éviter toute suppression de volumes Compose.
 
+Le parcours ciblé `npx playwright test tests/notifications.spec.js` teste l'inscription avec un service worker réel mais un abonnement et les API d'appareil et d'envoi simulés, puis crée et supprime un rappel et une règle désactivés via l'API réelle. Il ne prouve ni la livraison push ni la réception Android ou iOS/iPadOS.
+
 ## Matrice de couverture
 
 | Écran / domaine | Couverture |
@@ -40,6 +51,7 @@ Les tests UI s’exécutent en Chromium sur un viewport desktop et tablette. Les
 | Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |
 | Statut | WebTestCase (accès anonyme et API protégée); Playwright (rendu, API de statut et changement de période d’historique) |
 | Appareils de confiance | WebTestCase (rôles, cookie, confiance/révocation); Playwright (rendu administrateur) |
+| Notifications | PHPUnit (API, migration, livraisons, rappels et règles); Node (interfaces et worker simulés); Playwright (inscription simulée, rappels et règles) |
 | Image de fond tablette | WebTestCase (authentification, sauvegarde); Playwright (rendu administrateur) |
 | Solaire, carburant, qualité de l’eau | WebTestCase (JSON protégé pour les endpoints de lecture); WaterQualityServiceTest et tests de données Docker/serveur |
 | Recettes | WebTestCase (listes, ressource inconnue, refus viewer, cycle création/lecture/suppression admin) |

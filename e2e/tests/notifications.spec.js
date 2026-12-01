@@ -1,0 +1,124 @@
+const { test, expect } = require('@playwright/test');
+
+test('registers and removes a simulated push subscription', async ({ page }) => {
+  let device = null;
+  let permissionRequests = 0;
+  let sendAttempts = 0;
+  await page.route('**/notifications', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/data-vapid-public-key="[^"]*"/, 'data-vapid-public-key="AQID"');
+    await route.fulfill({ response, body });
+  });
+  await page.route('**/api/push/device', async (route) => {
+    const request = route.request();
+    if (request.method() === 'POST') {
+      expect(request.headers()['x-csrf-token']).toBeTruthy();
+      expect(request.headers()['x-push-installation']).toMatch(/^[a-f0-9]{64}$/);
+      expect(request.headers()['x-push-credential']).toMatch(/^[a-f0-9]{64}$/);
+      device = { id: 1, name: request.postDataJSON().name, active: true };
+    } else if (request.method() === 'DELETE') {
+      device.active = false;
+    }
+    await route.fulfill({ json: { device } });
+  });
+  await page.route('**/api/push/send', async (route) => {
+    const request = route.request();
+    expect(request.headers()['x-csrf-token']).toBeTruthy();
+    expect(request.headers()['x-push-installation']).toMatch(/^[a-f0-9]{64}$/);
+    expect(request.headers()['x-push-credential']).toMatch(/^[a-f0-9]{64}$/);
+    expect(request.postDataJSON()).toEqual({ title: 'Test', message: 'Message' });
+    sendAttempts++;
+    await route.fulfill(sendAttempts === 1
+      ? { status: 409, json: { error: 'Aucun autre appareil actif.' } }
+      : { status: 202, json: { accepted: true } });
+  });
+  await page.exposeFunction('recordPermissionRequest', () => { permissionRequests++; });
+  await page.addInitScript(() => {
+    let subscription = null;
+    Object.defineProperty(window, 'Notification', { value: {
+      permission: 'granted',
+      requestPermission: async () => { await window.recordPermissionRequest(); return 'granted'; },
+    } });
+    Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get: () => ({
+      getSubscription: async () => subscription,
+      subscribe: async ({ applicationServerKey }) => {
+        subscription = {
+          options: { applicationServerKey },
+          toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/simulated', keys: { p256dh: 'simulated', auth: 'simulated' } }),
+          unsubscribe: async () => { subscription = null; return true; },
+        };
+        return subscription;
+      },
+    }) });
+  });
+
+  expect((await page.goto('/notifications')).status()).toBe(200);
+  await expect(page.locator('[data-push-status]')).toContainText('pas inscrit');
+  expect(permissionRequests).toBe(0);
+  await page.getByLabel('Nom de l’appareil').fill('Tablette E2E');
+  await page.getByRole('button', { name: 'Activer les notifications' }).click();
+  await expect(page.locator('[data-push-status]')).toContainText('Notifications actives sur « Tablette E2E »');
+  expect(permissionRequests).toBe(1);
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).active.scriptURL)).toContain('/notification-worker.js');
+  const send = page.locator('[data-push-send]');
+  await send.locator('[name=title]').fill('Test');
+  await send.locator('[name=message]').fill('Message');
+  await send.getByRole('button', { name: 'Envoyer' }).click();
+  await expect(page.locator('[data-push-send-status]')).toContainText('Aucun autre appareil actif.');
+  await send.getByRole('button', { name: 'Envoyer' }).click();
+  await expect(page.locator('[data-push-send-status]')).toContainText('mise en file');
+  await expect(page.locator('[data-push-send-status]')).toContainText('réception n’est pas garantie');
+  await page.getByRole('button', { name: 'Désactiver sur cet appareil' }).click();
+  await expect(page.locator('[data-push-status]')).toContainText('Notifications désactivées');
+  expect(device.active).toBe(false);
+});
+
+test('creates and deletes a reminder and a conditional rule', async ({ page }) => {
+  const created = [];
+  const session = await (await page.request.get('/api/session')).json();
+  try {
+    expect((await page.goto('/notifications')).status()).toBe(200);
+    const reminder = page.locator('[data-reminder-form]');
+    await reminder.locator('[name=title]').fill('Rappel E2E');
+    await reminder.locator('[name=message]').fill('Message E2E');
+    await reminder.locator('[name=start]').fill('2099-01-15T12:00');
+    await reminder.locator('[name=enabled]').uncheck();
+    await page.locator('[data-reminder-preview]').click();
+    await expect(page.locator('[data-reminder-status]')).toContainText('2099-01-15 12:00');
+    const reminderResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/push/reminders') && response.request().method() === 'POST');
+    await reminder.getByRole('button', { name: 'Enregistrer' }).click();
+    const savedReminder = await reminderResponse;
+    expect(savedReminder.status()).toBe(201);
+    created.push(`/api/push/reminders/${(await savedReminder.json()).id}`);
+    await expect(page.locator('[data-reminder-list]')).toContainText('Rappel E2E');
+
+    const rule = page.locator('[data-rule-form]');
+    await expect(page.locator('[data-rule-save]')).toBeEnabled();
+    await rule.locator('[name=name]').fill('Gel E2E');
+    await rule.locator('[name=title]').fill('Gel');
+    await rule.locator('[name=message]').fill('Température négative');
+    await rule.locator('[name=source]').selectOption('outdoor');
+    await rule.locator('[name=operator]').selectOption('lt');
+    await rule.locator('[name=threshold]').fill('0');
+    await rule.locator('[name=enabled]').uncheck();
+    const ruleResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/push/rules') && response.request().method() === 'POST');
+    await rule.getByRole('button', { name: 'Enregistrer' }).click();
+    const savedRule = await ruleResponse;
+    expect(savedRule.status()).toBe(201);
+    created.push(`/api/push/rules/${(await savedRule.json()).id}`);
+    await expect(page.locator('[data-rule-list]')).toContainText('Gel E2E');
+
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.locator('[data-rule-list] li').filter({ hasText: 'Gel E2E' }).getByRole('button', { name: 'Supprimer' }).click();
+    await expect(page.locator('[data-rule-list]')).not.toContainText('Gel E2E');
+    await page.locator('[data-reminder-list] li').filter({ hasText: 'Rappel E2E' }).getByRole('button', { name: 'Supprimer' }).click();
+    await expect(page.locator('[data-reminder-list]')).not.toContainText('Rappel E2E');
+  } finally {
+    for (const url of created) {
+      const response = await page.request.delete(url, { headers: { 'X-CSRF-Token': session.csrfToken } });
+      expect([200, 404]).toContain(response.status());
+    }
+  }
+});

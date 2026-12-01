@@ -4,3 +4,6 @@ import './dashboard.js';
 import './camera.js';
 import './status.js';
 import './heating.js';
+import './notifications.js';
+import './reminders.js';
+import './rule-status.js';
