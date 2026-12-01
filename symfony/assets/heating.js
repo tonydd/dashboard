@@ -65,6 +65,11 @@ function renderRooms(data) {
       modeBadge.textContent = mode;
       meta.append(modeBadge);
     }
+    if (room.energyKwh !== null && room.energyKwh !== undefined) {
+      const energy = document.createElement('span');
+      energy.textContent = `${Number(room.energyKwh).toFixed(1)} kWh`;
+      meta.append(energy);
+    }
 
     card.append(title, temp, meta);
     container.append(card);
@@ -148,6 +153,8 @@ function renderSummary(room) {
     ['Moyenne', formatTemp(summary.avgTemp)],
     ['Max', formatTemp(summary.maxTemp)],
     ['En chauffe', summary.heatingPercent === null ? '—' : `${summary.heatingPercent} %`],
+    ['Énergie totale', summary.energyKwh === null || summary.energyKwh === undefined ? '—' : `${Number(summary.energyKwh).toFixed(1)} kWh`],
+    ['Énergie période', summary.consumedKwh === null || summary.consumedKwh === undefined ? '—' : `${Number(summary.consumedKwh).toFixed(1)} kWh`],
   ]) {
     const pill = document.createElement('span');
     pill.className = 'history-stat-pill';
@@ -322,7 +329,11 @@ function renderDutyBars() {
     bar.append(fill);
 
     const value = document.createElement('strong');
-    value.textContent = room.summary.heatingPercent === null ? '—' : `${room.summary.heatingPercent} %`;
+    const percent = room.summary.heatingPercent === null ? '—' : `${room.summary.heatingPercent} %`;
+    const consumed = room.summary.consumedKwh;
+    value.textContent = consumed === null || consumed === undefined
+      ? percent
+      : `${percent} · ${Number(consumed).toFixed(1)} kWh`;
 
     row.append(name, bar, value);
     dutyEl.append(row);

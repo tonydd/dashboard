@@ -103,6 +103,51 @@ final class HeatingServiceTest extends KernelTestCase
         self::assertSame('idle', $rows[1]->getHvacAction());
     }
 
+    public function testRecordStatesUsesWiserRoomNameAndActuatorEnergy(): void
+    {
+        self::bootKernel();
+        $container = static::getContainer();
+        /** @var HeatingService $service */
+        $service = $container->get(HeatingService::class);
+        /** @var KeyValueRepository $keyValues */
+        $keyValues = $container->get(KeyValueRepository::class);
+
+        $service->recordStates([
+            [
+                // Wiser climates all share the same generic friendly_name; the
+                // room name from the Wiser app lives in the "name" attribute.
+                'entity_id' => 'climate.salon_wiser_room_chauffage',
+                'state' => 'heat',
+                'attributes' => [
+                    'friendly_name' => 'Wiser Room Chauffage',
+                    'name' => 'salon',
+                    'current_temperature' => 20.0,
+                    'hvac_action' => 'heating',
+                ],
+            ],
+            [
+                'entity_id' => 'climate.cuisine_wiser_room_chauffage',
+                'state' => 'idle',
+                'attributes' => [
+                    'friendly_name' => 'Wiser Room Chauffage',
+                    'name' => 'entrée',
+                ],
+            ],
+            // Two actuators serve the salon; their counters are summed.
+            ['entity_id' => 'sensor.salon_wiser_heatingactuator_energie_fournie', 'state' => '10.5', 'attributes' => []],
+            ['entity_id' => 'sensor.salon_wiser_heatingactuator_energie_fournie_2', 'state' => '5.0', 'attributes' => []],
+            ['entity_id' => 'sensor.wiser_heathub_04c883_signal', 'state' => 'VeryGood', 'attributes' => []],
+        ]);
+
+        $heating = $keyValues->getValue(KeyValueKey::Heating);
+        self::assertIsArray($heating);
+        self::assertSame(['Entrée', 'Salon'], array_column($heating['rooms'], 'name'));
+
+        $salon = $heating['rooms'][1];
+        self::assertSame(15.5, $salon['energyKwh']);
+        self::assertNull($heating['rooms'][0]['energyKwh']);
+    }
+
     public function testHistoryAggregatesPerRoomStatistics(): void
     {
         self::bootKernel();
@@ -123,15 +168,18 @@ final class HeatingServiceTest extends KernelTestCase
 
         $persist(
             (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-40 minutes')))
-                ->setTemperature(19.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating'),
+                ->setTemperature(19.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating')
+                ->setEnergyKwh(100.0),
         );
         $persist(
             (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-20 minutes')))
-                ->setTemperature(20.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('idle'),
+                ->setTemperature(20.0)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('idle')
+                ->setEnergyKwh(101.5),
         );
         $persist(
             (new \App\Entity\HeatingStat('climate.bureau', $now->modify('-5 minutes')))
-                ->setTemperature(20.5)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating'),
+                ->setTemperature(20.5)->setSetpoint(21.0)->setHvacMode('heat')->setHvacAction('heating')
+                ->setEnergyKwh(101.5),
         );
 
         $result = $service->history(7);
@@ -145,8 +193,11 @@ final class HeatingServiceTest extends KernelTestCase
         self::assertSame(20.5, $room['summary']['maxTemp']);
         self::assertSame(19.8, $room['summary']['avgTemp']);
         self::assertSame(66.7, $room['summary']['heatingPercent']);
+        self::assertSame(101.5, $room['summary']['energyKwh']);
+        self::assertSame(1.5, $room['summary']['consumedKwh']);
         self::assertCount(3, $room['points']);
         self::assertTrue($room['points'][0]['heating']);
+        self::assertSame(100.0, $room['points'][0]['energyKwh']);
     }
 
     public function testRecordStatesWithoutClimateEntitiesStoresEmptySummary(): void

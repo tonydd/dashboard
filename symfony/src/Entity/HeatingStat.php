@@ -40,6 +40,13 @@ class HeatingStat
     #[ORM\Column(length: 32, nullable: true)]
     private ?string $hvacAction = null;
 
+    /**
+     * Cumulative energy delivered by the room's Wiser actuators (kWh) at
+     * sampling time; null when the room has no energy sensor.
+     */
+    #[ORM\Column(nullable: true)]
+    private ?float $energyKwh = null;
+
     public function __construct(string $entityId, \DateTimeImmutable $ts)
     {
         $this->entityId = $entityId;
@@ -105,6 +112,18 @@ class HeatingStat
     public function setHvacAction(?string $hvacAction): static
     {
         $this->hvacAction = $hvacAction;
+
+        return $this;
+    }
+
+    public function getEnergyKwh(): ?float
+    {
+        return $this->energyKwh;
+    }
+
+    public function setEnergyKwh(?float $energyKwh): static
+    {
+        $this->energyKwh = $energyKwh;
 
         return $this;
     }

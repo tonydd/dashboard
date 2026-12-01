@@ -34,6 +34,13 @@ final class HeatingService
     private const HISTORY_SAMPLE_INTERVAL = 'PT15M';
 
     /**
+     * Wiser heating actuators report a cumulative delivered-energy counter in
+     * kWh as sensor.<room>_wiser_heatingactuator_energie_fournie[_N]; several
+     * actuators can serve the same room and their counters are summed.
+     */
+    private const ENERGY_SENSOR_PATTERN = '/^sensor\.(?<room>.+)_wiser_heatingactuator_energie_fournie(?:_\d+)?$/';
+
+    /**
      * History rows older than this are deleted on each recording pass; the
      * /heating page offers up to this range.
      */
@@ -113,7 +120,25 @@ final class HeatingService
                 'temperature' => $row->getTemperature(),
                 'setpoint' => $row->getSetpoint(),
                 'heating' => $row->isHeating(),
+                'energyKwh' => $row->getEnergyKwh(),
             ], $rows);
+
+            // Cumulative counters only go up (a sensor reset or replacement
+            // yields null/missing samples), so consumption is the sum of the
+            // positive increases between consecutive known samples.
+            $consumedKwh = 0.0;
+            $previousEnergy = null;
+            foreach ($points as $point) {
+                $energy = $point['energyKwh'];
+                if ($energy === null) {
+                    continue;
+                }
+                if ($previousEnergy !== null && $energy > $previousEnergy) {
+                    $consumedKwh += $energy - $previousEnergy;
+                }
+                $previousEnergy = $energy;
+            }
+            $consumedKwh = round($consumedKwh, 2);
 
             $rooms[] = [
                 'entityId' => $entityId,
@@ -128,6 +153,8 @@ final class HeatingService
                     'avgTemp' => $temperatures !== [] ? round(array_sum($temperatures) / count($temperatures), 1) : null,
                     // Share of samples with hvac_action=heating over the period.
                     'heatingPercent' => count($rows) > 0 ? round(100 * $heatingCount / count($rows), 1) : null,
+                    'energyKwh' => $last->getEnergyKwh(),
+                    'consumedKwh' => $consumedKwh,
                     'samples' => count($rows),
                 ],
                 'points' => $points,
@@ -164,6 +191,7 @@ final class HeatingService
                 && $previous->getSetpoint() === $room['setpoint']
                 && $previous->getHvacMode() === $room['hvacMode']
                 && $previous->getHvacAction() === $room['hvacAction']
+                && $previous->getEnergyKwh() === $room['energyKwh']
             ) {
                 continue;
             }
@@ -172,7 +200,8 @@ final class HeatingService
                 ->setTemperature($room['temperature'])
                 ->setSetpoint($room['setpoint'])
                 ->setHvacMode($room['hvacMode'])
-                ->setHvacAction($room['hvacAction']);
+                ->setHvacAction($room['hvacAction'])
+                ->setEnergyKwh($room['energyKwh']);
             $this->entityManager->persist($stat);
             $inserted = true;
         }
@@ -189,6 +218,7 @@ final class HeatingService
      */
     private function buildRooms(array $states): array
     {
+        $energyByRoom = $this->energyByRoomSlug($states);
         $rooms = [];
         foreach ($states as $state) {
             $entityId = $state['entity_id'] ?? null;
@@ -203,16 +233,26 @@ final class HeatingService
 
             $attributes = is_array($state['attributes'] ?? null) ? $state['attributes'] : [];
 
+            // The Wiser integration gives every climate entity the same generic
+            // friendly_name ("Wiser Room Chauffage"); the room name chosen in
+            // the Wiser app lives in the "name" attribute instead.
+            $name = null;
+            if (is_string($attributes['name'] ?? null) && $attributes['name'] !== '') {
+                $name = $attributes['name'];
+            } elseif (is_string($attributes['friendly_name'] ?? null) && $attributes['friendly_name'] !== '') {
+                $name = $attributes['friendly_name'];
+            }
+            $name = $name !== null ? $this->ucfirst($name) : $entityId;
+
             $rooms[] = [
                 'entityId' => $entityId,
-                'name' => is_string($attributes['friendly_name'] ?? null) && $attributes['friendly_name'] !== ''
-                    ? $attributes['friendly_name']
-                    : $entityId,
+                'name' => $name,
                 'temperature' => $this->numericOrNull($attributes['current_temperature'] ?? null),
                 'setpoint' => $this->numericOrNull($attributes['temperature'] ?? null),
                 'hvacMode' => is_string($attributes['hvac_mode'] ?? null) ? $attributes['hvac_mode'] : null,
                 'hvacAction' => is_string($attributes['hvac_action'] ?? null) ? $attributes['hvac_action'] : null,
                 'heating' => ($attributes['hvac_action'] ?? null) === 'heating',
+                'energyKwh' => $this->energyForClimateEntity($entityId, $energyByRoom),
                 'updatedAt' => is_string($state['last_updated'] ?? null) ? $state['last_updated'] : null,
             ];
         }
@@ -220,6 +260,60 @@ final class HeatingService
         usort($rooms, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
 
         return $rooms;
+    }
+
+    /**
+     * Summed delivered energy (kWh) per Wiser room slug, e.g. "salon" for
+     * sensor.salon_wiser_heatingactuator_energie_fournie_2.
+     *
+     * @param array<int, array<string, mixed>> $states
+     * @return array<string, float>
+     */
+    private function energyByRoomSlug(array $states): array
+    {
+        $energy = [];
+        foreach ($states as $state) {
+            $entityId = $state['entity_id'] ?? null;
+            if (!is_string($entityId) || preg_match(self::ENERGY_SENSOR_PATTERN, $entityId, $matches) !== 1) {
+                continue;
+            }
+            $value = $this->numericOrNull($state['state'] ?? null);
+            if ($value === null) {
+                continue;
+            }
+            $room = $matches['room'];
+            $energy[$room] = ($energy[$room] ?? 0) + $value;
+        }
+
+        return $energy;
+    }
+
+    /**
+     * Energy of the Wiser room a climate entity belongs to, matched through
+     * the shared room slug (climate.<room>_wiser_room... vs
+     * sensor.<room>_wiser_heatingactuator...).
+     *
+     * @param array<string, float> $energyByRoom
+     */
+    private function energyForClimateEntity(string $entityId, array $energyByRoom): ?float
+    {
+        if ($energyByRoom === []) {
+            return null;
+        }
+        if (preg_match('/^climate\.(?<room>.+?)_wiser_room/', $entityId, $matches) !== 1) {
+            return null;
+        }
+
+        return $energyByRoom[$matches['room']] ?? null;
+    }
+
+    private function ucfirst(string $name): string
+    {
+        if ($name === '') {
+            return $name;
+        }
+
+        return mb_strtoupper(mb_substr($name, 0, 1)) . mb_substr($name, 1);
     }
 
     private function numericOrNull(mixed $value): ?float
