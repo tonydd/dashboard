@@ -179,7 +179,8 @@ body {
 
 .tablet-page .status-grid [data-widget='weather'],
 .tablet-page .status-grid [data-widget='solar'],
-.tablet-page .status-grid [data-widget='thermor'] {
+.tablet-page .status-grid [data-widget='thermor'],
+.tablet-page .status-grid [data-widget='water-quality'] {
   grid-column: span 2;
 }
 
@@ -808,7 +809,8 @@ dialog::backdrop {
 
   .tablet-page .status-grid [data-widget='weather'],
   .tablet-page .status-grid [data-widget='solar'],
-  .tablet-page .status-grid [data-widget='thermor'] {
+  .tablet-page .status-grid [data-widget='thermor'],
+  .tablet-page .status-grid [data-widget='water-quality'] {
     grid-column: auto;
   }
 

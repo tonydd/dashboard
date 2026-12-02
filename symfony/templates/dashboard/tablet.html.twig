@@ -91,6 +91,12 @@
         </div>
       {% else %}<strong>—</strong>{% endif %}
     </article>
+    <article class="widget" data-widget="water-quality">
+      <h2>Qualité de l'eau</h2>
+      {% if waterQuality.score is defined %}
+        <strong>{{ waterQuality.score }}/10</strong><span>{{ waterQuality.status|default('') }}</span>
+      {% else %}<strong>—</strong>{% endif %}
+    </article>
     <article class="widget" data-widget="air-quality">
       <h2>Qualité de l'air</h2>
       {% if airQuality.score is defined %}
