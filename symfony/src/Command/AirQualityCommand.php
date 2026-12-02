@@ -91,7 +91,7 @@ class AirQualityCommand extends Command
 
     private function updateAirQuality(OutputInterface $output): void
     {
-        $url = 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=48.29&longitude=7.44&current=us_aqi,pm2_5,pm10,carbon_monoxide,ozone,no2,sulphur_dioxide&hourly=us_aqi,pm2_5,pm10,carbon_monoxide,ozone,no2,sulphur_dioxide';
+        $url = 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=48.9374463&longitude=7.8842704&current=us_aqi,pm2_5,pm10,carbon_monoxide,ozone,no2,sulphur_dioxide&hourly=us_aqi,pm2_5,pm10,carbon_monoxide,ozone,no2,sulphur_dioxide';
 
         $response = $this->httpClient->request('GET', $url);
         $data = $response->toArray();
