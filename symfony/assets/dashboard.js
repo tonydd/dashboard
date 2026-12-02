@@ -261,8 +261,8 @@ const SOLAR_SPEED_TIERS = [
   [600, '3.2s', '#ffd400'],
   [400, '4s', '#f5c518'],
   [250, '5s', '#e6bd3a'],
-  [100, '6.4s', '#d4b95c'],
-  [0, '8s', '#c3b26e'],
+  [100, '7.5s', '#d4b95c'],
+  [0, '9s', '#c3b26e'],
 ];
 
 function solarBorderDuration(watts) {
