@@ -213,7 +213,7 @@ final readonly class SolarService
     {
         $this->keyValueRepository->setValue(KeyValueKey::Solar, [
             'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
-            'production' => $production,
+            'production' => 0,
         ]);
     }
 
