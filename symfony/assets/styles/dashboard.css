@@ -179,13 +179,13 @@ body {
 
 .tablet-page .status-grid [data-widget='weather'],
 .tablet-page .status-grid [data-widget='solar'],
-.tablet-page .status-grid [data-widget='thermor'],
-.tablet-page .status-grid [data-widget='water-quality'] {
+.tablet-page .status-grid [data-widget='thermor'] {
   grid-column: span 2;
 }
 
-.tablet-page .status-grid [data-widget='heating'] {
-  grid-column: span 4;
+.tablet-page .status-grid [data-widget='heating'],
+.tablet-page .status-grid [data-widget='air-quality'] {
+  grid-column: span 2;
   /* Top-aligned with bottom clipping: the room list must never push the
    * widget title out of view (the status widgets default to centered
    * content, which scrolls the heading away when the list overflows). */
@@ -808,12 +808,12 @@ dialog::backdrop {
 
   .tablet-page .status-grid [data-widget='weather'],
   .tablet-page .status-grid [data-widget='solar'],
-  .tablet-page .status-grid [data-widget='thermor'],
-  .tablet-page .status-grid [data-widget='water-quality'] {
+  .tablet-page .status-grid [data-widget='thermor'] {
     grid-column: auto;
   }
 
-  .tablet-page .status-grid [data-widget='heating'] {
+  .tablet-page .status-grid [data-widget='heating'],
+  .tablet-page .status-grid [data-widget='air-quality'] {
     grid-column: 1 / -1;
   }
 
