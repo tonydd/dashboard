@@ -40,7 +40,17 @@
         <span>Chargement…</span>
       </div>
     </button>
-    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok"{% endif %}>
+    {# Initial border color before the SSE stream takes over: same yellow
+       tiers as solarBorderColor() in dashboard.js. #}
+    {% set solar_color = '#c3b26e' %}
+    {% if solar.production is defined and solar.production is not null %}
+      {% if solar.production >= 600 %}{% set solar_color = '#ffd400' %}
+      {% elseif solar.production >= 400 %}{% set solar_color = '#f5c518' %}
+      {% elseif solar.production >= 250 %}{% set solar_color = '#e6bd3a' %}
+      {% elseif solar.production >= 100 %}{% set solar_color = '#d4b95c' %}
+      {% endif %}
+    {% endif %}
+    <article class="widget" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok" style="--state-border: {{ solar_color }};"{% endif %}>
       <h2>Solaire</h2>
       {% if solar.available is defined and solar.available == false %}
         <strong>Indisponible</strong>

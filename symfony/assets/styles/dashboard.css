@@ -324,11 +324,11 @@ body {
     background: conic-gradient(
       from var(--state-angle),
       var(--state-border) 0deg,
-      #fff 35deg,
-      var(--state-border) 85deg,
+      #fff 12deg,
+      var(--state-border) 25deg,
       var(--state-border) 180deg,
-      #fff 215deg,
-      var(--state-border) 265deg
+      #fff 192deg,
+      var(--state-border) 205deg
     );
     -webkit-mask:
       linear-gradient(#000 0 0) content-box,

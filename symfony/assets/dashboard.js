@@ -235,28 +235,34 @@ function clearWidgetError(selector) {
 // (.widget[data-state]). Pass null to clear the state. Options:
 // - duration: CSS value for --state-duration, the border spin speed
 //   (shorter = faster); omit for the default fixed speed.
-function setWidgetState(name, state, { duration } = {}) {
+// - borderColor: CSS value for --state-border, overriding the color declared
+//   in CSS for the state (inline style wins over the class rule).
+function setWidgetState(name, state, { duration, borderColor } = {}) {
   const widget = document.querySelector(`[data-widget="${name}"]`);
   if (!widget) return;
   if (state) {
     widget.dataset.state = state;
     if (duration) widget.style.setProperty('--state-duration', duration);
     else widget.style.removeProperty('--state-duration');
+    if (borderColor) widget.style.setProperty('--state-border', borderColor);
+    else widget.style.removeProperty('--state-border');
   } else {
     delete widget.dataset.state;
     widget.style.removeProperty('--state-duration');
+    widget.style.removeProperty('--state-border');
   }
 }
 
 // Manual production tiers for the solar widget border: from a production
-// in watts (inclusive) to the border spin duration; 600 W and above spin
-// at the fastest speed.
+// in watts (inclusive) to the border spin duration and border color, from a
+// pale yellow at low production to a vivid yellow at high production; 600 W
+// and above spin at the fastest speed with the most vivid yellow.
 const SOLAR_SPEED_TIERS = [
-  [600, '3.2s'],
-  [400, '4s'],
-  [250, '5s'],
-  [100, '6.4s'],
-  [0, '8s'],
+  [600, '3.2s', '#ffd400'],
+  [400, '4s', '#f5c518'],
+  [250, '5s', '#e6bd3a'],
+  [100, '6.4s', '#d4b95c'],
+  [0, '8s', '#c3b26e'],
 ];
 
 function solarBorderDuration(watts) {
@@ -264,6 +270,13 @@ function solarBorderDuration(watts) {
     if (watts >= threshold) return duration;
   }
   return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][1];
+}
+
+function solarBorderColor(watts) {
+  for (const [threshold, , color] of SOLAR_SPEED_TIERS) {
+    if (watts >= threshold) return color;
+  }
+  return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][2];
 }
 
 function clearChildren(element) {
@@ -377,7 +390,10 @@ if (tablet) {
     if (!target || typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
     const watts = data.production;
     target.textContent = `${watts} W`;
-    setWidgetState('solar', watts > 0 ? 'ok' : null, { duration: solarBorderDuration(watts) });
+    setWidgetState('solar', watts > 0 ? 'ok' : null, {
+      duration: solarBorderDuration(watts),
+      borderColor: solarBorderColor(watts),
+    });
     clearWidgetError('[data-widget="solar"]');
   };
   const solarSource = new EventSource('/api/solar/stream');
