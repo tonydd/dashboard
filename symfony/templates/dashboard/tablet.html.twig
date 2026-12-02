@@ -97,6 +97,12 @@
         <strong>{{ waterQuality.score }}/10</strong><span>{{ waterQuality.status|default('') }}</span>
       {% else %}<strong>—</strong>{% endif %}
     </article>
+    <article class="widget" data-widget="air-quality">
+      <h2>Qualité de l'air</h2>
+      {% if airQuality.score is defined %}
+        <strong>{{ airQuality.score }}/10</strong><span>{{ airQuality.status|default('') }}</span>
+      {% else %}<strong>—</strong>{% endif %}
+    </article>
   </section>
 
   <section class="fuel-news">

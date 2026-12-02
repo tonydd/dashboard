@@ -24,4 +24,5 @@ enum KeyValueKey: string
     case TabletBackground = 'tablet_background';
     case MessengerHeartbeat = 'messenger_heartbeat';
     case TrustedDevices = 'trusted_devices';
+    case AirQuality = 'air_quality';
 }

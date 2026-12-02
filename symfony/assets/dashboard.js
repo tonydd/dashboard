@@ -501,6 +501,11 @@ if (tablet) {
       heatingLabel.hidden = !data.heatingState;
     }
   });
+  const refreshAirQuality = () => refreshEndpoint('/api/airQuality', '[data-widget="air-quality"]', (data) => {
+    const target = document.querySelector('[data-widget="air-quality"] strong');
+    if (!target || data.score === undefined) throw new Error('Qualité de l’air indisponible.');
+    target.textContent = `${data.score}/10`;
+  });
   const refreshWaterQuality = () => refreshEndpoint('/api/waterQuality', '[data-widget="water-quality"]', (data) => {
     const target = document.querySelector('[data-widget="water-quality"] strong');
     if (!target || data.score === undefined) throw new Error('Qualité de l’eau indisponible.');
@@ -661,6 +666,7 @@ if (tablet) {
   });
 
   refreshThermor();
+  refreshAirQuality();
   refreshWaterQuality();
   refreshFuel();
   refreshWaste();
@@ -668,6 +674,7 @@ if (tablet) {
   refreshWeather();
   refreshNews();
   setInterval(refreshThermor, 120000);
+  setInterval(refreshAirQuality, 86400000);
   setInterval(refreshWaterQuality, 720000);
   setInterval(refreshFuel, 21600000);
   setInterval(refreshWaste, 3600000);
