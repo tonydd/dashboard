@@ -50,16 +50,53 @@ test('sortConversations trie par updatedAt décroissant sans muter l’entrée',
   assert.deepEqual(logic.sortConversations(null), []);
 });
 
-test('buildMessagesPayload valide le contenu et le mode', () => {
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local'), { content: 'bonjour', mode: 'local' });
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'pro'), { content: 'bonjour', mode: 'pro' });
-  // Mode inconnu : ramené à local.
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local' });
-  assert.throws(() => logic.buildMessagesPayload('', 'local'), /vide/);
+test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => {
+  assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'fast' });
+  assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'standard' });
+  assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'deep' });
+  assert.deepEqual(logic.parseModeSelection('pro'), { mode: 'pro', level: 'standard' });
+  // Valeurs inconnues ou anciennes (« local » seul) : repli standard.
+  assert.deepEqual(logic.parseModeSelection('local'), { mode: 'local', level: 'standard' });
+  assert.deepEqual(logic.parseModeSelection('hack'), { mode: 'local', level: 'standard' });
+  assert.deepEqual(logic.parseModeSelection(null), { mode: 'local', level: 'standard' });
+});
+
+test('buildMessagesPayload valide le contenu et envoie mode + level', () => {
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'fast' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:deep'), { content: 'bonjour', mode: 'local', level: 'deep' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'pro'), { content: 'bonjour', mode: 'pro', level: 'standard' });
+  // Sélection inconnue : ramenée à local/standard.
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'standard' });
+  assert.throws(() => logic.buildMessagesPayload('', 'local:fast'), /vide/);
   // Cohérent avec l'API S1 : pas de trim, seuls les espaces comptent comme du contenu.
-  assert.deepEqual(logic.buildMessagesPayload('   ', 'local'), { content: '   ', mode: 'local' });
+  assert.deepEqual(logic.buildMessagesPayload('   ', 'local'), { content: '   ', mode: 'local', level: 'standard' });
   assert.throws(() => logic.buildMessagesPayload('x'.repeat(4001), 'local'), /4000/);
   assert.deepEqual(logic.buildMessagesPayload('x'.repeat(4000), 'local').content.length, 4000);
+});
+
+test('formatMessage expose le niveau, son libellé et les sources', () => {
+  const msg = logic.formatMessage({
+    id: 7, role: 'assistant', content: 'réponse', mode: 'local', level: 'deep',
+    status: 'done', sources: [{ id: 1, title: 'Wikipedia', url: 'https://fr.wikipedia.org' }],
+  });
+  assert.equal(msg.modeLabel, 'Avancé');
+  assert.equal(msg.sources.length, 1);
+  const pro = logic.formatMessage({ role: 'assistant', mode: 'pro', status: 'done' });
+  assert.equal(pro.modeLabel, 'Pro');
+  assert.equal(pro.level, 'standard');
+  assert.deepEqual(pro.sources, []);
+});
+
+test('formatRelativeDate et formatTime', () => {
+  const now = new Date('2026-12-04T12:00:00+01:00');
+  assert.equal(logic.formatRelativeDate('2026-12-04T11:59:30+01:00', now), 'à l’instant');
+  assert.equal(logic.formatRelativeDate('2026-12-04T11:55:00+01:00', now), 'il y a 5 min');
+  assert.equal(logic.formatRelativeDate('2026-12-04T09:00:00+01:00', now), 'il y a 3 h');
+  assert.equal(logic.formatRelativeDate('2026-12-03T09:00:00+01:00', now), 'hier');
+  assert.equal(logic.formatRelativeDate('2026-12-01T09:00:00+01:00', now), '01/12');
+  assert.equal(logic.formatRelativeDate('invalide', now), '');
+  assert.match(logic.formatTime('2026-12-04T09:05:00+01:00'), /^\d{2}:\d{2}$/);
+  assert.equal(logic.formatTime('invalide'), '');
 });
 
 test('interpret409 retourne le message du serveur ou un repli lisible', () => {

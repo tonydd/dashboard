@@ -17,6 +17,7 @@ use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProUsageService;
+use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\MistralApiClient;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
@@ -31,13 +32,19 @@ final class GenerateChatReplyHandlerTest extends TestCase
         $userMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Bonjour')->setStatus(ChatMessageStatus::Done);
         $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
 
+        // Mode local = pipeline recherche : planification, recherche prioritaire,
+        // recherche générale (dédup), synthèse.
         $handler = $this->buildHandler($assistantMessage, [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Bonjour"]}']]]])),
+            new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+            new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Salut !']]]])),
         ]);
         $handler(new GenerateChatReply(42));
 
         self::assertSame(ChatMessageStatus::Done, $assistantMessage->getStatus());
         self::assertSame('Salut !', $assistantMessage->getContent());
+        self::assertCount(1, $assistantMessage->getSources() ?? [], 'Source dédupliquée par URL.');
         self::assertNotNull($assistantMessage->getStartedAt());
         self::assertNotNull($assistantMessage->getFinishedAt());
         self::assertNull($assistantMessage->getError());
@@ -154,7 +161,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
         ]);
 
         $middlewareCalls = 0;
-        $middlewareHttp = new MockHttpClient(static function () use (&$middlewareCalls, $middlewareResponses): MockResponse {
+        $middlewareHttp = new MockHttpClient(static function () use (&$middlewareCalls, &$middlewareResponses): MockResponse {
             ++$middlewareCalls;
 
             return array_shift($middlewareResponses) ?? new MockResponse('{}');
@@ -175,6 +182,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
                 )),
                 new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                new ChatResearchService(
+                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                    $repository,
+                    $this->createMock(KeyValueRepository::class),
+                ),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
             ),

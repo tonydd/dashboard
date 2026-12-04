@@ -5,11 +5,14 @@ namespace App\Controller;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
+use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
+use App\Enum\KeyValueKey;
 use App\Message\GenerateChatReply;
 use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
+use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatConversationService;
 use App\Service\Chat\ChatProUsageService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,7 +35,46 @@ class ChatController extends AbstractController
         private readonly MessageBusInterface $bus,
         private readonly ChatProUsageService $proUsage,
         private readonly ChatConversationService $conversationService,
+        private readonly KeyValueRepository $keyValues,
     ) {
+    }
+
+    #[Route('/priority-engines', name: 'api_chat_priority_engines_get', methods: ['GET'])]
+    public function getPriorityEngines(): JsonResponse
+    {
+        if ($this->currentUser() === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $stored = $this->keyValues->getValue(KeyValueKey::ChatPriorityEngines);
+
+        return $this->json(['engines' => is_array($stored) ? array_values($stored) : ['wikipedia', 'reddit']]);
+    }
+
+    #[Route('/priority-engines', name: 'api_chat_priority_engines_put', methods: ['PUT'])]
+    public function putPriorityEngines(Request $request): JsonResponse
+    {
+        if ($this->currentUser() === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $engines = $data['engines'] ?? null;
+        if (!is_array($engines) || count($engines) > 10) {
+            return $this->json(['error' => 'Champ "engines" requis (tableau de 10 moteurs max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $clean = [];
+        foreach ($engines as $engine) {
+            $engine = is_string($engine) ? strtolower(trim($engine)) : '';
+            if (!preg_match('/^[a-z0-9_-]{2,40}$/', $engine)) {
+                return $this->json(['error' => 'Nom de moteur invalide (2 à 40 caractères alphanumériques).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $clean[] = $engine;
+        }
+        $this->keyValues->setValue(KeyValueKey::ChatPriorityEngines, array_values(array_unique($clean)));
+
+        return $this->json(['engines' => array_values(array_unique($clean))]);
     }
 
     #[Route('/quota', name: 'api_chat_quota', methods: ['GET'])]
@@ -162,6 +204,11 @@ class ChatController extends AbstractController
         if (!in_array($mode, self::MODES, true)) {
             return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
+        // Niveau de génération local (fast|standard|deep) ; sans effet en mode pro.
+        $level = ChatMessageLevel::tryFrom((string) ($data['level'] ?? ChatMessageLevel::Standard->value));
+        if ($level === null) {
+            return $this->json(['error' => 'Niveau invalide (fast|standard|deep).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
         if ($this->messages->hasRunningAssistantMessage($user)) {
             return $this->json(['error' => 'Une réponse est déjà en cours de génération.'], Response::HTTP_CONFLICT);
         }
@@ -171,12 +218,14 @@ class ChatController extends AbstractController
             ->setRole(ChatMessageRole::User)
             ->setContent($content)
             ->setMode($mode)
+            ->setLevel($level)
             ->setStatus(ChatMessageStatus::Done);
         $assistantMessage = (new ChatMessage())
             ->setConversation($conversation)
             ->setRole(ChatMessageRole::Assistant)
             ->setContent('')
             ->setMode($mode)
+            ->setLevel($level)
             ->setStatus(ChatMessageStatus::Pending);
         $conversation->touch();
         $this->em->persist($userMessage);
@@ -237,6 +286,8 @@ class ChatController extends AbstractController
             'role' => $message->getRole()->value,
             'content' => $message->getContent(),
             'mode' => $message->getMode(),
+            'level' => $message->getLevel()->value,
+            'sources' => $message->getSources(),
             'status' => $message->getStatus()->value,
             'error' => $message->getError(),
             'createdAt' => $message->getCreatedAt()->format(\DateTimeInterface::ATOM),

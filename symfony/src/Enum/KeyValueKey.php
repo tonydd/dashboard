@@ -26,4 +26,5 @@ enum KeyValueKey: string
     case TrustedDevices = 'trusted_devices';
     case AirQuality = 'air_quality';
     case ChatProUsage = 'chat_pro_usage';
+    case ChatPriorityEngines = 'chat_priority_engines';
 }

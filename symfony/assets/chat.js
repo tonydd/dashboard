@@ -15,9 +15,14 @@ if (chatPage) {
   const statusEl = chatPage.querySelector('[data-chat-status]');
   const form = chatPage.querySelector('[data-chat-form]');
   const input = form.querySelector('[data-chat-input]');
-  const modeSelect = form.querySelector('[data-chat-mode]');
   const sendButton = form.querySelector('[data-chat-send]');
+  const counterEl = form.querySelector('[data-chat-counter]');
   const quotaEl = chatPage.querySelector('[data-chat-quota]');
+  const priorityInput = chatPage.querySelector('[data-chat-priority-input]');
+  const prioritySave = chatPage.querySelector('[data-chat-priority-save]');
+  const priorityStatus = chatPage.querySelector('[data-chat-priority-status]');
+
+  const MODE_STORAGE_KEY = 'minichat-mode';
 
   let conversations = [];
   let activeId = null;
@@ -52,6 +57,23 @@ if (chatPage) {
     }
   }
 
+  function currentModeSelection() {
+    const checked = form.querySelector('input[name="chat-mode"]:checked');
+    return checked ? checked.value : 'local:standard';
+  }
+
+  function restoreModeSelection() {
+    const saved = globalThis.localStorage ? localStorage.getItem(MODE_STORAGE_KEY) : null;
+    if (!saved) return;
+    const radio = form.querySelector(`input[name="chat-mode"][value="${saved}"]`);
+    if (radio) radio.checked = true;
+  }
+
+  function updateCounter() {
+    const length = [...input.value].length;
+    counterEl.textContent = length > 0 ? `${length}/${logic.MAX_CONTENT_LENGTH}` : '';
+  }
+
   function renderSidebar() {
     conversationList.replaceChildren();
     const visible = logic.sortConversations(logic.filterConversations(conversations, showArchived));
@@ -67,37 +89,100 @@ if (chatPage) {
       item.className = 'chat-conversation-item' + (conversation.id === activeId ? ' active' : '');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = conversation.title;
-      button.addEventListener('click', () => selectConversation(conversation.id));
-      item.append(button);
+      const title = document.createElement('span');
+      title.className = 'chat-conversation-title';
+      title.textContent = conversation.title;
+      const meta = document.createElement('span');
+      meta.className = 'chat-conversation-meta';
+      const date = document.createElement('span');
+      date.textContent = logic.formatRelativeDate(conversation.updatedAt);
+      meta.append(date);
+      if (conversation.lastMessagePreview) {
+        const preview = document.createElement('span');
+        preview.className = 'chat-conversation-preview';
+        preview.textContent = conversation.lastMessagePreview;
+        meta.append(preview);
+      }
       if (activeConversation && activeConversation.id === conversation.id && logic.hasPendingAssistant(activeConversation)) {
         const badge = document.createElement('span');
         badge.className = 'chat-badge-en-cours';
         badge.textContent = 'en cours';
-        item.append(badge);
+        meta.append(badge);
       }
+      button.append(title, meta);
+      button.addEventListener('click', () => selectConversation(conversation.id));
+      item.append(button);
       conversationList.append(item);
     }
   }
 
+  function appendSourceLinks(wrap, sources) {
+    if (!sources || sources.length === 0) return;
+    const list = document.createElement('div');
+    list.className = 'chat-sources';
+    for (const source of sources) {
+      const link = document.createElement('a');
+      link.href = source.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      // Libellé textuel uniquement : jamais d'HTML injecté.
+      link.textContent = `[${source.id}] ${source.title}`;
+      list.append(link);
+    }
+    wrap.append(list);
+  }
+
   function renderMessages() {
     messagesEl.replaceChildren();
-    if (!activeConversation || !Array.isArray(activeConversation.messages)) return;
+    if (!activeConversation || !Array.isArray(activeConversation.messages) || activeConversation.messages.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'chat-empty';
+      empty.textContent = 'Posez votre question : une recherche web est effectuée, puis une réponse synthétisée avec ses sources.';
+      messagesEl.append(empty);
+      return;
+    }
     for (const raw of activeConversation.messages) {
       const message = logic.formatMessage(raw);
+      const row = document.createElement('div');
+      row.className = `chat-message chat-message-${message.role}`;
+      const avatar = document.createElement('span');
+      avatar.className = 'chat-avatar';
+      avatar.textContent = message.role === 'user' ? 'toi' : 'IA';
+      const wrap = document.createElement('div');
+      wrap.className = 'chat-bubble-wrap';
       const bubble = document.createElement('div');
-      bubble.className = `chat-bubble chat-bubble-${message.role}`;
-      const body = document.createElement('div');
+      bubble.className = `chat-bubble chat-bubble-${message.role}` + (message.status === 'error' ? ' chat-bubble-error' : '');
       // Contenu LLM : textContent uniquement, jamais d'innerHTML.
-      body.textContent = message.text;
-      bubble.append(body);
-      if (message.role === 'assistant' && (message.statusLabel || message.error)) {
-        const meta = document.createElement('div');
-        meta.className = 'chat-bubble-status';
-        meta.textContent = message.error ? `${message.statusLabel} : ${message.error}` : message.statusLabel;
-        bubble.append(meta);
+      bubble.textContent = message.text;
+      wrap.append(bubble);
+      if (message.role === 'assistant' && (message.status === 'pending' || message.status === 'running')) {
+        const typing = document.createElement('div');
+        typing.className = 'chat-typing';
+        typing.setAttribute('aria-label', 'Génération en cours');
+        typing.append(document.createElement('span'), document.createElement('span'), document.createElement('span'));
+        wrap.append(typing);
       }
-      messagesEl.append(bubble);
+      if (message.role === 'assistant' && (message.statusLabel || message.error)) {
+        const status = document.createElement('div');
+        status.className = 'chat-bubble-status' + (message.error ? ' chat-error-text' : '');
+        status.textContent = message.error ? `${message.statusLabel} : ${message.error}` : message.statusLabel;
+        wrap.append(status);
+      }
+      appendSourceLinks(wrap, message.role === 'assistant' ? message.sources : []);
+      const meta = document.createElement('div');
+      meta.className = 'chat-meta';
+      if (message.role === 'assistant') {
+        const badge = document.createElement('span');
+        badge.className = 'chat-mode-badge';
+        badge.textContent = message.modeLabel;
+        meta.append(badge);
+      }
+      const time = document.createElement('span');
+      time.textContent = logic.formatTime(message.createdAt);
+      meta.append(time);
+      wrap.append(meta);
+      row.append(avatar, wrap);
+      messagesEl.append(row);
     }
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
@@ -106,7 +191,7 @@ if (chatPage) {
     if (!activeConversation) {
       titleEl.textContent = 'Aucune conversation sélectionnée';
       archiveButton.hidden = true;
-      messagesEl.replaceChildren();
+      renderMessages();
       return;
     }
     titleEl.textContent = activeConversation.title;
@@ -164,6 +249,12 @@ if (chatPage) {
     }
     conversations = [...(active.data.conversations || []), ...(archived.data.conversations || [])];
     renderSidebar();
+  }
+
+  async function loadPriorityEngines() {
+    const response = await api('/api/chat/priority-engines');
+    if (!response.ok) return;
+    priorityInput.value = (response.data.engines || []).join(', ');
   }
 
   function selectTab(archived) {
@@ -227,12 +318,31 @@ if (chatPage) {
     }
   });
 
+  prioritySave.addEventListener('click', async () => {
+    const engines = priorityInput.value
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e !== '');
+    try {
+      const response = await api('/api/chat/priority-engines', 'PUT', { engines });
+      if (!response.ok) {
+        priorityStatus.textContent = response.data.error || 'Enregistrement impossible.';
+        return;
+      }
+      priorityInput.value = (response.data.engines || []).join(', ');
+      priorityStatus.textContent = 'Sources prioritaires enregistrées.';
+    } catch (error) {
+      priorityStatus.textContent = error.message;
+    }
+  });
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (sending || activeId === null) return;
+    const selection = currentModeSelection();
     let payload;
     try {
-      payload = logic.buildMessagesPayload(input.value, modeSelect.value);
+      payload = logic.buildMessagesPayload(input.value, selection);
     } catch (error) {
       setStatus(error.message);
       return;
@@ -252,7 +362,9 @@ if (chatPage) {
         return;
       }
       input.value = '';
+      updateCounter();
       setStatus('');
+      if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, selection);
       await selectConversation(activeId);
     } catch (error) {
       setStatus(error.message);
@@ -263,9 +375,23 @@ if (chatPage) {
     }
   });
 
+  form.addEventListener('input', (event) => {
+    if (event.target === input) {
+      updateCounter();
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+    }
+    if (event.target && event.target.name === 'chat-mode' && globalThis.localStorage) {
+      localStorage.setItem(MODE_STORAGE_KEY, currentModeSelection());
+    }
+  });
+
   // Arrêt propre du polling si l'utilisateur quitte la page.
   window.addEventListener('pagehide', stopPolling);
 
+  restoreModeSelection();
+  updateCounter();
   loadConversations();
   loadQuota();
+  loadPriorityEngines();
 }

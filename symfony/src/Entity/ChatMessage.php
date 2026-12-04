@@ -2,6 +2,7 @@
 
 namespace App\Entity;
 
+use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Repository\ChatMessageRepository;
@@ -29,6 +30,10 @@ class ChatMessage
     #[ORM\Column(length: 10)]
     private string $mode = 'local';
 
+    /** Niveau de génération local (fast|standard|deep), ignoré en mode pro. */
+    #[ORM\Column(type: 'string', length: 10, enumType: ChatMessageLevel::class, options: ['default' => 'standard'])]
+    private ChatMessageLevel $level = ChatMessageLevel::Standard;
+
     #[ORM\Column(type: 'string', enumType: ChatMessageStatus::class)]
     private ChatMessageStatus $status = ChatMessageStatus::Pending;
 
@@ -42,6 +47,10 @@ class ChatMessage
     /** Réservé S4 (mémoire) : mots-clés extraits. */
     #[ORM\Column(type: Types::JSON, nullable: true)]
     private ?array $keywords = null;
+
+    /** Mode recherche : sources web utilisées (id/titre/url), citations [n] dans le contenu. */
+    #[ORM\Column(type: Types::JSON, nullable: true)]
+    private ?array $sources = null;
 
     #[ORM\Column(type: 'datetime_immutable')]
     private \DateTimeImmutable $createdAt;
@@ -110,6 +119,18 @@ class ChatMessage
         return $this;
     }
 
+    public function getLevel(): ChatMessageLevel
+    {
+        return $this->level;
+    }
+
+    public function setLevel(ChatMessageLevel $level): static
+    {
+        $this->level = $level;
+
+        return $this;
+    }
+
     public function getStatus(): ChatMessageStatus
     {
         return $this->status;
@@ -154,6 +175,20 @@ class ChatMessage
     public function setKeywords(?array $keywords): static
     {
         $this->keywords = $keywords;
+
+        return $this;
+    }
+
+    /** @return array<int, array{id: int, title: string, url: string}>|null */
+    public function getSources(): ?array
+    {
+        return $this->sources;
+    }
+
+    /** @param array<int, array{id: int, title: string, url: string}>|null $sources */
+    public function setSources(?array $sources): static
+    {
+        $this->sources = $sources;
 
         return $this;
     }

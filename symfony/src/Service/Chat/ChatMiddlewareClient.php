@@ -25,25 +25,31 @@ final readonly class ChatMiddlewareClient
 
     /**
      * @param array<int, array{role: string, content: string}> $messages
+     * @param string|null $level niveau de génération local (fast|standard|deep) transmis
+     *                           au middleware, qui applique les paramètres llama.cpp ; null = aucun
      * @return string contenu textuel de la réponse
      * @throws ChatMiddlewareException sur 409 (occupé), 503 (indisponible) ou réponse invalide
      */
-    public function chat(array $messages, int $maxTokens = 2000, float $temperature = 0.3): string
+    public function chat(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null): string
     {
         $url = rtrim($this->researchMiddlewareUrl, '/').'/v1/chat/completions';
+        $payload = [
+            'model' => 'local',
+            'messages' => $messages,
+            'max_tokens' => $maxTokens,
+            'temperature' => $temperature,
+            'stream' => false,
+        ];
+        if ($level !== null) {
+            $payload['level'] = $level;
+        }
         try {
             $response = $this->httpClient->request('POST', $url, [
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
                     'Content-Type' => 'application/json',
                 ],
-                'json' => [
-                    'model' => 'local',
-                    'messages' => $messages,
-                    'max_tokens' => $maxTokens,
-                    'temperature' => $temperature,
-                    'stream' => false,
-                ],
+                'json' => $payload,
                 'timeout' => self::TIMEOUT_SECONDS,
             ]);
             $status = $response->getStatusCode();
@@ -68,5 +74,43 @@ final readonly class ChatMiddlewareClient
         }
 
         return $content;
+    }
+
+    /**
+     * Recherche web via le proxy SearXNG du middleware (GET /search, format=json forcé).
+     *
+     * @param string|null $engines liste de moteurs SearXNG prioritaires (ex. "wikipedia,reddit"), null = recherche générale
+     * @return array<int, array<string, mixed>> entrées du champ "results" de SearXNG
+     * @throws ChatMiddlewareException sur erreur HTTP ou réponse invalide
+     */
+    public function search(string $query, int $maxResults = 10, ?string $engines = null): array
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/search';
+        $queryParams = ['q' => $query, 'format' => 'json'];
+        if ($engines !== null && $engines !== '') {
+            $queryParams['engines'] = $engines;
+        }
+        try {
+            $response = $this->httpClient->request('GET', $url, [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'query' => $queryParams,
+                'timeout' => 60,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status >= 400) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'La recherche web a échoué (HTTP '.$status.').');
+            }
+            $data = $response->toArray();
+        } catch (ChatMiddlewareException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse invalide du middleware LLM.', $e);
+        }
+
+        $results = $data['results'] ?? [];
+
+        return is_array($results) ? array_slice($results, 0, $maxResults) : [];
     }
 }

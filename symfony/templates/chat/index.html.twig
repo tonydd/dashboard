@@ -1,45 +1,74 @@
 {% extends 'base.html.twig' %}
-{% block title %}Chat{% endblock %}
+{% block title %}Minichat{% endblock %}
 {% block body %}
 <main class="chat-page" data-chat-page>
-  <header class="status-header">
-    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
-    <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
-    <a href="{{ path('notifications') }}" class="status-return">Notifications</a>
-    <h1>Chat</h1>
-    <p class="status-detail" data-chat-quota></p>
+  <header class="chat-header">
+    <div class="chat-brand">
+      <span class="chat-logo" aria-hidden="true">M</span>
+      <div>
+        <h1>Minichat</h1>
+        <p class="chat-tagline">Assistant local avec recherche web</p>
+      </div>
+    </div>
+    <p class="chat-quota" data-chat-quota title="Usage cumulé du mode pro (suivi par nos soins)"></p>
   </header>
 
   <div class="chat-layout">
-    <aside class="chat-sidebar widget">
-      <button type="button" data-chat-new>Nouvelle conversation</button>
+    <aside class="chat-sidebar">
+      <button type="button" class="chat-new-btn" data-chat-new>
+        <span aria-hidden="true">＋</span> Nouvelle conversation
+      </button>
       <div class="chat-tabs" role="tablist">
         <button type="button" role="tab" data-chat-tab="active" aria-selected="true">Actives</button>
         <button type="button" role="tab" data-chat-tab="archived" aria-selected="false">Archivées</button>
       </div>
-      <p class="status-detail" data-chat-sidebar-status></p>
+      <p class="chat-sidebar-status" data-chat-sidebar-status></p>
       <ul class="chat-conversation-list" data-chat-conversation-list></ul>
+      <details class="chat-priority">
+        <summary>Sources prioritaires</summary>
+        <p class="chat-priority-hint">Moteurs SearXNG utilisés en priorité (séparés par des virgules) :</p>
+        <div class="chat-priority-row">
+          <input type="text" data-chat-priority-input placeholder="wikipedia, reddit" spellcheck="false">
+          <button type="button" data-chat-priority-save>OK</button>
+        </div>
+        <p class="chat-priority-status" data-chat-priority-status></p>
+      </details>
     </aside>
 
-    <section class="chat-main widget">
+    <section class="chat-main">
       <div class="chat-main-header">
         <h2 data-chat-title>Aucune conversation sélectionnée</h2>
-        <button type="button" data-chat-archive hidden>Archiver</button>
+        <button type="button" class="chat-archive-btn" data-chat-archive hidden>Archiver</button>
       </div>
       <div class="chat-messages" data-chat-messages aria-live="polite"></div>
-      <p class="status-detail" data-chat-status role="status" aria-live="polite"></p>
-      <form class="chat-composer background-form" data-chat-form>
-        <label>Message
-          <textarea name="content" maxlength="4000" rows="3" required
-                    placeholder="Écrivez votre message…" data-chat-input></textarea>
-        </label>
-        <label>Mode
-          <select name="mode" data-chat-mode>
-            <option value="local" selected>Local</option>
-            <option value="pro" title="API Mistral hébergée, réponse experte mais payante">Pro (API Mistral, payant)</option>
-          </select>
-        </label>
-        <button type="submit" data-chat-send>Envoyer</button>
+      <p class="chat-status" data-chat-status role="status" aria-live="polite"></p>
+      <form class="chat-composer" data-chat-form>
+        <div class="chat-mode-picker" role="radiogroup" aria-label="Mode de génération">
+          <label class="chat-mode-option">
+            <input type="radio" name="chat-mode" value="local:fast">
+            <span><strong>Rapide</strong><small>3 sources · 128 mots</small></span>
+          </label>
+          <label class="chat-mode-option">
+            <input type="radio" name="chat-mode" value="local:standard" checked>
+            <span><strong>Standard</strong><small>3–5 sources · 300 mots</small></span>
+          </label>
+          <label class="chat-mode-option">
+            <input type="radio" name="chat-mode" value="local:deep">
+            <span><strong>Avancé</strong><small>Sources illimitées · raisonnement</small></span>
+          </label>
+          <label class="chat-mode-option">
+            <input type="radio" name="chat-mode" value="pro">
+            <span><strong>Pro</strong><small>Mistral · payant</small></span>
+          </label>
+        </div>
+        <div class="chat-input-row">
+          <textarea name="content" data-chat-input rows="1" maxlength="4000" required
+                    placeholder="Écrivez votre message…"></textarea>
+          <span class="chat-counter" data-chat-counter></span>
+          <button type="submit" class="chat-send" data-chat-send aria-label="Envoyer">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.9 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg>
+          </button>
+        </div>
       </form>
     </section>
   </div>

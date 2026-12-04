@@ -14,6 +14,8 @@
   const POLL_DELAY_MS = 3000;
   const MAX_CONTENT_LENGTH = 4000;
   const MODES = ['local', 'pro'];
+  const LEVELS = ['fast', 'standard', 'deep'];
+  const LEVEL_LABELS = { fast: 'Rapide', standard: 'Standard', deep: 'Avancé', pro: 'Pro' };
   const STATUTS_EN_COURS = ['pending', 'running'];
 
   /** Délai avant le prochain polling selon le statut du dernier message assistant. */
@@ -42,16 +44,60 @@
       done: '',
       error: 'erreur',
     };
+    const mode = msg.mode || 'local';
+    const level = LEVELS.includes(msg.level) ? msg.level : 'standard';
     return {
       id: msg.id,
       role: msg.role,
       text: typeof msg.content === 'string' ? msg.content : '',
-      mode: msg.mode || 'local',
+      mode,
+      level,
+      modeLabel: mode === 'pro' ? LEVEL_LABELS.pro : LEVEL_LABELS[level],
       status: msg.status || 'done',
       error: typeof msg.error === 'string' ? msg.error : '',
       statusLabel: labels[msg.status] || '',
+      sources: Array.isArray(msg.sources) ? msg.sources : [],
       createdAt: msg.createdAt || '',
     };
+  }
+
+  /**
+   * Interprète la valeur du sélecteur de mode (« local:fast », « local:standard",
+   * « local:deep », « pro » ou « local » historique) en { mode, level } pour l'API.
+   */
+  function parseModeSelection(value) {
+    if (value === 'pro') {
+      return { mode: 'pro', level: 'standard' };
+    }
+    const [mode, level] = String(value || 'local').split(':');
+    return {
+      mode: MODES.includes(mode) ? mode : 'local',
+      level: LEVELS.includes(level) ? level : 'standard',
+    };
+  }
+
+  /** Date relative en français (« il y a 5 min », « hier », « 03/12 »). */
+  function formatRelativeDate(iso, now) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const reference = now instanceof Date ? now : new Date();
+    const diffSec = Math.max(0, Math.floor((reference.getTime() - date.getTime()) / 1000));
+    if (diffSec < 60) return 'à l’instant';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `il y a ${diffMin} min`;
+    const diffH = Math.floor(diffMin / 60);
+    if (diffH < 24 && date.getDate() === reference.getDate()) return `il y a ${diffH} h`;
+    const yesterday = new Date(reference);
+    yesterday.setDate(reference.getDate() - 1);
+    if (date.getDate() === yesterday.getDate() && date.getMonth() === yesterday.getMonth()) return 'hier';
+    return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+  }
+
+  /** Heure courte (HH:MM) pour le meta des messages. */
+  function formatTime(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   }
 
   /** Trie les conversations par updatedAt décroissant. */
@@ -63,9 +109,10 @@
 
   /**
    * Construit le payload POST /messages après validation.
+   * `selection` est la valeur du sélecteur (« local:deep », « pro », …).
    * Lève une Error avec message en français si invalide.
    */
-  function buildMessagesPayload(content, mode) {
+  function buildMessagesPayload(content, selection) {
     const trimmed = typeof content === 'string' ? content : '';
     const length = [...trimmed].length;
     if (length < 1) {
@@ -74,8 +121,8 @@
     if (length > MAX_CONTENT_LENGTH) {
       throw new Error(`Le message dépasse ${MAX_CONTENT_LENGTH} caractères.`);
     }
-    const normalizedMode = MODES.includes(mode) ? mode : 'local';
-    return { content: trimmed, mode: normalizedMode };
+    const { mode, level } = parseModeSelection(selection);
+    return { content: trimmed, mode, level };
   }
 
   /** Interprète un body d'erreur 409 en message affichable. */
@@ -118,10 +165,16 @@
   return {
     POLL_DELAY_MS,
     MAX_CONTENT_LENGTH,
+    MODES,
+    LEVELS,
+    LEVEL_LABELS,
     nextPollDelay,
     shouldStopPolling,
     hasPendingAssistant,
     formatMessage,
+    parseModeSelection,
+    formatRelativeDate,
+    formatTime,
     sortConversations,
     buildMessagesPayload,
     interpret409,

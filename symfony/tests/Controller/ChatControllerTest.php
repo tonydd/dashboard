@@ -7,9 +7,11 @@ use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
+use App\Enum\KeyValueKey;
 use App\Message\GenerateChatReply;
 use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
+use App\Repository\KeyValueRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Messenger\Envelope;
@@ -318,6 +320,70 @@ final class ChatControllerTest extends WebTestCase
             $archived = json_decode($client->getResponse()->getContent(), true)['conversations'];
             self::assertCount(1, $archived);
             self::assertSame($firstId, $archived[0]['id'], 'La plus ancienne conversation a été archivée automatiquement.');
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPostMessageAcceptsAndPersistsLevel(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-level-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturn(new Envelope(new \stdClass()));
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $client->loginUser($user);
+            $server = ['CONTENT_TYPE' => 'application/json'];
+            // Niveau invalide : 422.
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => 'ok', 'mode' => 'local', 'level' => 'turbo']));
+            self::assertResponseStatusCodeSame(422);
+            // Niveau valide : persisté sur les deux messages et exposé en lecture.
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => 'ok', 'mode' => 'local', 'level' => 'deep']));
+            self::assertResponseStatusCodeSame(202);
+
+            $em->clear();
+            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($conversation);
+            self::assertSame('deep', $messages[0]->getLevel()->value);
+            self::assertSame('deep', $messages[1]->getLevel()->value);
+
+            $client->request('GET', "/api/chat/conversations/{$id}");
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('deep', $body['messages'][1]['level']);
+            self::assertArrayHasKey('sources', $body['messages'][1]);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPriorityEnginesGetAndPut(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-engines-');
+        try {
+            $client->loginUser($user);
+            // Reset de la préférence (persistée en base entre les exécutions).
+            static::getContainer()->get(KeyValueRepository::class)->removeByKey(KeyValueKey::ChatPriorityEngines);
+            // Sans préférence enregistrée : défauts wikipedia/reddit.
+            $client->request('GET', '/api/chat/priority-engines');
+            self::assertResponseIsSuccessful();
+            self::assertSame(['wikipedia', 'reddit'], json_decode($client->getResponse()->getContent(), true)['engines']);
+
+            $server = ['CONTENT_TYPE' => 'application/json'];
+            $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['Wikipedia', ' reddit ', 'arxiv']]));
+            self::assertResponseIsSuccessful();
+            self::assertSame(['wikipedia', 'reddit', 'arxiv'], json_decode($client->getResponse()->getContent(), true)['engines']);
+
+            $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['pas valide!']]));
+            self::assertResponseStatusCodeSame(422);
         } finally {
             $this->removeUser($user);
         }
