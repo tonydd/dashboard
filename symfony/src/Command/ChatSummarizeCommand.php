@@ -58,8 +58,8 @@ final class ChatSummarizeCommand extends Command
             return Command::SUCCESS;
         }
 
-        // Sans option : tous les messages assistant done sans résumé, quel que
-        // soit l'âge de la conversation (le sweep, lui, n'agit qu'après 1 min).
+        // Sans option : tous les messages assistant done sans résumé, quelle que
+        // soit la date de la réponse (le sweep, lui, n'agit qu'après 1 min).
         $targets = $this->messages->findUnsummarizedDone(0, self::MAX_DISPATCH);
         foreach ($targets as $message) {
             $this->bus->dispatch(new SummarizeChatMessage((int) $message->getId()));

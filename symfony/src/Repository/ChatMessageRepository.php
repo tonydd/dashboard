@@ -77,10 +77,10 @@ class ChatMessageRepository extends ServiceEntityRepository
     }
 
     /**
-     * Messages assistant terminés (done) sans résumé dont la conversation a été
-     * créée depuis plus de $olderThanMinutes minutes — cibles du sweep de mémoire
-     * (filet de sécurité). La jointure interne exclut les messages orphelins
-     * (conversation supprimée entre-temps).
+     * Messages assistant terminés (done) sans résumé, terminés (réponse de
+     * l'agent) depuis plus de $olderThanMinutes minutes — cibles du sweep de
+     * mémoire (filet de sécurité). La jointure interne exclut les messages
+     * orphelins (conversation supprimée entre-temps).
      *
      * @return ChatMessage[]
      */
@@ -94,7 +94,7 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->andWhere('m.status = :status')
             ->andWhere('m.summary IS NULL')
             ->andWhere('m.finishedAt IS NOT NULL')
-            ->andWhere('c.createdAt < :cutoff')
+            ->andWhere('m.finishedAt < :cutoff')
             ->setParameter('role', ChatMessageRole::Assistant)
             ->setParameter('status', ChatMessageStatus::Done)
             ->setParameter('cutoff', $cutoff)

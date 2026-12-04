@@ -11,8 +11,8 @@ use Symfony\Component\Messenger\MessageBusInterface;
 /**
  * Filet de sécurité de la mémoire chat : dispatche SummarizeChatMessage
  * (transport async, jamais d'appel LLM bloquant ici) pour les messages
- * assistant done sans résumé des conversations créées depuis plus d'1 minute.
- * Max 20 par sweep.
+ * assistant done sans résumé terminés depuis plus d'1 minute (1 min après la
+ * réponse de l'agent — avant, il n'y a rien à résumer). Max 20 par sweep.
  */
 #[AsMessageHandler]
 final readonly class ChatMemorySweepHandler

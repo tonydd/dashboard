@@ -35,8 +35,8 @@ final readonly class GenerateChatReplyHandler
         $this->em->flush();
 
         // Pas de résumé ici : il est généré par le sweep de mémoire, 1 min après
-        // la création de la conversation (voir ChatMemorySweepHandler). La
-        // commande app:chat:summarize permet de forcer la génération immédiate.
+        // la réponse de l'agent (voir ChatMemorySweepHandler). La commande
+        // app:chat:summarize permet de forcer la génération immédiate.
         try {
             $this->agentService->generate($chatMessage);
         } catch (\Throwable $e) {
