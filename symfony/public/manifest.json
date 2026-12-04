@@ -5,7 +5,10 @@
     "start_url": "/tablet",
     "scope": "/",
     "display": "fullscreen",
+    "display_override": ["fullscreen", "standalone", "minimal-ui"],
     "orientation": "any",
+    "lang": "fr",
+    "description": "Dashboard domotique : statut, chauffage, notifications et chat.",
     "background_color": "#14181f",
     "theme_color": "#14181f",
     "icons": [

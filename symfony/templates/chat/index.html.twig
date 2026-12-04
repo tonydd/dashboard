@@ -1,0 +1,47 @@
+{% extends 'base.html.twig' %}
+{% block title %}Chat{% endblock %}
+{% block body %}
+<main class="chat-page" data-chat-page>
+  <header class="status-header">
+    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+    <a href="{{ path('dashboard_status') }}" class="status-return">Statut</a>
+    <a href="{{ path('notifications') }}" class="status-return">Notifications</a>
+    <h1>Chat</h1>
+    <p class="status-detail" data-chat-quota></p>
+  </header>
+
+  <div class="chat-layout">
+    <aside class="chat-sidebar widget">
+      <button type="button" data-chat-new>Nouvelle conversation</button>
+      <div class="chat-tabs" role="tablist">
+        <button type="button" role="tab" data-chat-tab="active" aria-selected="true">Actives</button>
+        <button type="button" role="tab" data-chat-tab="archived" aria-selected="false">Archivées</button>
+      </div>
+      <p class="status-detail" data-chat-sidebar-status></p>
+      <ul class="chat-conversation-list" data-chat-conversation-list></ul>
+    </aside>
+
+    <section class="chat-main widget">
+      <div class="chat-main-header">
+        <h2 data-chat-title>Aucune conversation sélectionnée</h2>
+        <button type="button" data-chat-archive hidden>Archiver</button>
+      </div>
+      <div class="chat-messages" data-chat-messages aria-live="polite"></div>
+      <p class="status-detail" data-chat-status role="status" aria-live="polite"></p>
+      <form class="chat-composer background-form" data-chat-form>
+        <label>Message
+          <textarea name="content" maxlength="4000" rows="3" required
+                    placeholder="Écrivez votre message…" data-chat-input></textarea>
+        </label>
+        <label>Mode
+          <select name="mode" data-chat-mode>
+            <option value="local" selected>Local</option>
+            <option value="pro" title="API Mistral hébergée, réponse experte mais payante">Pro (API Mistral, payant)</option>
+          </select>
+        </label>
+        <button type="submit" data-chat-send>Envoyer</button>
+      </form>
+    </section>
+  </div>
+</main>
+{% endblock %}

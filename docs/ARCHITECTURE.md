@@ -124,6 +124,40 @@ dans le dépôt Git ni dans les images.
 | États Home Assistant | HTTPS POST + Bearer | ha-collector (home) → Symfony (public) |
 | Déploiement | git push + deploy-prod.sh | poste dev → GitHub → serveur public |
 
+## Chat IA « Minichat » (page `/chat`, API `/api/chat`)
+
+Chat conversationnel par utilisateur (`DashboardUser`), deux modes de
+génération :
+
+- **Entités** : `ChatConversation` (titre, flag `archived`, scoping user) et
+  `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, statut
+  `pending`/`running`/`done`/`error`, `summary`/`keywords` pour la mémoire).
+- **Mode local** : le handler Messenger `GenerateChatReplyHandler` appelle le
+  middleware LLM de `192.168.1.59:8090` (`POST /v1/chat/completions`,
+  `RESEARCH_MIDDLEWARE_URL`/`RESEARCH_MIDDLEWARE_TOKEN`, verrou fichier côté
+  middleware → 409). En dev, tunnel SSH `ssh -N -L 8090:127.0.0.1:8090
+  anthony@192.168.1.59` ; le conteneur `php` de dev ne joint pas directement le
+  réseau de l'hôte (pare-feu), les workers Messenger manuels tournent en
+  `--network host`. Un seul échange local à la fois (409 API par user + verrou
+  middleware).
+- **Mode pro** : `MistralApiClient` appelle `https://api.mistral.ai/v1/chat/completions`
+  (`MISTRAL_API_KEY`, modèle `MISTRAL_MODEL`, défaut `mistral-large-latest`),
+  prompt système « expert » (fact-check, « je ne sais pas » plutôt
+  qu'halluciner). L'usage cumulé est suivi par nos soins dans `KeyValue`
+  (`ChatProUsage`) et exposé via `GET /api/chat/quota`.
+- **Mémoire (S4)** : après chaque échange, un job `SummarizeChatMessage`
+  génère résumé + mots-clés du message assistant ; un sweep cron (toutes les
+  10 min) réindexe les messages terminés depuis plus d'1h. Les mots-clés
+  pertinents sont injectés dans le prompt (recherche LIKE scopée user).
+  Re-indexation forcée : `php bin/console app:chat:summarize [--message-id=N]`.
+- **Archivage** : au-delà de 10 conversations actives par utilisateur, la
+  plus ancienne est archivée automatiquement à la création d'une nouvelle
+  (jamais supprimée) ; `PATCH /api/chat/conversations/{id}/archive` pour
+  (dés)archiver depuis l'UI (onglets Actives/Archivées).
+- **UI** : page `/chat` (twig + `assets/chat.js`, logique pure testable dans
+  `assets/chatLogic.cjs`), polling 3 s tant qu'un message assistant est
+  `pending`/`running`, contenu LLM rendu en `textContent` uniquement.
+
 ## Règles de sécurité transverses
 
 - Aucun secret dans le dépôt Git : `.env` locaux (0600), archive GPG pour la

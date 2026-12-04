@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Repository;
+
+use App\Entity\ChatConversation;
+use App\Entity\ChatMessage;
+use App\Entity\DashboardUser;
+use App\Enum\ChatMessageRole;
+use App\Enum\ChatMessageStatus;
+use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\Persistence\ManagerRegistry;
+
+/** @extends ServiceEntityRepository<ChatMessage> */
+class ChatMessageRepository extends ServiceEntityRepository
+{
+    public function __construct(ManagerRegistry $registry)
+    {
+        parent::__construct($registry, ChatMessage::class);
+    }
+
+    /** @return ChatMessage[] Messages d'une conversation, du plus ancien au plus récent. */
+    public function findByConversationOrdered(ChatConversation $conversation): array
+    {
+        return $this->createQueryBuilder('m')
+            ->andWhere('m.conversation = :conversation')
+            ->setParameter('conversation', $conversation)
+            ->orderBy('m.id', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
+
+    /** Dernier message d'une conversation (pour l'aperçu de liste). */
+    public function findLastByConversation(ChatConversation $conversation): ?ChatMessage
+    {
+        return $this->createQueryBuilder('m')
+            ->andWhere('m.conversation = :conversation')
+            ->setParameter('conversation', $conversation)
+            ->orderBy('m.id', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
+    /** Vrai si un message assistant est en attente ou en cours pour cet utilisateur (verrou 409). */
+    public function hasRunningAssistantMessage(DashboardUser $user): bool
+    {
+        $count = $this->createQueryBuilder('m')
+            ->select('COUNT(m.id)')
+            ->join('m.conversation', 'c')
+            ->andWhere('c.user = :user')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status IN (:statuses)')
+            ->setParameter('user', $user)
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('statuses', [ChatMessageStatus::Pending, ChatMessageStatus::Running])
+            ->getQuery()
+            ->getSingleScalarResult();
+
+        return $count > 0;
+    }
+
+    /** Vrai si un message assistant est en attente ou en cours dans cette conversation. */
+    public function hasPendingAssistantInConversation(ChatConversation $conversation): bool
+    {
+        $count = $this->createQueryBuilder('m')
+            ->select('COUNT(m.id)')
+            ->andWhere('m.conversation = :conversation')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status IN (:statuses)')
+            ->setParameter('conversation', $conversation)
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('statuses', [ChatMessageStatus::Pending, ChatMessageStatus::Running])
+            ->getQuery()
+            ->getSingleScalarResult();
+
+        return $count > 0;
+    }
+
+    /**
+     * Messages assistant terminés (done) sans résumé, terminés depuis plus de
+     * $olderThanMinutes minutes — cibles du sweep de mémoire (filet de sécurité).
+     *
+     * @return ChatMessage[]
+     */
+    public function findUnsummarizedDone(int $olderThanMinutes = 10, int $limit = 20): array
+    {
+        $cutoff = new \DateTimeImmutable("-{$olderThanMinutes} minutes");
+
+        return $this->createQueryBuilder('m')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status = :status')
+            ->andWhere('m.summary IS NULL')
+            ->andWhere('m.finishedAt IS NOT NULL')
+            ->andWhere('m.finishedAt < :cutoff')
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('status', ChatMessageStatus::Done)
+            ->setParameter('cutoff', $cutoff)
+            ->orderBy('m.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+    }
+
+    /**
+     * Messages assistant done de l'utilisateur dont les mots-clés (colonne JSON)
+     * contiennent au moins un des mots donnés (LIKE, scopé par user via la
+     * jointure conversation — aucune fuite cross-user).
+     *
+     * @param array<int, string> $words
+     * @return ChatMessage[]
+     */
+    public function searchKeywords(DashboardUser $user, array $words): array
+    {
+        if ($words === []) {
+            return [];
+        }
+        $qb = $this->createQueryBuilder('m')
+            ->join('m.conversation', 'c')
+            ->andWhere('c.user = :user')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status = :status')
+            ->andWhere('m.keywords IS NOT NULL')
+            ->setParameter('user', $user)
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('status', ChatMessageStatus::Done);
+
+        $conditions = [];
+        foreach (array_values($words) as $i => $word) {
+            $conditions[] = "m.keywords LIKE :word{$i}";
+            $qb->setParameter("word{$i}", '%'.$word.'%');
+        }
+        $qb->andWhere('('.implode(' OR ', $conditions).')');
+
+        return $qb->getQuery()->getResult();
+    }
+
+    /**
+     * Invalide les résumés des messages assistant done d'une conversation
+     * (summary/keywords remis à null, finishedAt remis à maintenant) : appelé
+     * quand l'utilisateur rouvre la conversation et y ajoute un message, pour
+     * que le sweep les réindexe 1h après le dernier échange.
+     *
+     * @return int nombre de messages réindexables invalidés
+     */
+    public function clearSummariesForConversation(ChatConversation $conversation): int
+    {
+        return $this->createQueryBuilder('m')
+            ->update()
+            ->set('m.summary', ':nullSummary')
+            ->set('m.keywords', ':nullKeywords')
+            ->set('m.finishedAt', ':now')
+            ->andWhere('m.conversation = :conversation')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status = :status')
+            ->andWhere('m.summary IS NOT NULL')
+            ->setParameter('nullSummary', null)
+            ->setParameter('nullKeywords', null)
+            ->setParameter('now', new \DateTimeImmutable())
+            ->setParameter('conversation', $conversation)
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('status', ChatMessageStatus::Done)
+            ->getQuery()
+            ->execute();
+    }
+}

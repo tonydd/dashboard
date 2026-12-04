@@ -10,3 +10,5 @@ import './notification-detail.js';
 import './notification-worker-update.js';
 import './reminders.js';
 import './rule-status.js';
+import './chat.js';
+import './pwa.js';

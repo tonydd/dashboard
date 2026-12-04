@@ -1,0 +1,164 @@
+<?php
+
+namespace App\Service\Chat;
+
+use App\Entity\ChatMessage;
+use App\Entity\DashboardUser;
+use App\Repository\ChatMessageRepository;
+use Doctrine\ORM\EntityManagerInterface;
+
+/**
+ * Mémoire indexée par utilisateur : après chaque réponse assistant, le LLM
+ * local produit un résumé + des mots-clés persistés sur le ChatMessage. À
+ * chaque nouveau prompt, les résumés les plus pertinents sont retrouvés par
+ * recherche LIKE sur les mots-clés et injectés dans le prompt système.
+ *
+ * Aucun contenu de conversation ni résumé n'est loggé ici.
+ */
+final readonly class ChatMemoryService
+{
+    /** Prompt de résumé stable (identique à chaque appel, pour le cache de prompt llama.cpp). */
+    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"]}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons.";
+
+    private const SUMMARIZE_MAX_TOKENS = 400;
+
+    private const MEMORY_SECTION_HEADER = 'Mémoire (déjà connu) :';
+
+    private const MEMORY_SUMMARY_MAX_CHARS = 300;
+
+    /** Stopwords FR (liste courte en dur, pas de dépendance). */
+    private const STOPWORDS = [
+        'alors', 'ainsi', 'après', 'avec', 'avoir', 'bien', 'cela', 'comme', 'dans', 'des', 'deux', 'dois', 'donc', 'être', 'faire', 'fait', 'il', 'elle', 'elles', 'nous', 'vous', 'pour', 'pourquoi', 'mais', 'mes', 'moins', 'mon', 'nos', 'notre', 'plus', 'pour', 'pas', 'peu', 'peut', 'que', 'qui', 'sans', 'sous', 'sur', 'tant', 'tes', 'ton', 'trop', 'très', 'tu', 'voici', 'voilà', 'leur', 'leurs', 'les', 'des', 'une', 'uns', 'aux', 'du', 'de', 'la', 'le', 'et', 'en', 'un', 'ce', 'cette', 'ces', 'se', 'sa', 'son', 'si', 'y', 'a', 'ont', 'être', 'avoir', 'est', 'sont', 'été',
+    ];
+
+    public function __construct(
+        private EntityManagerInterface $em,
+        private ChatMessageRepository $messages,
+        private ChatMiddlewareClient $middlewareClient,
+    ) {
+    }
+
+    /**
+     * Fait générer et persister le résumé + les mots-clés d'un message.
+     * En cas d'échec (middleware occupé/indisponible, JSON invalide), laisse
+     * les champs à null : le sweep retentera plus tard.
+     */
+    public function summarize(ChatMessage $message): void
+    {
+        try {
+            $raw = $this->middlewareClient->chat(
+                [
+                    ['role' => 'system', 'content' => self::SUMMARIZE_SYSTEM_PROMPT],
+                    ['role' => 'user', 'content' => $message->getContent()],
+                ],
+                self::SUMMARIZE_MAX_TOKENS,
+                0.1,
+            );
+            $data = $this->parseSummaryJson($raw);
+            if ($data === null) {
+                return;
+            }
+            [$summary, $keywords] = $data;
+            $message->setSummary($summary);
+            $message->setKeywords($keywords);
+            $this->em->flush();
+        } catch (\Throwable) {
+            // Échec silencieux : le sweep retentera.
+        }
+    }
+
+    /**
+     * Retourne les mémoires les plus pertinentes pour un nouveau prompt :
+     * score = nombre de mots significatifs du prompt présents dans les
+     * mots-clés des messages assistant done de l'utilisateur.
+     *
+     * @return array<int, array{summary: string, keywords: array<int, string>, score: int}>
+     */
+    public function findRelevantMemories(DashboardUser $user, string $newPrompt, int $max = 3): array
+    {
+        $words = $this->extractSignificantWords($newPrompt);
+        if ($words === []) {
+            return [];
+        }
+
+        $scored = [];
+        foreach ($this->messages->searchKeywords($user, $words) as $candidate) {
+            $keywords = array_map(
+                static fn ($keyword) => mb_strtolower(trim((string) $keyword)),
+                $candidate->getKeywords() ?? [],
+            );
+            $score = count(array_intersect($words, $keywords));
+            if ($score > 0 && $candidate->getSummary() !== null) {
+                $scored[] = ['summary' => $candidate->getSummary(), 'keywords' => $keywords, 'score' => $score];
+            }
+        }
+
+        usort($scored, static fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        return array_slice($scored, 0, $max);
+    }
+
+    /**
+     * Bloc texte injecté dans le prompt système, borné (max 3 résumés,
+     * ~300 caractères chacun). Chaîne vide si aucune mémoire.
+     *
+     * @param array<int, array{summary: string, keywords: array<int, string>, score: int}> $memories
+     */
+    public function buildMemorySection(array $memories): string
+    {
+        if ($memories === []) {
+            return '';
+        }
+        $lines = [];
+        foreach ($memories as $memory) {
+            $lines[] = '- '.mb_strimwidth($memory['summary'], 0, self::MEMORY_SUMMARY_MAX_CHARS, '…');
+        }
+
+        return self::MEMORY_SECTION_HEADER."\n".implode("\n", $lines);
+    }
+
+    /**
+     * Mots significatifs d'un texte : minuscules, au moins 4 caractères,
+     * hors stopwords FR, sans doublons.
+     *
+     * @return array<int, string>
+     */
+    public function extractSignificantWords(string $text): array
+    {
+        preg_match_all('/[a-zàâäéèêëîïôöùûüç]+/u', mb_strtolower($text), $matches);
+        $words = array_filter(
+            $matches[0],
+            static fn (string $word) => mb_strlen($word) >= 4 && !in_array($word, self::STOPWORDS, true),
+        );
+
+        return array_values(array_unique($words));
+    }
+
+    /**
+     * Parse la réponse du LLM : JSON strict, tolère les blocs ```json ... ```.
+     *
+     * @return array{0: string, 1: array<int, string>}|null [summary, keywords] ou null si invalide
+     */
+    private function parseSummaryJson(string $raw): ?array
+    {
+        $text = trim($raw);
+        if (preg_match('/```(?:json)?\s*(.*?)```/s', $text, $m)) {
+            $text = trim($m[1]);
+        }
+        $data = json_decode($text, true);
+        if (!is_array($data)) {
+            return null;
+        }
+        $summary = $data['summary'] ?? null;
+        $keywords = $data['keywords'] ?? null;
+        if (!is_string($summary) || trim($summary) === '' || !is_array($keywords)) {
+            return null;
+        }
+        $keywords = array_values(array_filter(array_map(
+            static fn ($keyword) => is_string($keyword) ? trim($keyword) : '',
+            $keywords,
+        ), static fn (string $keyword) => $keyword !== ''));
+
+        return [trim($summary), $keywords];
+    }
+}

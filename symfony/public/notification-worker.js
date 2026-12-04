@@ -1,9 +1,75 @@
+// Cache d'app-shell pour le fonctionnement hors-ligne / démarrage rapide.
+// Les routes /api/ ne sont JAMAIS mises en cache (network-only).
+const CACHE_NAME = 'dashboard-app-v1';
+const PRECACHE_URLS = [
+  '/manifest.json',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+];
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(PRECACHE_URLS);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // API et authentification : toujours réseau, jamais de cache.
+  if (url.pathname.startsWith('/api/')) return;
+
+  // Navigations : network-first, repli sur le cache puis sur /tablet (hors-ligne).
+  if (request.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          cache.put(request, response.clone());
+        }
+        return response;
+      } catch {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        const fallback = await caches.match('/tablet');
+        if (fallback) return fallback;
+        return Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Assets statiques (assets compilés, icônes, manifest, worker) : cache-first
+  // avec revalidation en arrière-plan (stale-while-revalidate).
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')
+      || url.pathname === '/manifest.json' || url.pathname === '/manifest-camera-node.json'
+      || url.pathname === '/notification-worker.js') {
+    event.respondWith((async () => {
+      const cached = await caches.match(request);
+      const network = fetch(request).then((response) => {
+        if (response.ok) {
+          const cache = caches.open(CACHE_NAME);
+          cache.then((c) => c.put(request, response.clone()));
+        }
+        return response;
+      }).catch(() => cached);
+      return cached || network;
+    })());
+  }
 });
 
 self.addEventListener('push', (event) => {

@@ -1,0 +1,245 @@
+<?php
+
+namespace App\Controller;
+
+use App\Entity\ChatConversation;
+use App\Entity\ChatMessage;
+use App\Entity\DashboardUser;
+use App\Enum\ChatMessageRole;
+use App\Enum\ChatMessageStatus;
+use App\Message\GenerateChatReply;
+use App\Repository\ChatConversationRepository;
+use App\Repository\ChatMessageRepository;
+use App\Service\Chat\ChatConversationService;
+use App\Service\Chat\ChatProUsageService;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Routing\Attribute\Route;
+
+#[Route('/api/chat')]
+class ChatController extends AbstractController
+{
+    private const MODES = ['local', 'pro'];
+
+    public function __construct(
+        private readonly EntityManagerInterface $em,
+        private readonly ChatConversationRepository $conversations,
+        private readonly ChatMessageRepository $messages,
+        private readonly MessageBusInterface $bus,
+        private readonly ChatProUsageService $proUsage,
+        private readonly ChatConversationService $conversationService,
+    ) {
+    }
+
+    #[Route('/quota', name: 'api_chat_quota', methods: ['GET'])]
+    public function quota(): JsonResponse
+    {
+        if ($this->currentUser() === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        return $this->json(['mode' => 'pro', ...$this->proUsage->get()]);
+    }
+
+    #[Route('/conversations', name: 'api_chat_conversation_create', methods: ['POST'])]
+    public function createConversation(Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $title = trim((string) ($data['title'] ?? ''));
+        if ($title === '') {
+            $title = 'Nouvelle conversation';
+        }
+        if (mb_strlen($title) > 200) {
+            return $this->json(['error' => 'Titre trop long (200 caractères max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $conversation = $this->conversationService->createFor($user, $title === '' ? null : $title);
+
+        return $this->json($this->serializeConversation($conversation), Response::HTTP_CREATED);
+    }
+
+    #[Route('/conversations/{id}/archive', name: 'api_chat_conversation_archive', requirements: ['id' => '\d+'], methods: ['PATCH'])]
+    public function archiveConversation(int $id, Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $archived = $data['archived'] ?? null;
+        if (!is_bool($archived)) {
+            return $this->json(['error' => 'Champ "archived" requis (booléen).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $this->conversationService->setArchived($conversation, $archived);
+
+        return $this->json($this->serializeConversation($conversation));
+    }
+
+    #[Route('/conversations', name: 'api_chat_conversation_list', methods: ['GET'])]
+    public function listConversations(Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $archived = $request->query->get('archived') === '1';
+        $conversations = $archived
+            ? $this->conversations->findArchivedByUser($user)
+            : $this->conversations->findActiveByUser($user);
+
+        $items = [];
+        foreach ($conversations as $conversation) {
+            $item = $this->serializeConversation($conversation);
+            $last = $this->messages->findLastByConversation($conversation);
+            $item['lastMessagePreview'] = $last === null ? null : mb_substr($last->getContent(), 0, 120);
+            $items[] = $item;
+        }
+
+        return $this->json(['conversations' => $items]);
+    }
+
+    #[Route('/conversations/{id}', name: 'api_chat_conversation_show', requirements: ['id' => '\d+'], methods: ['GET'])]
+    public function showConversation(int $id): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        return $this->json([
+            ...$this->serializeConversation($conversation),
+            'messages' => array_map(
+                fn (ChatMessage $message) => $this->serializeMessage($message),
+                $this->messages->findByConversationOrdered($conversation),
+            ),
+        ]);
+    }
+
+    #[Route('/conversations/{id}/messages', name: 'api_chat_message_post', requirements: ['id' => '\d+'], methods: ['POST'])]
+    public function postMessage(int $id, Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $content = (string) ($data['content'] ?? '');
+        $length = mb_strlen($content);
+        if ($length < 1 || $length > 4000) {
+            return $this->json(['error' => 'Le contenu doit faire entre 1 et 4000 caractères.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $mode = (string) ($data['mode'] ?? 'local');
+        if (!in_array($mode, self::MODES, true)) {
+            return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if ($this->messages->hasRunningAssistantMessage($user)) {
+            return $this->json(['error' => 'Une réponse est déjà en cours de génération.'], Response::HTTP_CONFLICT);
+        }
+
+        $userMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::User)
+            ->setContent($content)
+            ->setMode($mode)
+            ->setStatus(ChatMessageStatus::Done);
+        $assistantMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::Assistant)
+            ->setContent('')
+            ->setMode($mode)
+            ->setStatus(ChatMessageStatus::Pending);
+        $conversation->touch();
+        $this->em->persist($userMessage);
+        $this->em->persist($assistantMessage);
+        $this->em->flush();
+
+        // Nouvel échange dans la conversation : les anciens résumés sont
+        // invalidés, le sweep les réindexera 1h après ce dernier message.
+        $this->messages->clearSummariesForConversation($conversation);
+
+        $this->bus->dispatch(new GenerateChatReply($assistantMessage->getId()));
+
+        return $this->json([
+            'messageId' => $assistantMessage->getId(),
+            'status' => $assistantMessage->getStatus()->value,
+        ], Response::HTTP_ACCEPTED);
+    }
+
+    private function currentUser(): ?DashboardUser
+    {
+        $user = $this->getUser();
+
+        return $user instanceof DashboardUser ? $user : null;
+    }
+
+    /** @return array<string, mixed>|null Null si le corps n'est pas un JSON valide. */
+    private function decodeBody(Request $request): ?array
+    {
+        if ($request->getContent() === '') {
+            return [];
+        }
+        try {
+            $data = json_decode($request->getContent(), true, 16, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        return is_array($data) ? $data : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function serializeConversation(ChatConversation $conversation): array
+    {
+        return [
+            'id' => $conversation->getId(),
+            'title' => $conversation->getTitle(),
+            'archived' => $conversation->isArchived(),
+            'createdAt' => $conversation->getCreatedAt()->format(\DateTimeInterface::ATOM),
+            'updatedAt' => $conversation->getUpdatedAt()->format(\DateTimeInterface::ATOM),
+        ];
+    }
+
+    /** @return array<string, mixed> summary/keywords réservés S4, non exposés ici. */
+    private function serializeMessage(ChatMessage $message): array
+    {
+        return [
+            'id' => $message->getId(),
+            'role' => $message->getRole()->value,
+            'content' => $message->getContent(),
+            'mode' => $message->getMode(),
+            'status' => $message->getStatus()->value,
+            'error' => $message->getError(),
+            'createdAt' => $message->getCreatedAt()->format(\DateTimeInterface::ATOM),
+        ];
+    }
+}

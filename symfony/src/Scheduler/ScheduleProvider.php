@@ -12,6 +12,7 @@ use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
 use App\Scheduler\Message\WeatherSnapshotMessage;
 use App\Scheduler\Message\AirQualityMessage;
+use App\Scheduler\Message\ChatMemorySweepMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule;
@@ -40,6 +41,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::every(120, new TrainDeparturesMessage()),
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
             RecurringMessage::cron('0 */6 * * *', new AirQualityMessage()),
+            RecurringMessage::cron('*/10 * * * *', new ChatMemorySweepMessage()),
         );
 
         if ($this->solarCloudEnabled) {

@@ -1,0 +1,351 @@
+<?php
+
+namespace App\Tests\Controller;
+
+use App\Entity\ChatConversation;
+use App\Entity\ChatMessage;
+use App\Entity\DashboardUser;
+use App\Enum\ChatMessageRole;
+use App\Enum\ChatMessageStatus;
+use App\Message\GenerateChatReply;
+use App\Repository\ChatConversationRepository;
+use App\Repository\ChatMessageRepository;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
+
+final class ChatControllerTest extends WebTestCase
+{
+    public function testAnonymousIsRejected(): void
+    {
+        $client = static::createClient();
+        $client->request('GET', '/api/chat/conversations');
+        self::assertResponseStatusCodeSame(401);
+        $client->request('POST', '/api/chat/conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{}');
+        self::assertResponseStatusCodeSame(401);
+        $client->request('GET', '/api/chat/quota');
+        self::assertResponseStatusCodeSame(401);
+        $client->request('PATCH', '/api/chat/conversations/1/archive', server: ['CONTENT_TYPE' => 'application/json'], content: '{"archived":true}');
+        self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testCreateConversationReturns201(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-create-');
+        try {
+            $client->loginUser($user);
+            $client->request('POST', '/api/chat/conversations', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['title' => 'Ma discussion']));
+            self::assertResponseStatusCodeSame(201);
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('Ma discussion', $body['title']);
+            self::assertFalse($body['archived']);
+            self::assertNotNull($body['id']);
+            self::assertNotNull($body['createdAt']);
+
+            // Sans titre : valeur par défaut
+            $client->request('POST', '/api/chat/conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{}');
+            self::assertResponseStatusCodeSame(201);
+            self::assertSame('Nouvelle conversation', json_decode($client->getResponse()->getContent(), true)['title']);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testConversationListIsScopedToUser(): void
+    {
+        $client = static::createClient();
+        $userA = $this->createUser('chat-scope-a-');
+        $userB = $this->createUser('chat-scope-b-');
+        try {
+            $em = $this->manager();
+            $convA = (new ChatConversation())->setUser($userA)->setTitle('Conv A');
+            $convB = (new ChatConversation())->setUser($userB)->setTitle('Conv B');
+            $archivedA = (new ChatConversation())->setUser($userA)->setTitle('Archivée A')->setArchived(true);
+            $em->persist($convA);
+            $em->persist($convB);
+            $em->persist($archivedA);
+            $em->flush();
+
+            $client->loginUser($userA);
+            $client->request('GET', '/api/chat/conversations');
+            self::assertResponseIsSuccessful();
+            $titles = array_column(json_decode($client->getResponse()->getContent(), true)['conversations'], 'title');
+            self::assertContains('Conv A', $titles);
+            self::assertNotContains('Conv B', $titles);
+            self::assertNotContains('Archivée A', $titles);
+
+            $client->request('GET', '/api/chat/conversations?archived=1');
+            $titles = array_column(json_decode($client->getResponse()->getContent(), true)['conversations'], 'title');
+            self::assertSame(['Archivée A'], $titles);
+        } finally {
+            $this->removeUser($userA);
+            $this->removeUser($userB);
+        }
+    }
+
+    public function testShowConversationWithMessages(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-show-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Détail');
+            $em->persist($conversation);
+            $m1 = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Bonjour')->setStatus(ChatMessageStatus::Done);
+            $m2 = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('Salut !')->setStatus(ChatMessageStatus::Done);
+            $em->persist($m1);
+            $em->persist($m2);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($user);
+            $client->request('GET', "/api/chat/conversations/{$id}");
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('Détail', $body['title']);
+            self::assertCount(2, $body['messages']);
+            self::assertSame('user', $body['messages'][0]['role']);
+            self::assertSame('assistant', $body['messages'][1]['role']);
+            self::assertSame('Salut !', $body['messages'][1]['content']);
+            self::assertArrayNotHasKey('summary', $body['messages'][0]);
+            self::assertArrayNotHasKey('keywords', $body['messages'][0]);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPostMessageCreatesPendingAssistantAndDispatches(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-post-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->expects(self::once())
+                ->method('dispatch')
+                ->with(self::callback(fn ($message) => $message instanceof GenerateChatReply && $message->chatMessageId > 0))
+                ->willReturn(new Envelope(new \stdClass()));
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $client->loginUser($user);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'Quelle heure est-il ?', 'mode' => 'local']));
+            self::assertResponseStatusCodeSame(202);
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('pending', $body['status']);
+            self::assertNotNull($body['messageId']);
+
+            $em->clear();
+            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($conversation);
+            self::assertCount(2, $messages);
+            self::assertSame(ChatMessageRole::User, $messages[0]->getRole());
+            self::assertSame(ChatMessageRole::Assistant, $messages[1]->getRole());
+            self::assertSame(ChatMessageStatus::Pending, $messages[1]->getStatus());
+            self::assertSame('local', $messages[1]->getMode());
+            self::assertSame($body['messageId'], $messages[1]->getId());
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPostMessageValidatesContentAndMode(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-valid-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+            $server = ['CONTENT_TYPE' => 'application/json'];
+
+            $client->loginUser($user);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: '{');
+            self::assertResponseStatusCodeSame(400);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => '']));
+            self::assertResponseStatusCodeSame(422);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => str_repeat('x', 4001)]));
+            self::assertResponseStatusCodeSame(422);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => 'ok', 'mode' => 'turbo']));
+            self::assertResponseStatusCodeSame(422);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPostMessageConflictWhenAssistantRunning(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-409-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $running = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Running);
+            $em->persist($running);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($user);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'Hello']));
+            self::assertResponseStatusCodeSame(409);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testCrossUserAccessReturns404(): void
+    {
+        $client = static::createClient();
+        $userA = $this->createUser('chat-x-a-');
+        $userB = $this->createUser('chat-x-b-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($userA);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($userB);
+            $client->request('GET', "/api/chat/conversations/{$id}");
+            self::assertResponseStatusCodeSame(404);
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'Hello']));
+            self::assertResponseStatusCodeSame(404);
+        } finally {
+            $this->removeUser($userA);
+            $this->removeUser($userB);
+        }
+    }
+
+    public function testQuotaReturnsProUsage(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-quota-');
+        try {
+            $client->loginUser($user);
+            $client->request('GET', '/api/chat/quota');
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('pro', $body['mode']);
+            self::assertSame(0, $body['requests']);
+            self::assertSame(0, $body['inputTokens']);
+            self::assertSame(0, $body['outputTokens']);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testArchiveConversationPatch(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-arch-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('À archiver');
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+            $server = ['CONTENT_TYPE' => 'application/json'];
+
+            $client->loginUser($user);
+            $client->request('PATCH', "/api/chat/conversations/{$id}/archive", server: $server, content: '{"archived":true}');
+            self::assertResponseIsSuccessful();
+            self::assertTrue(json_decode($client->getResponse()->getContent(), true)['archived']);
+
+            $client->request('PATCH', "/api/chat/conversations/{$id}/archive", server: $server, content: '{"archived":false}');
+            self::assertResponseIsSuccessful();
+            self::assertFalse(json_decode($client->getResponse()->getContent(), true)['archived']);
+
+            $client->request('PATCH', "/api/chat/conversations/{$id}/archive", server: $server, content: '{');
+            self::assertResponseStatusCodeSame(400);
+            $client->request('PATCH', "/api/chat/conversations/{$id}/archive", server: $server, content: '{"archived":"oui"}');
+            self::assertResponseStatusCodeSame(422);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testArchiveConversationCrossUserReturns404(): void
+    {
+        $client = static::createClient();
+        $userA = $this->createUser('chat-arch-x-a-');
+        $userB = $this->createUser('chat-arch-x-b-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($userA);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($userB);
+            $client->request('PATCH', "/api/chat/conversations/{$id}/archive", server: ['CONTENT_TYPE' => 'application/json'], content: '{"archived":true}');
+            self::assertResponseStatusCodeSame(404);
+        } finally {
+            $this->removeUser($userA);
+            $this->removeUser($userB);
+        }
+    }
+
+    public function testCreatingEleventhConversationArchivesTheOldest(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-autoarch-');
+        try {
+            $client->loginUser($user);
+            $server = ['CONTENT_TYPE' => 'application/json'];
+            $firstId = null;
+            for ($i = 0; $i < 11; $i++) {
+                $client->request('POST', '/api/chat/conversations', server: $server, content: json_encode(['title' => "Conv {$i}"]));
+                self::assertResponseStatusCodeSame(201);
+                $body = json_decode($client->getResponse()->getContent(), true);
+                if ($i === 0) {
+                    $firstId = $body['id'];
+                }
+            }
+
+            $client->request('GET', '/api/chat/conversations');
+            $active = json_decode($client->getResponse()->getContent(), true)['conversations'];
+            self::assertCount(10, $active, 'Toujours 10 conversations actives max.');
+
+            $client->request('GET', '/api/chat/conversations?archived=1');
+            $archived = json_decode($client->getResponse()->getContent(), true)['conversations'];
+            self::assertCount(1, $archived);
+            self::assertSame($firstId, $archived[0]['id'], 'La plus ancienne conversation a été archivée automatiquement.');
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    private function createUser(string $prefix): DashboardUser
+    {
+        $user = (new DashboardUser($prefix.bin2hex(random_bytes(6))))->setPassword('unused');
+        $em = $this->manager();
+        $em->persist($user);
+        $em->flush();
+
+        return $user;
+    }
+
+    private function removeUser(DashboardUser $user): void
+    {
+        $em = $this->manager();
+        $em->clear();
+        $stored = $em->getRepository(DashboardUser::class)->find($user->getId());
+        if ($stored !== null) {
+            $em->remove($stored);
+            $em->flush();
+        }
+    }
+
+    private function manager(): EntityManagerInterface
+    {
+        return static::getContainer()->get('doctrine')->getManager();
+    }
+}

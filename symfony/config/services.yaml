@@ -62,6 +62,16 @@ parameters:
     cameraWsInternalHost: '%env(default:cameraWsInternalHostDefault:CAMERA_WS_INTERNAL_HOST)%'
     cameraWsInternalPortDefault: 8080
     cameraWsInternalPort: '%env(int:default:cameraWsInternalPortDefault:CAMERA_WS_INTERNAL_PORT)%'
+    # Minichat : middleware LLM local (dev : tunnel SSH -L 8090:127.0.0.1:8090 vers .59)
+    researchMiddlewareUrlDefault: 'http://127.0.0.1:8090'
+    researchMiddlewareUrl: '%env(default:researchMiddlewareUrlDefault:RESEARCH_MIDDLEWARE_URL)%'
+    researchMiddlewareTokenDefault: ''
+    researchMiddlewareToken: '%env(string:default:researchMiddlewareTokenDefault:RESEARCH_MIDDLEWARE_TOKEN)%'
+    # Minichat mode pro : API Mistral (hébergée, payante).
+    mistralApiKeyDefault: ''
+    mistralApiKey: '%env(string:default:mistralApiKeyDefault:MISTRAL_API_KEY)%'
+    mistralModelDefault: 'mistral-large-latest'
+    mistralModel: '%env(string:default:mistralModelDefault:MISTRAL_MODEL)%'
 
 services:
     # default configuration for services in *this* file
@@ -99,6 +109,10 @@ services:
             $fuelStationName: '%fuelStationName%'
             $cameraWsInternalHost: '%cameraWsInternalHost%'
             $cameraWsInternalPort: '%cameraWsInternalPort%'
+            $researchMiddlewareUrl: '%researchMiddlewareUrl%'
+            $researchMiddlewareToken: '%researchMiddlewareToken%'
+            $mistralApiKey: '%mistralApiKey%'
+            $mistralModel: '%mistralModel%'
             $appSecret: '%env(APP_SECRET)%'
             $vapidPublicKey: '%vapidPublicKey%'
             $vapidPrivateKey: '%vapidPrivateKey%'
