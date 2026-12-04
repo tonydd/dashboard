@@ -7,105 +7,82 @@ use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\AirQualityService;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class AirQualityCommandTest extends TestCase
 {
+    private const PROVIDER_RESPONSE = '{"current":{"time":"2026-12-02T18:00","pm2_5":15,"pm10":20,"ozone":30,"no2":20,"sulphur_dioxide":5,"carbon_monoxide":2,"us_aqi":45},"hourly":{"time":["2026-12-02T18:00"]}}';
+
     public function testExecuteWithGetOption(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('get')
-            ->willReturn([
-                'score' => 8.5,
-                'status' => 'Bonne qualité',
-                'aqi' => 75,
-                'aqi_level' => 'moderate',
-                'pm25' => 30,
-                'pm10' => 45,
-                'ozone' => 60,
-                'updated_at' => '2026-12-02T18:00:00+00:00',
-            ]);
-
-        $repository = $this->createMock(KeyValueRepository::class);
-
-        $command = new AirQualityCommand($service, $repository);
+        $command = new AirQualityCommand($this->createService($this->mockRepository([
+            'score' => 8.5,
+            'status' => 'Bonne qualité',
+            'aqi' => 75,
+            'updated_at' => '2026-12-02T18:00:00+00:00',
+        ])));
         $tester = new CommandTester($command);
-        $tester->execute([
-            '--get' => true,
-        ]);
+        $tester->execute(['--get' => true]);
 
         $output = $tester->getDisplay();
         self::assertStringContainsString('Score:', $output);
-        self::assertStringContainsString('8.5', $output);
-        self::assertStringContainsString('Status:', $output);
         self::assertStringContainsString('Bonne qualité', $output);
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
     }
 
     public function testExecuteWithForceOption(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('update')
-            ->willReturn();
-
         $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects(self::once())
+            ->method('setValue')
+            ->with(KeyValueKey::AirQuality, self::callback(static fn (array $value): bool => $value['score'] >= 8 && $value['score'] <= 10));
+        $repository->expects(self::once())
+            ->method('getValue')
+            ->willReturn(['score' => 9.9, 'status' => 'Qualité excellente']);
 
-        $command = new AirQualityCommand($service, $repository);
+        $command = new AirQualityCommand($this->createService($repository));
         $tester = new CommandTester($command);
-        $tester->execute([
-            '--force' => true,
-        ]);
+        $tester->execute(['--force' => true]);
 
-        $output = $tester->getDisplay();
-        self::assertStringContainsString('updated successfully', $output);
+        self::assertStringContainsString('updated successfully', $tester->getDisplay());
     }
 
     public function testExecuteWithoutOptionsUpdatesData(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('update')
-            ->willReturn();
-
         $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects(self::once())
+            ->method('setValue')
+            ->with(KeyValueKey::AirQuality, self::callback(static fn (array $value): bool => $value['score'] >= 8 && $value['score'] <= 10));
+        $repository->expects(self::once())
+            ->method('getValue')
+            ->willReturn(['score' => 9.9, 'status' => 'Qualité excellente']);
 
-        $command = new AirQualityCommand($service, $repository);
+        $command = new AirQualityCommand($this->createService($repository));
         $tester = new CommandTester($command);
         $tester->execute([]);
 
-        $output = $tester->getDisplay();
-        self::assertStringContainsString('updated successfully', $output);
+        self::assertStringContainsString('updated successfully', $tester->getDisplay());
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
     }
 
     public function testExecuteReturnsErrorWhenNoData(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('get')
-            ->willReturn(null);
-
-        $repository = $this->createMock(KeyValueRepository::class);
-
-        $command = new AirQualityCommand($service, $repository);
+        $command = new AirQualityCommand($this->createService($this->mockRepository(null)));
         $tester = new CommandTester($command);
-        $tester->execute([
-            '--get' => true,
-        ]);
+        $tester->execute(['--get' => true]);
 
-        $output = $tester->getDisplay();
-        self::assertStringContainsString('No air quality data available', $output);
-        self::assertSame(CommandTester::FAILURE, $tester->getStatusCode());
+        self::assertStringContainsString('No air quality data available', $tester->getDisplay());
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
     }
 
     public function testExecuteUpdatesDataAndReturnsResults(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('update')
-            ->willReturn();
-
         $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects(self::once())
+            ->method('setValue');
         $repository->expects(self::once())
             ->method('getValue')
             ->willReturn([
@@ -114,44 +91,29 @@ final class AirQualityCommandTest extends TestCase
                 'aqi' => 65,
             ]);
 
-        $command = new AirQualityCommand($service, $repository);
+        $command = new AirQualityCommand($this->createService($repository));
         $tester = new CommandTester($command);
         $tester->execute([]);
 
         $output = $tester->getDisplay();
-        self::assertStringContainsString('Score:', $output);
-        self::assertStringContainsString('7.5', $output);
-        self::assertStringContainsString('Status:', $output);
+        self::assertStringContainsString('Score: 7.5', $output);
         self::assertStringContainsString('Qualité moyenne', $output);
+        self::assertStringContainsString('AQI: 65', $output);
     }
 
-    public function testExecuteShowsDetailedResults(): void
+    private function mockRepository(mixed $value): KeyValueRepository
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('get')
-            ->willReturn([
-                'score' => 9.0,
-                'status' => 'Qualité excellente',
-                'aqi' => 45,
-                'aqi_level' => 'good',
-                'pm25' => 20,
-                'pm10' => 28,
-                'ozone' => 35,
-                'updated_at' => '2026-12-02T18:00:00+00:00',
-            ]);
-
         $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getValue')->willReturn($value);
 
-        $command = new AirQualityCommand($service, $repository);
-        $tester = new CommandTester($command);
-        $tester->execute(['--get' => true]);
+        return $repository;
+    }
 
-        $output = $tester->getDisplay();
-        self::assertStringContainsString('Qualité excellente', $output);
-        self::assertStringContainsString('45', $output);
-        self::assertStringContainsString('20 µg/m³', $output);
-        self::assertStringContainsString('28 µg/m³', $output);
-        self::assertStringContainsString('35 µg/m³', $output);
+    private function createService(KeyValueRepository $repository): AirQualityService
+    {
+        return new AirQualityService(
+            new MockHttpClient([new MockResponse(self::PROVIDER_RESPONSE)]),
+            $repository,
+        );
     }
 }

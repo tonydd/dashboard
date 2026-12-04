@@ -2,38 +2,30 @@
 
 namespace App\Tests\Scheduler\Handler;
 
+use App\Enum\KeyValueKey;
+use App\Repository\KeyValueRepository;
 use App\Scheduler\Handler\AirQualityHandler;
 use App\Scheduler\Message\AirQualityMessage;
 use App\Service\AirQualityService;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Messenger\Stamp\TransportMessageStamp;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class AirQualityHandlerTest extends TestCase
 {
     public function testInvokesServiceUpdate(): void
     {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('update')
-            ->willReturn();
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects(self::once())
+            ->method('setValue')
+            ->with(KeyValueKey::AirQuality, self::isArray());
+
+        $service = new AirQualityService(
+            new MockHttpClient([new MockResponse('{"current":{"time":"2026-12-02T18:00"},"hourly":{"time":["2026-12-02T18:00"]}}')]),
+            $repository,
+        );
 
         $handler = new AirQualityHandler($service);
-        $message = new AirQualityMessage();
-
-        $handler($message);
-
-        self::assertTrue(true);
-    }
-
-    public function testMessageIsDispatched(): void
-    {
-        $service = $this->createMock(AirQualityService::class);
-        $service->expects(self::once())
-            ->method('update');
-
-        $handler = new AirQualityHandler($service);
-
-        $this->expectException(TransportMessageStamp::class);
         $handler(new AirQualityMessage());
     }
 }

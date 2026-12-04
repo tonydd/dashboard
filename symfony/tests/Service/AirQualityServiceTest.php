@@ -109,10 +109,10 @@ final class AirQualityServiceTest extends TestCase
         self::assertSame(8.5, $data['score']);
         self::assertSame('Bonne qualité', $data['status']);
         self::assertSame(75, $data['aqi']);
-        self->assertSame('moderate', $data['aqi_level']);
-        self->assertSame(30, $data['pm25']);
-        self->assertSame(45, $data['pm10']);
-        self->assertSame(60, $data['ozone']);
+        self::assertSame('moderate', $data['aqi_level']);
+        self::assertSame(30, $data['pm25']);
+        self::assertSame(45, $data['pm10']);
+        self::assertSame(60, $data['ozone']);
     }
 
     public function testGetSnapshotReturnsValueWithTimestamp(): void
@@ -130,17 +130,6 @@ final class AirQualityServiceTest extends TestCase
             ->with(KeyValueKey::AirQuality)
             ->willReturn(new \DateTimeImmutable('2026-12-02T18:00:00+00:00'));
 
-        $repository->expects(self::once())
-            ->method('getSnapshot')
-            ->with(KeyValueKey::AirQuality)
-            ->willReturn([
-                'value' => [
-                    'score' => 7.5,
-                    'status' => 'Qualité moyenne',
-                    'aqi' => 65,
-                ],
-                'updated_at' => new \DateTimeImmutable('2026-12-02T18:00:00+00:00'),
-            ]);
 
         $service = new AirQualityService(new MockHttpClient(), $repository);
         $snapshot = $service->getSnapshot();

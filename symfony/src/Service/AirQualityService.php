@@ -36,7 +36,8 @@ final readonly class AirQualityService
         $hourly = $data['hourly'] ?? [];
         
         // Get current values from the last hour
-        $currentHourIndex = max(0, count($hourly['time']) - 1);
+        $hourlyTime = $hourly['time'] ?? [];
+        $currentHourIndex = $hourlyTime ? count($hourlyTime) - 1 : 0;
         
         // Get pollutant values
         $pm25 = $current['pm2_5'] ?? null;
@@ -134,6 +135,9 @@ final readonly class AirQualityService
             }
         }
         
+        // Cap score to maximum of 10
+        $score = min($score, 10.0);
+
         // Determine status based on score
         $status = match(true) {
             $score >= 8.5 => 'Qualité excellente',

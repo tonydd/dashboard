@@ -2,6 +2,7 @@
 
 namespace App\Tests\Controller;
 
+use App\Entity\DashboardUser;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -56,13 +57,6 @@ final class AirQualityControllerTest extends WebTestCase
     public function testApiRequiresAuthentication(): void
     {
         $client = static::createClient();
-
-        $repository = $this->createMock(KeyValueRepository::class);
-        $repository->expects(self::once())
-            ->method('getValue')
-            ->willReturn(['score' => 8.5]);
-
-        static::getContainer()->set(KeyValueRepository::class, $repository);
 
         $client->request('GET', '/api/airQuality');
         self::assertResponseStatusCodeSame(401);
