@@ -1,25 +1,55 @@
+/* Thème clair partagé : tablette, slideshow, statut, caméra et écrans
+ * d'administration. Les sélecteurs forts de la tablette sont scopés sous
+ * .tablet-page pour ne pas atteindre /chat ; les composants admin ont leur
+ * feuille dédiée (admin.css). */
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  background: #0d141b;
-  color: #f4f0e9;
-  --panel: #233542;
-  --panel-border: #405563;
-  --accent: #f2b36f;
-  --accent-cool: #93d6c6;
-  --muted: #b6c4ca;
-  /* Glass widgets (tablet page) */
-  --glass-bg: rgb(13 22 30 / 55%);
-  --glass-border: rgb(255 255 255 / 12%);
-  /* Generic widget state borders */
-  --state-go: #3ddc84;
-  --state-alert: #ff5a5a;
-  --state-off: #64757f;
-  --widget-border-width: 5px;
+  /* Surfaces et texte */
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f3f6fa;
+  --text: #1b2733;
+  --muted: #5c6b7a;
+  --border: #d8e0e9;
+  /* Accents : bleu principal, vert secondaire */
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: #e4edfd;
+  --on-accent: #ffffff;
+  --accent-cool: #0f766e;
+  --accent-cool-soft: #d9f2ee;
+  --on-accent-cool: #ffffff;
+  /* États fonctionnels */
+  --state-go: #16a34a;
+  --state-alert: #dc2626;
+  --state-off: #94a3b8;
+  --state-warn: #d97706;
+  --danger-bg: #fef2f2;
+  --danger-border: rgb(220 38 38 / 40%);
+  --ok-bg: #f0fdf4;
+  --ok-border: rgb(22 163 74 / 40%);
+  /* Ombres et rayons */
+  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 6px 18px rgb(16 24 40 / 8%);
+  --radius: 16px;
+  --radius-sm: 10px;
+  --widget-border-width: 4px;
+  /* Alias historiques réutilisés par admin.css, chat.css et heating.css */
+  --panel: var(--surface);
+  --panel-border: var(--border);
+  /* Widgets de la tablette : surface claire translucide au-dessus du fond */
+  --glass-bg: rgb(255 255 255 / 82%);
+  --glass-border: var(--border);
 }
 
 * {
   box-sizing: border-box;
+}
+
+html,
+body {
+  overflow-x: hidden;
 }
 
 body {
@@ -27,31 +57,83 @@ body {
   place-items: center;
   min-height: 100vh;
   margin: 0;
-  background: #101820;
-  color: #f4f0e9;
+  background: var(--bg);
+  color: var(--text);
 }
+
+a {
+  color: var(--accent);
+}
+
+button {
+  font: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------ Login ------------------------------ */
 
 .login-screen {
   display: grid;
   place-items: center;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: 24px;
 }
 
 .login-card {
   display: grid;
-  gap: 16px;
+  gap: 14px;
   width: min(420px, 100%);
   padding: 28px;
-  border: 1px solid var(--panel-border);
-  border-radius: 16px;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-.login-card input:not([type='checkbox']),
+.login-card h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.login-card label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-card input:not([type='checkbox']) {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 16px;
+}
+
 .login-card button {
   min-height: 48px;
-  font-size: 18px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.login-card button:hover {
+  background: var(--accent-strong);
 }
 
 .login-trust-toggle {
@@ -59,6 +141,7 @@ body {
   align-items: center;
   gap: 10px;
   font-size: 15px;
+  font-weight: 400;
   color: var(--muted);
   cursor: pointer;
 }
@@ -78,34 +161,50 @@ body {
   display: none;
 }
 
-.login-card button {
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #20170d;
-  cursor: pointer;
-  font-weight: 700;
+#login-error {
+  margin: 0;
+  min-height: 1.2em;
+  color: var(--state-alert);
+  font-size: 14px;
 }
 
+/* ------------------------------ Tablette ------------------------------ */
+
 .tablet-page {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  /* Clock, timers, status widgets, fuel + news: the weather is part of the
-   * status grid since the six-column layout. */
+  /* Horloge + actions, minuteries, widgets de statut, carburant + actus. */
   grid-template-rows: minmax(0, 0.65fr) auto minmax(0, 1.75fr) minmax(0, 1.1fr);
   gap: 14px;
   width: min(1280px, 100vw, 160vh);
   height: min(800px, 100vh, 62.5vw);
+  max-width: 100vw;
+  max-height: 100dvh;
   aspect-ratio: 8 / 5;
   padding: 22px;
   overflow: hidden;
-  background: radial-gradient(120% 120% at 80% 0%, #1e3542 0%, #0d141b 65%);
+  background-color: var(--bg);
   background-size: cover;
   background-position: center;
 }
 
+/* Voile clair au-dessus de l'image de fond configurée : le texte et les
+ * cartes restent lisibles quelle que soit l'image. */
+.tablet-page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(238 241 245 / 86%);
+}
+
 .tablet-clock {
-  display: grid;
-  align-content: center;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
   text-align: center;
 }
 
@@ -119,7 +218,6 @@ body {
   color: var(--muted);
   font-size: clamp(18px, 2.2vw, 28px);
   letter-spacing: 0.03em;
-  text-shadow: 0 2px 14px rgb(0 0 0 / 70%);
 }
 
 .clock-time {
@@ -128,7 +226,35 @@ body {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
-  text-shadow: 0 2px 18px rgb(0 0 0 / 70%);
+}
+
+.tablet-nav {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 8px;
+}
+
+.tablet-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tablet-nav a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .timers {
@@ -142,14 +268,14 @@ body {
   min-height: 76px;
   padding: 10px 24px;
   border: var(--widget-border-width) solid var(--glass-border);
-  border-radius: 16px;
+  border-radius: var(--radius);
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
-  color: #f4f0e9;
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  color: var(--text);
   cursor: pointer;
   font-size: 20px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+  box-shadow: var(--shadow);
 }
 
 .timer strong {
@@ -166,12 +292,16 @@ body {
   letter-spacing: 0.08em;
 }
 
+.camera-toggle[data-camera-state='on'] {
+  border-color: var(--state-go);
+}
+
 /* Scoped to .tablet-page: the /status page reuses .status-grid with its own
  * auto-fit columns declared further down this file. */
 .tablet-page .status-grid {
   display: grid;
-  /* Six columns: three widgets per row, the heating widget spans two rows
-   * worth of columns so every room fits on a single line. */
+  /* Six colonnes : trois widgets par ligne, le chauffage et la qualité de
+   * l'air s'étendent pour que chaque pièce tienne sur une ligne. */
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 14px;
   min-height: 0;
@@ -187,18 +317,16 @@ body {
 .tablet-page .status-grid [data-widget='heating'],
 .tablet-page .status-grid [data-widget='air-quality'] {
   grid-column: span 2;
-  /* Top-aligned with bottom clipping: the room list must never push the
-   * widget title out of view (the status widgets default to centered
-   * content, which scrolls the heading away when the list overflows). */
+  /* Aligné en haut avec écrêtage bas : la liste des pièces ne doit jamais
+   * pousser le titre du widget hors de vue. */
   justify-content: flex-start;
   overflow: hidden;
-  /* Tighter padding so three room rows + title always fit the row. */
   padding: 10px 16px;
   gap: 4px;
 }
 
-/* The room list absorbs height changes (stream error banner, extra rooms):
- * it clips itself instead of pushing the title or the error out of sight. */
+/* La liste des pièces absorbe les changements de hauteur (bannière d'erreur
+ * de flux, pièces supplémentaires) en s'écrêtant elle-même. */
 .tablet-page .status-grid [data-widget='heating'] [data-heating-rooms] {
   flex: 1;
   min-height: 0;
@@ -242,7 +370,7 @@ body {
 }
 
 .local-widget [data-trains-status][data-stale='true'] {
-  color: #ffcb82;
+  color: var(--state-warn);
 }
 
 .widget {
@@ -250,33 +378,39 @@ body {
   min-width: 0;
   padding: 16px 18px;
   overflow: auto;
-  border: var(--widget-border-width) solid var(--glass-border);
-  border-radius: 18px;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+  border: var(--widget-border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-/* Browsers without backdrop-filter get a more opaque glass so the
-   background photo never hurts text readability. */
+/* Sur la tablette, les widgets restent translucides au-dessus du voile clair
+ * pour laisser filtrer la photo de fond. */
+.tablet-page .widget,
+.tablet-page .timer {
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* Navigateurs sans backdrop-filter : surface bien opaque pour que la photo
+ * de fond ne nuise jamais à la lisibilité du texte. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .widget,
-  .timer {
-    background: rgb(13 22 30 / 88%);
+  .tablet-page .widget,
+  .tablet-page .timer {
+    background: rgb(255 255 255 / 94%);
   }
 }
 
 /*
- * Generic widget state borders. A widget advertises its state through
- * data-state (set server-side in Twig or client-side via setWidgetState()):
- *   ok      -> green border with two white highlights travelling around it
- *   alert   -> red border, same travelling animation
- *   off     -> static grey border
- * Animated states replace the border with a rotating conic-gradient ring.
- * The spin speed is --state-duration (shorter = faster), so variable-state
- * widgets can drive it from their data; widgets that don't set it get the
- * default fixed speed.
+ * Bordures d'état génériques des widgets. Un widget annonce son état via
+ * data-state (posé côté serveur en Twig ou client via setWidgetState()) :
+ *   ok      -> bordure verte avec deux reflets qui tournent autour
+ *   alert   -> bordure rouge, même animation
+ *   off     -> bordure grise statique
+ * Les états animés remplacent la bordure par un anneau en dégradé conique.
+ * La vitesse de rotation est --state-duration (plus court = plus rapide).
  */
 @property --state-angle {
   syntax: '<angle>';
@@ -297,7 +431,7 @@ body {
 }
 
 .widget[data-state='notification'] {
-  --state-border: #b66cff;
+  --state-border: #7c3aed;
 }
 
 .widget[data-state='off'] {
@@ -325,10 +459,10 @@ body {
     background: conic-gradient(
       from var(--state-angle),
       var(--state-border) 0deg,
-      #fff 12deg,
+      rgb(27 39 51 / 55%) 12deg,
       var(--state-border) 25deg,
       var(--state-border) 180deg,
-      #fff 192deg,
+      rgb(27 39 51 / 55%) 192deg,
       var(--state-border) 205deg
     );
     -webkit-mask:
@@ -350,14 +484,6 @@ body {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .widget[data-state='ok']::after,
-  .widget[data-state='alert']::after,
-  .widget[data-state='notification']::after {
-    animation: none;
-  }
-}
-
 .notification-overlays {
   position: fixed;
   z-index: 1000;
@@ -375,12 +501,16 @@ body {
   display: grid;
   gap: 6px;
   width: 100%;
-  color: inherit;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  color: var(--text);
   font: inherit;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
-  background: rgb(13 22 30 / 95%);
+  background: var(--surface);
 }
 
 .notification-overlay strong {
@@ -416,6 +546,7 @@ body {
 
 .status-grid .widget [data-thermor-heating] {
   color: var(--state-alert);
+  font-weight: 600;
 }
 
 .weather {
@@ -455,7 +586,7 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 7px 0;
-  border-bottom: 1px solid rgb(255 255 255 / 10%);
+  border-bottom: 1px solid var(--border);
 }
 
 .fuel-row strong {
@@ -467,15 +598,15 @@ body {
   align-items: baseline;
   gap: 8px;
   padding: 3px 0;
-  border-bottom: 1px solid rgb(255 255 255 / 10%);
+  border-bottom: 1px solid var(--border);
 }
 
 .heating-row:last-child {
   border-bottom: none;
 }
 
-/* Room rows stay compact: without this the status-grid strong size
- * (up to 36px) makes three rooms overflow the widget. */
+/* Lignes de pièces compactes : sinon la taille du strong de la grille
+ * (jusqu'à 36px) ferait déborder trois pièces du widget. */
 .status-grid [data-widget='heating'] strong {
   font-size: clamp(15px, 1.6vw, 21px);
 }
@@ -506,6 +637,7 @@ body {
 .heating-row .heating-active {
   color: var(--state-alert);
   font-size: clamp(12px, 1.1vw, 14px);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -518,12 +650,12 @@ body {
 .widget a {
   display: block;
   padding: 7px 0;
-  color: #d7eee8;
-  text-decoration-color: #709b90;
+  color: var(--accent-cool);
+  text-decoration-color: rgb(15 118 110 / 40%);
 }
 
-/* News carousel: all slides share the same grid cell so the widget keeps a
- * stable height while only the active one is visible and clickable. */
+/* Carrousel d'actualités : toutes les diapositives partagent la même cellule
+ * de grille pour que le widget garde une hauteur stable. */
 .news-carousel {
   display: grid;
   min-height: 3.2em;
@@ -550,31 +682,45 @@ body {
 }
 
 .news-dot {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgb(255 255 255 / 25%);
+  background: rgb(27 39 51 / 20%);
   cursor: pointer;
 }
 
 .news-dot.active {
-  background: var(--accent-cool);
+  background: var(--accent);
 }
 
+/* Bannière d'erreur injectée dans un widget par dashboard.js. */
 .widget-error {
   display: block;
-  padding-top: 6px;
-  color: #ffd08a;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: #fff7ed;
+  border: 1px solid rgb(217 119 6 / 40%);
+  color: #9a3412;
   font-size: 14px;
 }
 
-button:focus-visible,
-a:focus-visible,
-input:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
+/* ------------------------------ Dialogues ------------------------------ */
+
+dialog {
+  width: min(720px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+dialog::backdrop {
+  background: rgb(27 39 51 / 45%);
 }
 
 .timer-presets {
@@ -586,23 +732,70 @@ input:focus-visible {
 .timer-presets button,
 #timer-form menu button {
   min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
 }
 
-dialog {
-  width: min(720px, calc(100% - 32px));
-  border: 1px solid var(--panel-border);
-  border-radius: 16px;
-  background: var(--panel);
-  color: #f4f0e9;
+.timer-presets button:hover,
+#timer-form menu button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-dialog::backdrop {
-  background: rgb(0 0 0 / 75%);
+#timer-form {
+  display: grid;
+  gap: 16px;
+}
+
+#timer-form h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+#timer-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#timer-form input[type='number'] {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 16px;
+}
+
+#timer-form menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+#timer-start {
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+#timer-start:hover {
+  background: var(--accent-strong);
+  color: var(--on-accent);
 }
 
 .weather-dialog {
   max-width: 900px;
-  max-height: min(760px, calc(100vh - 32px));
+  max-height: min(760px, calc(100dvh - 32px));
   padding: 0;
   overflow: hidden;
 }
@@ -618,24 +811,30 @@ dialog::backdrop {
   justify-content: space-between;
   gap: 16px;
   padding: 12px 18px;
-  border-bottom: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--border);
 }
 
 .weather-dialog-header h2 {
   margin: 0;
-  color: var(--accent);
+  color: var(--text);
   font-size: 19px;
 }
 
-.weather-dialog-header button {
-  min-height: 42px;
+.weather-dialog-header button,
+.news-dialog-header button {
+  min-height: 44px;
   padding: 0 16px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #20170d;
+  color: var(--on-accent);
   cursor: pointer;
   font-weight: 700;
+}
+
+.weather-dialog-header button:hover,
+.news-dialog-header button:hover {
+  background: var(--accent-strong);
 }
 
 .weather-forecast {
@@ -649,7 +848,7 @@ dialog::backdrop {
   align-items: center;
   gap: 12px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--border);
 }
 
 .weather-day img {
@@ -679,7 +878,7 @@ dialog::backdrop {
 .news-dialog {
   display: none;
   width: min(1120px, calc(100vw - 32px));
-  height: min(700px, calc(100vh - 32px));
+  height: min(700px, calc(100dvh - 32px));
   max-width: 1120px;
   padding: 0;
   overflow: hidden;
@@ -696,13 +895,13 @@ dialog::backdrop {
   justify-content: space-between;
   gap: 16px;
   padding: 12px 18px;
-  border-bottom: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--border);
 }
 
 .news-dialog-header h2 {
   margin: 0;
   overflow: hidden;
-  color: var(--accent);
+  color: var(--text);
   font-size: 19px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -710,17 +909,6 @@ dialog::backdrop {
 
 .news-dialog-header form {
   flex: 0 0 auto;
-}
-
-.news-dialog-header button {
-  min-height: 42px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #20170d;
-  cursor: pointer;
-  font-weight: 700;
 }
 
 .news-dialog iframe {
@@ -737,28 +925,17 @@ dialog::backdrop {
   font-size: 14px;
 }
 
-.news-dialog-fallback a {
-  color: #d7eee8;
-}
-
-#timer-form {
-  display: grid;
-  gap: 16px;
-}
-
-#timer-form menu {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
+/* ------------------------------ Slideshow ------------------------------ */
 
 .slideshow-page {
   position: relative;
   width: min(1280px, 100vw, 160vh);
   height: min(800px, 100vh, 62.5vw);
+  max-width: 100vw;
+  max-height: 100dvh;
   aspect-ratio: 8 / 5;
   overflow: hidden;
-  background: #101820;
+  background: #dfe5ec;
 }
 
 .slideshow-target {
@@ -780,14 +957,15 @@ dialog::backdrop {
   z-index: 2;
   min-width: 260px;
   padding: 18px;
-  border: 1px solid rgb(255 255 255 / 24%);
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: rgb(16 24 32 / 78%);
-  color: #fff;
+  background: rgb(255 255 255 / 88%);
+  color: var(--text);
   text-align: center;
   text-decoration: none;
   touch-action: none;
   cursor: grab;
+  box-shadow: var(--shadow);
 }
 
 .slideshow-clock strong {
@@ -797,64 +975,12 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 700px), (orientation: portrait) {
-  .tablet-page {
-    grid-template-rows: auto auto auto auto;
-    overflow: auto;
-  }
-
-  .tablet-page .status-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .tablet-page .status-grid [data-widget='weather'],
-  .tablet-page .status-grid [data-widget='solar'],
-  .tablet-page .status-grid [data-widget='thermor'],
-  .tablet-page .status-grid [data-widget='water-quality'] {
-    grid-column: auto;
-  }
-
-  .tablet-page .status-grid [data-widget='heating'],
-  .tablet-page .status-grid [data-widget='air-quality'] {
-    grid-column: 1 / -1;
-  }
-
-  .fuel-news {
-    grid-template-columns: 1fr;
-  }
-
-  .timer {
-    min-width: 0;
-    flex: 1;
-  }
-
-  .weather {
-    flex-wrap: wrap;
-  }
-
-  .weather-day {
-    grid-template-columns: minmax(110px, 1fr) 52px minmax(100px, 1fr);
-    gap: 8px;
-  }
-
-  .weather-day img {
-    width: 48px;
-    height: 48px;
-  }
-
-  .weather-day > p:last-child {
-    grid-column: 1 / -1;
-  }
-}
-
-.camera-toggle[data-camera-state="on"] {
-  border-color: var(--accent);
-}
+/* ------------------------------ Caméra ------------------------------ */
 
 .camera-page {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  /* dvh follows the mobile browser toolbar so the bottom bar stays visible without scrolling. */
+  /* dvh suit la barre d'outils mobile pour garder la barre du bas visible. */
   height: 100vh;
   height: 100dvh;
   width: 100vw;
@@ -862,7 +988,7 @@ dialog::backdrop {
   background: #000;
 }
 
-/* The dev profiler toolbar would break the fullscreen camera layout. */
+/* La barre de profiling dev casserait la mise en page plein écran. */
 .camera-page ~ .sf-toolbar,
 .camera-page ~ .sf-toolbar-clearer {
   display: none;
@@ -874,7 +1000,8 @@ dialog::backdrop {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 18px;
-  background: var(--panel);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
 .camera-header a {
@@ -900,7 +1027,8 @@ dialog::backdrop {
   align-items: center;
   gap: 12px;
   padding: 10px 18px;
-  background: var(--panel);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 .camera-list-title {
@@ -922,7 +1050,7 @@ dialog::backdrop {
   padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: transparent;
+  background: var(--surface-2);
   color: var(--muted);
   font: inherit;
   font-size: 14px;
@@ -940,99 +1068,14 @@ dialog::backdrop {
   cursor: not-allowed;
 }
 
-
-/* ------------------------------- Status page ------------------------------ */
-
-.status-page {
-  display: grid;
-  gap: 20px;
-  width: min(900px, 100%);
-  margin: 0 auto;
-  padding: 24px;
-}
-
-.status-header {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-}
-
-.status-header h1 {
-  flex: 1;
-  margin: 0;
-  font-size: 22px;
-}
-
-.status-header [data-status-refreshed] {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.status-return {
-  color: var(--accent-cool);
-  text-decoration: none;
-  font-size: 14px;
-}
-
-.status-return:hover {
-  text-decoration: underline;
-}
-
-.status-section-title {
-  margin: 4px 0 0;
-  font-size: 16px;
-  color: var(--muted);
-}
-
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-
-[data-status-card] {
-  display: grid;
-  gap: 6px;
-  padding: 16px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--panel);
-}
-
-[data-status-card] h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--muted);
-}
-
-[data-status-card] .status-detail {
-  color: var(--muted);
-  font-size: 12px;
-  min-height: 1em;
-}
-
-[data-status-card][data-status-state='ok'] [data-status-value]::before {
-  content: '● ';
-  color: #4caf50;
-}
-
-[data-status-card][data-status-state='stale'] [data-status-value]::before {
-  content: '● ';
-  color: #e06c5a;
-}
-
-[data-status-card][data-status-state='stale'] {
-  border-color: #8a4438;
-}
-
-/* Camera node (/camera-node): old Android phones dedicated to publishing
-   their camera; only the sharing status is shown, never a preview. */
+/* Camera node (/camera-node) : vieux téléphones Android dédiés à la
+ * publication de leur caméra ; seul le statut est affiché. */
 .camera-node-page {
   display: grid;
   place-content: center;
   gap: 24px;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: 24px;
 }
 
@@ -1041,9 +1084,10 @@ dialog::backdrop {
   gap: 32px;
   justify-items: center;
   padding: 40px 56px;
-  border: 1px solid var(--panel-border);
-  border-radius: 16px;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .camera-node-item {
@@ -1067,12 +1111,12 @@ dialog::backdrop {
 
 .camera-node-item strong[data-camera-state='on'],
 .camera-node-item strong[data-ws-state='on'] {
-  color: #4caf50;
+  color: var(--state-go);
 }
 
 .camera-node-item strong[data-camera-state='ko'],
 .camera-node-item strong[data-ws-state='off'] {
-  color: #e06c5a;
+  color: var(--state-alert);
 }
 
 .camera-node-name {
@@ -1082,7 +1126,235 @@ dialog::backdrop {
   text-align: center;
 }
 
-/* --------------------- Tablet background settings page --------------------- */
+/* ------------------------------- Page statut ------------------------------ */
+
+.status-page {
+  display: grid;
+  gap: 20px;
+  width: min(900px, 100%);
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.status-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px 16px;
+}
+
+.status-header h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 22px;
+}
+
+.status-header [data-status-refreshed] {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.status-return {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-cool);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.status-return:hover {
+  border-color: var(--accent-cool);
+  text-decoration: none;
+}
+
+.status-section-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+[data-status-card] {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+[data-status-card] h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+[data-status-card] strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-status-card] .status-detail {
+  color: var(--muted);
+  font-size: 12px;
+  min-height: 1em;
+}
+
+[data-status-card][data-status-state='ok'] [data-status-value]::before {
+  content: '● ';
+  color: var(--state-go);
+}
+
+[data-status-card][data-status-state='stale'] [data-status-value]::before {
+  content: '● ';
+  color: var(--state-alert);
+}
+
+[data-status-card][data-status-state='stale'] {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.status-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.status-range-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.status-range-tabs button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.status-range-tabs button.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.status-history-card,
+.status-docker-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow-x: auto;
+}
+
+.status-history-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.status-history-summary strong {
+  color: var(--text);
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.history-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.history-axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.history-area {
+  fill: rgb(37 99 235 / 12%);
+}
+
+.history-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.docker-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.docker-stats-table th,
+.docker-stats-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.docker-stats-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.docker-stats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.docker-state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.docker-state.is-running {
+  background: var(--ok-bg);
+  color: var(--state-go);
+}
+
+.docker-state.is-stopped {
+  background: var(--danger-bg);
+  color: var(--state-alert);
+}
+
+/* --------------------- Fond de tablette et écrans proches --------------------- */
 
 .tablet-background-page {
   display: grid;
@@ -1095,22 +1367,24 @@ dialog::backdrop {
 .background-error {
   margin: 0;
   padding: 12px 16px;
-  border: 1px solid #8a4438;
-  border-radius: 10px;
-  background: #3a2420;
-  color: #f4b6a8;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: #b91c1c;
 }
 
 .background-current {
   display: grid;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .notification-detail-message {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1119,14 +1393,17 @@ dialog::backdrop {
 .background-form h2 {
   margin: 0;
   font-size: 14px;
-  font-weight: 400;
+  font-weight: 600;
   color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .background-current img {
   max-width: 100%;
   max-height: 320px;
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .background-current .background-url {
@@ -1140,9 +1417,10 @@ dialog::backdrop {
   display: grid;
   gap: 14px;
   padding: 16px;
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .background-form label {
@@ -1150,6 +1428,7 @@ dialog::backdrop {
   gap: 6px;
   color: var(--muted);
   font-size: 14px;
+  font-weight: 600;
 }
 
 .background-form input[type='url'],
@@ -1157,10 +1436,10 @@ dialog::backdrop {
 .background-form input[type='file'] {
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
-  background: #17232d;
-  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
   font-size: 16px;
 }
 
@@ -1172,10 +1451,10 @@ dialog::backdrop {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
-  background: #17232d;
-  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
   font-size: 16px;
 }
 
@@ -1183,11 +1462,25 @@ dialog::backdrop {
 .reminder-form [data-guided] {
   display: grid;
   gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.reminder-form fieldset legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .reminder-form fieldset label {
   display: flex;
   align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 400;
 }
 
 .reminder-form [hidden] {
@@ -1205,23 +1498,82 @@ dialog::backdrop {
   min-height: 48px;
   padding: 0 20px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #20170d;
+  color: var(--on-accent);
   cursor: pointer;
   font-size: 16px;
   font-weight: 700;
 }
 
+.background-form button:hover,
+.background-clear-form button:hover {
+  background: var(--accent-strong);
+}
+
+.background-clear-form {
+  margin: 0;
+}
+
 .background-clear-form button {
-  background: transparent;
-  border: 1px solid var(--panel-border);
-  color: var(--muted);
-  font-weight: 400;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: #b91c1c;
+  font-weight: 600;
   justify-self: start;
 }
 
-/* Water-heater admin screen */
+.background-clear-form button:hover {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.trusted-devices-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trusted-device-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.trusted-device-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.trusted-device-meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.trusted-device-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.status-detail {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Écran chauffe-eau admin */
 
 .water-heater-page {
   display: grid;
@@ -1234,6 +1586,7 @@ dialog::backdrop {
 
 .water-heater-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -1250,14 +1603,12 @@ dialog::backdrop {
 
 .water-heater-page .widget {
   padding: 16px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--panel);
 }
 
 .water-heater-page .widget h2 {
   margin: 0 0 12px;
   font-size: 18px;
+  color: var(--text);
 }
 
 .thermor-facts {
@@ -1287,18 +1638,18 @@ dialog::backdrop {
 .thermor-result {
   margin: 0 0 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
 }
 
 .thermor-result[data-thermor-result-state='error'] {
-  background: #4b2326;
-  color: #f6c9cd;
+  background: var(--danger-bg);
+  color: #b91c1c;
 }
 
 .thermor-result[data-thermor-result-state='success'] {
-  background: #1f3a33;
-  color: #bfe8db;
+  background: var(--ok-bg);
+  color: #166534;
 }
 
 .water-heater-actions {
@@ -1325,10 +1676,10 @@ dialog::backdrop {
 .action-bar select {
   min-height: 40px;
   padding: 6px 10px;
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
-  background: #17232d;
-  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
   font-size: 15px;
 }
 
@@ -1337,9 +1688,9 @@ dialog::backdrop {
   padding: 0 16px;
   margin-left: auto;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #20170d;
+  color: var(--on-accent);
   cursor: pointer;
   font-size: 15px;
   font-weight: 700;
@@ -1359,14 +1710,14 @@ dialog::backdrop {
 .thermor-table th,
 .thermor-table td {
   padding: 6px 8px;
-  border-bottom: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--border);
   text-align: left;
 }
 
 .thermor-table th {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 600;
 }
 
 .schedule-day {
@@ -1374,8 +1725,8 @@ dialog::backdrop {
   gap: 8px;
   margin: 0 0 12px;
   padding: 10px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .schedule-day legend {
@@ -1398,10 +1749,10 @@ dialog::backdrop {
 .schedule-period input[type='time'] {
   min-height: 38px;
   padding: 4px 8px;
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #17232d;
-  color: inherit;
+  background: var(--surface-2);
+  color: var(--text);
   font-size: 15px;
 }
 
@@ -1409,9 +1760,9 @@ dialog::backdrop {
 .schedule-day [data-add-period] {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: transparent;
+  background: var(--surface-2);
   color: var(--muted);
   cursor: pointer;
   font-size: 14px;
@@ -1425,9 +1776,9 @@ form[data-thermor-schedule] > button[type='submit'] {
   min-height: 44px;
   padding: 0 20px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #20170d;
+  color: var(--on-accent);
   cursor: pointer;
   font-size: 15px;
   font-weight: 700;
@@ -1438,164 +1789,112 @@ form[data-thermor-schedule] > button[type='submit']:disabled {
   cursor: wait;
 }
 
-.trusted-devices-list {
-  display: grid;
-  gap: 12px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* ------------------------------ Responsive ------------------------------ */
+
+/* Petit écran ou portrait : la tablette passe en flux vertical, une ou deux
+ * colonnes, sans hauteur fixe ni écrêtage — la page défile verticalement et
+ * aucun contenu ne déborde horizontalement. */
+@media (max-width: 900px), (orientation: portrait) {
+  .tablet-page {
+    grid-template-rows: none;
+    grid-auto-rows: auto;
+    width: 100%;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    aspect-ratio: auto;
+    overflow: visible;
+    padding: 16px;
+  }
+
+  .tablet-clock {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tablet-nav {
+    position: static;
+    transform: none;
+  }
+
+  .tablet-page .status-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .tablet-page .status-grid [data-widget='weather'],
+  .tablet-page .status-grid [data-widget='solar'],
+  .tablet-page .status-grid [data-widget='thermor'],
+  .tablet-page .status-grid [data-widget='water-quality'] {
+    grid-column: auto;
+  }
+
+  .tablet-page .status-grid [data-widget='heating'],
+  .tablet-page .status-grid [data-widget='air-quality'] {
+    grid-column: 1 / -1;
+    overflow: visible;
+  }
+
+  .tablet-page .status-grid [data-widget='heating'] [data-heating-rooms] {
+    overflow: visible;
+  }
+
+  .fuel-news {
+    grid-template-columns: 1fr;
+  }
+
+  .timers {
+    flex-wrap: wrap;
+  }
+
+  .timer {
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+
+  .weather {
+    flex-wrap: wrap;
+  }
+
+  .weather-day {
+    grid-template-columns: minmax(110px, 1fr) 52px minmax(100px, 1fr);
+    gap: 8px;
+  }
+
+  .weather-day img {
+    width: 48px;
+    height: 48px;
+  }
+
+  .weather-day > p:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .slideshow-page {
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    aspect-ratio: auto;
+  }
 }
 
-.trusted-device-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--panel-border);
+@media (max-width: 480px) {
+  .tablet-page .status-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .timer-presets {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
-.trusted-device-item:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
+@media (prefers-reduced-motion: reduce) {
+  .widget[data-state='ok']::after,
+  .widget[data-state='alert']::after,
+  .widget[data-state='notification']::after {
+    animation: none;
+  }
 
-.trusted-device-meta {
-  display: grid;
-  gap: 4px;
-}
-
-.trusted-device-badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #20170d;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.status-section-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 4px;
-}
-
-.status-range-tabs {
-  display: flex;
-  gap: 8px;
-}
-
-.status-range-tabs button {
-  padding: 6px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.status-range-tabs button.is-active {
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.status-history-card,
-.status-docker-card {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--panel);
-  overflow-x: auto;
-}
-
-.status-history-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.status-history-summary strong {
-  color: var(--text);
-}
-
-.history-svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.history-grid {
-  stroke: var(--panel-border);
-  stroke-width: 1;
-}
-
-.history-axis {
-  fill: var(--muted);
-  font-size: 11px;
-}
-
-.history-area {
-  fill: rgba(242, 179, 99, 0.16);
-}
-
-.history-line {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.docker-stats-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-
-.docker-stats-table th,
-.docker-stats-table td {
-  padding: 8px 10px;
-  text-align: left;
-  border-bottom: 1px solid var(--panel-border);
-  white-space: nowrap;
-}
-
-.docker-stats-table th {
-  color: var(--muted);
-  font-weight: 400;
-  font-size: 13px;
-}
-
-.docker-stats-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.docker-state {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.docker-state.is-running {
-  background: rgba(126, 207, 146, 0.15);
-  color: #7ecf92;
-}
-
-.docker-state.is-stopped {
-  background: rgba(242, 139, 130, 0.15);
-  color: #f28b82;
+  .news-carousel > a {
+    transition: none;
+  }
 }

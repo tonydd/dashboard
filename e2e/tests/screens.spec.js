@@ -16,6 +16,9 @@ const screens = [
   { path: '/status', selector: 'main.status-page', content: 'Statut des services' },
   { path: '/trusted-devices', selector: 'main.tablet-background-page', content: 'Appareils de confiance' },
   { path: '/tablet-background', selector: 'main.tablet-background-page', content: 'Image de fond de la tablette' },
+  { path: '/ornithorynque', selector: 'main.admin-page', content: 'Administration' },
+  { path: '/heating', selector: 'main.heating-page', content: 'Chauffage' },
+  { path: '/notifications', selector: 'main.tablet-background-page', content: 'Notifications' },
 ];
 
 for (const screen of screens) {
@@ -137,6 +140,40 @@ test('tablet news carousel shows the three latest items one at a time', async ({
   await widget.locator('.news-carousel a.active').click();
   await expect(page.locator('#news-dialog')).toBeVisible();
 });
+
+test('tablet displays every expected widget and control', async ({ page }) => {
+  await page.goto('/tablet');
+
+  for (const name of ['weather', 'solar', 'thermor', 'heating', 'water-quality', 'air-quality', 'fuel', 'waste', 'trains', 'news']) {
+    await expect(page.locator(`[data-widget="${name}"]`)).toBeVisible();
+  }
+  await expect(page.locator('[data-timer="stove"]')).toBeVisible();
+  await expect(page.locator('[data-timer="oven"]')).toBeVisible();
+  await expect(page.locator('[data-camera-toggle]')).toBeVisible();
+  await expect(page.locator('[data-clock-time]')).not.toBeEmpty();
+});
+
+const overflowScreens = ['/tablet', '/slideshow', '/status', '/ornithorynque', '/tablet-background', '/trusted-devices', '/notifications'];
+const overflowViewports = [
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+  { width: 1920, height: 1080 },
+];
+
+for (const viewport of overflowViewports) {
+  test(`no horizontal overflow at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    for (const path of overflowScreens) {
+      await page.goto(path);
+      const overflow = await page.evaluate(() => {
+        const doc = document.documentElement;
+        return Math.max(doc.scrollWidth, document.body.scrollWidth) - doc.clientWidth;
+      });
+      expect(overflow, `${path} déborde horizontalement de ${overflow}px`).toBeLessThanOrEqual(0);
+    }
+  });
+}
 
 test('status data and history range load from the authenticated APIs', async ({ page }) => {
   const statusResponse = page.waitForResponse((response) => response.url().endsWith('/api/status'));

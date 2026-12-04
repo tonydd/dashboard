@@ -11,6 +11,10 @@
       <div class="clock-date" data-clock-date></div>
       <div class="clock-time" data-clock-time></div>
     </a>
+    <nav class="tablet-nav" aria-label="Actions rapides">
+      <a href="{{ path('dashboard_camera') }}">Caméra</a>
+      <a href="{{ path('dashboard_status') }}">Statut</a>
+    </nav>
   </header>
 
   <section class="timers" aria-label="Minuteries">
@@ -105,7 +109,7 @@
     </article>
   </section>
 
-  <section class="fuel-news">
+  <section class="fuel-news" aria-label="Informations du quotidien">
     <article class="widget" data-widget="fuel">
       <h2>{{ fuelStationName|default('Carburants') }}</h2>
       {% if fuel is iterable %}
