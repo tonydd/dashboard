@@ -42,6 +42,13 @@ final readonly class ChatResearchService
     /** Moteurs SearXNG prioritaires par défaut (Wikipédia, Reddit) si aucune préférence enregistrée. */
     private const DEFAULT_PRIORITY_ENGINES = ['wikipedia', 'reddit'];
 
+    /**
+     * max_tokens appliqués par le middleware selon le niveau (LEVEL_PARAMS du
+     * research-middleware) : gardés ici pour l'estimation de progression/ETA
+     * du flux, qui a besoin de la borne de génération.
+     */
+    private const LEVEL_MAX_TOKENS = ['fast' => 350, 'standard' => 700, 'deep' => 3000];
+
     private const PLAN_SYSTEM_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
 de la forme {"queries": ["requête 1", "requête 2"]}, contenant entre 1 et 5 requêtes courtes, précises
@@ -93,15 +100,68 @@ PROMPT;
 
         return [
             'content' => $content,
-            'sources' => array_map(
-                static fn (array $source): array => [
-                    'id' => $source['id'],
-                    'title' => $source['title'],
-                    'url' => $source['url'],
-                ],
-                $sources,
-            ),
+            'sources' => $this->publicSources($sources),
         ];
+    }
+
+    /**
+     * Variante streamée de run() : émet les étapes du pipeline via $emit pour
+     * alimenter un flux SSE côté client :
+     *   - ('stage', ['stage' => 'planning'|'search'|'synthesis', 'message' => string, 'progress' => int])
+     *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
+     *
+     * @param callable(string, array<string, mixed>): void $emit
+     * @return array{content: string, sources: array<int, array{id: int, title: string, url: string}>}
+     */
+    public function runWithEvents(ChatMessage $assistantMessage, callable $emit): array
+    {
+        $conversation = $assistantMessage->getConversation();
+        $level = $assistantMessage->getLevel();
+        $question = $this->lastUserQuestion($conversation);
+
+        $emit('stage', [
+            'stage' => 'planning',
+            'message' => $level === ChatMessageLevel::Fast
+                ? 'Préparation de la recherche…'
+                : 'Planification des requêtes de recherche…',
+            'progress' => 5,
+        ]);
+        $queries = $this->planQueries($question, $level);
+
+        $emit('stage', [
+            'stage' => 'search',
+            'message' => sprintf('Recherche web (%d requête(s))…', max(1, count($queries))),
+            'progress' => 18,
+        ]);
+        $sources = $this->searchWeb($queries, $level);
+
+        $emit('stage', [
+            'stage' => 'synthesis',
+            'message' => 'Analyse des sources et génération de la réponse…',
+            'progress' => ChatStreamProgress::BASE_PROGRESS,
+        ]);
+        $content = $this->synthesizeStream($question, $queries, $sources, $conversation, $level, $emit);
+
+        return [
+            'content' => $content,
+            'sources' => $this->publicSources($sources),
+        ];
+    }
+
+    /**
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @return array<int, array{id: int, title: string, url: string}>
+     */
+    private function publicSources(array $sources): array
+    {
+        return array_map(
+            static fn (array $source): array => [
+                'id' => $source['id'],
+                'title' => $source['title'],
+                'url' => $source['url'],
+            ],
+            $sources,
+        );
     }
 
     private function lastUserQuestion(ChatConversation $conversation): string
@@ -208,6 +268,48 @@ PROMPT;
      */
     private function synthesize(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): string
     {
+        return $this->middlewareClient->chat(
+            $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level),
+            2000,
+            0.3,
+            $level->value,
+        );
+    }
+
+    /**
+     * Version streamée de synthesize() : émet chaque morceau de la réponse via
+     * $emit('token', …) avec une progression et un ETA indicatifs.
+     *
+     * @param array<int, string> $queries
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @param callable(string, array<string, mixed>): void $emit
+     */
+    private function synthesizeStream(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, callable $emit): string
+    {
+        $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level);
+        $maxTokens = self::LEVEL_MAX_TOKENS[$level->value] ?? 700;
+        $parts = [];
+        $startedAt = microtime(true);
+        foreach ($this->middlewareClient->chatStream($messages, 2000, 0.3, $level->value) as $event) {
+            if (($event['type'] ?? null) !== 'token') {
+                continue;
+            }
+            $parts[] = $event['content'];
+            $text = implode('', $parts);
+            $stats = ChatStreamProgress::compute(mb_strlen($text), $maxTokens, $startedAt);
+            $emit('token', ['text' => $event['content'], ...$stats]);
+        }
+
+        return implode('', $parts);
+    }
+
+    /**
+     * @param array<int, string> $queries
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @return array<int, array{role: string, content: string}>
+     */
+    private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): array
+    {
         $sourceBlocks = [];
         foreach ($sources as $source) {
             $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
@@ -232,14 +334,9 @@ PROMPT;
             .($historyLines === [] ? '' : "HISTORIQUE DE LA CONVERSATION :\n".implode("\n", $historyLines)."\n\n")
             .$lengthRule." Cite les sources utiles entre crochets.";
 
-        return $this->middlewareClient->chat(
-            [
-                ['role' => 'system', 'content' => self::SYNTHESIS_SYSTEM_PROMPT],
-                ['role' => 'user', 'content' => $user],
-            ],
-            2000,
-            0.3,
-            $level->value,
-        );
+        return [
+            ['role' => 'system', 'content' => self::SYNTHESIS_SYSTEM_PROMPT],
+            ['role' => 'user', 'content' => $user],
+        ];
     }
 }

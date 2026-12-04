@@ -153,4 +153,64 @@ final class ChatMiddlewareClientTest extends TestCase
         }
         self::assertArrayNotHasKey('engines', $seen[0]);
     }
+
+    public function testChatStreamParsesSseChunksIntoTokenEvents(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                self::assertSame('POST', $method);
+                self::assertSame('http://127.0.0.1:8090/v1/chat/completions', $url);
+                $body = json_decode((string) $options['body'], true);
+                self::assertTrue($body['stream'], 'Le flux doit demander stream:true.');
+                self::assertSame('deep', $body['level']);
+
+                // Réponse SSE découpée en plusieurs chunks (comme llama.cpp).
+                return new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Bon\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"jour\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+            }),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+
+        $events = iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']], 2000, 0.3, 'deep'), false);
+        self::assertSame([
+            ['type' => 'token', 'content' => 'Bon'],
+            ['type' => 'token', 'content' => 'jour'],
+            ['type' => 'finish', 'finish_reason' => 'stop'],
+            ['type' => 'finish', 'finish_reason' => 'stop'], // [DONE]
+        ], $events);
+    }
+
+    public function testChatStream409RaisesBusyException(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse('{"detail":"locked"}', ['http_code' => 409])),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+        try {
+            iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]));
+            self::fail('Exception attendue.');
+        } catch (ChatMiddlewareException $e) {
+            self::assertSame(ChatMiddlewareException::REASON_BUSY, $e->reason);
+        }
+    }
+
+    public function testChatStreamIgnoresMalformedFrames(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse([
+                "data: pas du json\n\n",
+                "event: message\ndata: {\"choices\":[]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+            ])),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+        $events = iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]), false);
+        self::assertSame([['type' => 'token', 'content' => 'ok']], $events);
+    }
 }

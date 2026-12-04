@@ -148,6 +148,149 @@
     return { archived: Boolean(archived) };
   }
 
+  /* ---------- Rendu markdown (réponses LLM) ---------- */
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  /** Markdown inline sur un texte déjà échappé : code, gras, italique, liens. */
+  function inlineMarkdown(value) {
+    let text = escapeHtml(value);
+    text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
+    text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    text = text.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
+    text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      const safeUrl = escapeHtml(url);
+      return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
+    return text;
+  }
+
+  /**
+   * Rendu markdown minimal et sûr (tout est échappé avant injection de HTML) :
+   * titres # à ###, listes, blocs de code ```, gras/italique/code/liens inline,
+   * paragraphes et hr. Utilisé pour les réponses assistant, y compris pendant
+   * le streaming (ré-appliqué à chaque token sur le texte brut accumulé).
+   */
+  function renderMarkdown(markdown) {
+    const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
+    const html = [];
+    let paragraph = [];
+    let listType = null;
+    let inCode = false;
+    let codeLines = [];
+    function flushParagraph() {
+      if (paragraph.length) {
+        html.push('<p>' + paragraph.map(inlineMarkdown).join('<br>') + '</p>');
+        paragraph = [];
+      }
+    }
+    function closeList() {
+      if (listType) {
+        html.push(`</${listType}>`);
+        listType = null;
+      }
+    }
+    for (const line of lines) {
+      if (line.trim().startsWith('```')) {
+        flushParagraph();
+        closeList();
+        if (inCode) {
+          html.push('<pre><code>' + escapeHtml(codeLines.join('\n')) + '</code></pre>');
+          codeLines = [];
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeLines.push(line);
+        continue;
+      }
+      const heading = line.match(/^(#{1,3})\s+(.+)$/);
+      const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+      const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+      if (!line.trim()) {
+        flushParagraph();
+        closeList();
+        continue;
+      }
+      if (heading) {
+        flushParagraph();
+        closeList();
+        const level = heading[1].length;
+        html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+      } else if (/^---+\s*$/.test(line)) {
+        flushParagraph();
+        closeList();
+        html.push('<hr>');
+      } else if (bullet || numbered) {
+        flushParagraph();
+        const wanted = bullet ? 'ul' : 'ol';
+        if (listType !== wanted) {
+          closeList();
+          listType = wanted;
+          html.push(`<${listType}>`);
+        }
+        html.push('<li>' + inlineMarkdown((bullet || numbered)[1]) + '</li>');
+      } else {
+        closeList();
+        paragraph.push(line);
+      }
+    }
+    flushParagraph();
+    closeList();
+    if (inCode) html.push('<pre><code>' + escapeHtml(codeLines.join('\n')) + '</code></pre>');
+    return html.join('\n');
+  }
+
+  /* ---------- Flux SSE (stream de la réponse) ---------- */
+
+  /**
+   * Découpe un buffer SSE en frames complètes (séparées par une ligne vide).
+   * Retourne { frames: [{ event, data }], rest } : `rest` est le morceau
+   * incomplet à concaténer au prochain chunk. Les data non-JSON sont ignorées.
+   */
+  function parseSseBuffer(buffer) {
+    const frames = [];
+    let rest = String(buffer == null ? '' : buffer);
+    let idx;
+    while ((idx = rest.indexOf('\n\n')) !== -1) {
+      const raw = rest.slice(0, idx);
+      rest = rest.slice(idx + 2);
+      const eventMatch = raw.match(/^event:\s*(.+)$/m);
+      const dataMatch = raw.match(/^data:\s*(.+)$/m);
+      if (!dataMatch) continue;
+      let data;
+      try {
+        data = JSON.parse(dataMatch[1]);
+      } catch (_) {
+        continue;
+      }
+      frames.push({ event: eventMatch ? eventMatch[1].trim() : 'message', data });
+    }
+    return { frames, rest };
+  }
+
+  /** ETA lisible en français : « ~42 s » ou « ~1 min 05 s ». */
+  function formatEta(etaSeconds) {
+    if (etaSeconds === null || etaSeconds === undefined || !Number.isFinite(Number(etaSeconds))) return '';
+    const s = Math.max(0, Math.round(Number(etaSeconds)));
+    if (s < 60) return `~${s} s`;
+    const m = Math.floor(s / 60);
+    const r = String(s % 60).padStart(2, '0');
+    return `~${m} min ${r} s`;
+  }
+
+  /** Libellé de la barre de progression : message + ETA indicative si connue. */
+  function formatProgressLabel(message, progress, etaSeconds) {
+    const eta = formatEta(etaSeconds);
+    const pct = Number.isFinite(Number(progress)) ? ` (${Math.round(Number(progress))} %)` : '';
+    return eta ? `${message}${pct} · ETA indicative : ${eta}` : `${message}${pct}`;
+  }
+
   /**
    * Libellé d'usage cumulé du mode pro (suivi par nos soins, pas un crédit
    * côté Mistral) : « Pro : 12 requêtes, 34 500 tokens utilisés ».
@@ -182,5 +325,11 @@
     filterConversations,
     archiveToggleLabel,
     buildArchivePayload,
+    escapeHtml,
+    inlineMarkdown,
+    renderMarkdown,
+    parseSseBuffer,
+    formatEta,
+    formatProgressLabel,
   };
 });

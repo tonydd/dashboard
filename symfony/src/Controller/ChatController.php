@@ -9,17 +9,20 @@ use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
+use App\Exception\ChatClientDisconnectedException;
 use App\Message\GenerateChatReply;
 use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatConversationService;
 use App\Service\Chat\ChatProUsageService;
+use App\Service\Chat\ChatStreamService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -36,6 +39,7 @@ class ChatController extends AbstractController
         private readonly ChatProUsageService $proUsage,
         private readonly ChatConversationService $conversationService,
         private readonly KeyValueRepository $keyValues,
+        private readonly ChatStreamService $streamService,
     ) {
     }
 
@@ -191,27 +195,14 @@ class ChatController extends AbstractController
         if ($conversation === null) {
             return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
         }
-        $data = $this->decodeBody($request);
-        if ($data === null) {
-            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
-        }
-        $content = (string) ($data['content'] ?? '');
-        $length = mb_strlen($content);
-        if ($length < 1 || $length > 4000) {
-            return $this->json(['error' => 'Le contenu doit faire entre 1 et 4000 caractères.'], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-        $mode = (string) ($data['mode'] ?? 'local');
-        if (!in_array($mode, self::MODES, true)) {
-            return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-        // Niveau de génération local (fast|standard|deep) ; sans effet en mode pro.
-        $level = ChatMessageLevel::tryFrom((string) ($data['level'] ?? ChatMessageLevel::Standard->value));
-        if ($level === null) {
-            return $this->json(['error' => 'Niveau invalide (fast|standard|deep).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        $parsed = $this->parseMessagePayload($request);
+        if ($parsed instanceof JsonResponse) {
+            return $parsed;
         }
         if ($this->messages->hasRunningAssistantMessage($user)) {
             return $this->json(['error' => 'Une réponse est déjà en cours de génération.'], Response::HTTP_CONFLICT);
         }
+        ['content' => $content, 'mode' => $mode, 'level' => $level] = $parsed;
 
         $userMessage = (new ChatMessage())
             ->setConversation($conversation)
@@ -242,6 +233,116 @@ class ChatController extends AbstractController
             'messageId' => $assistantMessage->getId(),
             'status' => $assistantMessage->getStatus()->value,
         ], Response::HTTP_ACCEPTED);
+    }
+
+    /**
+     * Variante streamée de postMessage : la génération a lieu dans la requête et
+     * progresse en direct vers le navigateur via SSE (events created/stage/token/
+     * done/error), au lieu du couple 202 + polling. Mêmes contrôles d'entrée.
+     */
+    #[Route('/conversations/{id}/messages/stream', name: 'api_chat_message_stream', requirements: ['id' => '\d+'], methods: ['POST'])]
+    public function postMessageStream(int $id, Request $request): StreamedResponse|JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $parsed = $this->parseMessagePayload($request);
+        if ($parsed instanceof JsonResponse) {
+            return $parsed;
+        }
+        if ($this->messages->hasRunningAssistantMessage($user)) {
+            return $this->json(['error' => 'Une réponse est déjà en cours de génération.'], Response::HTTP_CONFLICT);
+        }
+        ['content' => $content, 'mode' => $mode, 'level' => $level] = $parsed;
+
+        $userMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::User)
+            ->setContent($content)
+            ->setMode($mode)
+            ->setLevel($level)
+            ->setStatus(ChatMessageStatus::Done);
+        $assistantMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::Assistant)
+            ->setContent('')
+            ->setMode($mode)
+            ->setLevel($level)
+            ->setStatus(ChatMessageStatus::Pending);
+        $conversation->touch();
+        $this->em->persist($userMessage);
+        $this->em->persist($assistantMessage);
+        $this->em->flush();
+        $this->messages->clearSummariesForConversation($conversation);
+
+        // Génération inline dans le flux SSE : pas de dispatch Messenger ici.
+        // Libère le verrou de session : le flux dépasse le cycle de requête et
+        // ne doit pas bloquer les autres appels API du même navigateur.
+        $request->getSession()->save();
+
+        $em = $this->em;
+        $streamService = $this->streamService;
+        $assistantId = $assistantMessage->getId();
+
+        return new StreamedResponse(static function () use ($em, $streamService, $assistantId): void {
+            set_time_limit(0);
+            if (function_exists('apache_setenv')) {
+                @apache_setenv('no-gzip', '1');
+            }
+            $emit = static function (string $event, array $payload): void {
+                if (connection_aborted()) {
+                    throw new ChatClientDisconnectedException();
+                }
+                echo 'event: '.$event."\n";
+                echo 'data: '.json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n\n";
+                if (ob_get_level() > 0) {
+                    @ob_flush();
+                }
+                flush();
+            };
+            $message = $em->find(ChatMessage::class, $assistantId);
+            if ($message instanceof ChatMessage) {
+                $streamService->generate($message, $emit);
+            }
+        }, Response::HTTP_OK, [
+            'Content-Type' => 'text/event-stream; charset=utf-8',
+            'Cache-Control' => 'no-cache, no-transform',
+            'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
+    /**
+     * Validation commune à postMessage et postMessageStream.
+     *
+     * @return array{content: string, mode: string, level: ChatMessageLevel}|JsonResponse
+     */
+    private function parseMessagePayload(Request $request): array|JsonResponse
+    {
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $content = (string) ($data['content'] ?? '');
+        $length = mb_strlen($content);
+        if ($length < 1 || $length > 4000) {
+            return $this->json(['error' => 'Le contenu doit faire entre 1 et 4000 caractères.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $mode = (string) ($data['mode'] ?? 'local');
+        if (!in_array($mode, self::MODES, true)) {
+            return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        // Niveau de génération local (fast|standard|deep) ; sans effet en mode pro.
+        $level = ChatMessageLevel::tryFrom((string) ($data['level'] ?? ChatMessageLevel::Standard->value));
+        if ($level === null) {
+            return $this->json(['error' => 'Niveau invalide (fast|standard|deep).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return ['content' => $content, 'mode' => $mode, 'level' => $level];
     }
 
     private function currentUser(): ?DashboardUser

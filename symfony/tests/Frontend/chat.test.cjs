@@ -137,3 +137,68 @@ test('formatQuota libelle l’usage cumulé du mode pro', () => {
   assert.equal(logic.formatQuota(null), '');
   assert.equal(logic.formatQuota({}), 'Pro : 0 requête, 0 tokens utilisés');
 });
+
+test('renderMarkdown produit du HTML sûr à partir de markdown', () => {
+  const html = logic.renderMarkdown('# Titre\n\nDu **gras**, de l’*italique*, du `code` et un [lien](https://example.com).\n\n- un\n- deux\n\n1. premier\n2. second\n\n```\nBloc <code>\n```');
+  assert.match(html, /<h1>Titre<\/h1>/);
+  assert.match(html, /<strong>gras<\/strong>/);
+  assert.match(html, /<em>italique<\/em>/);
+  assert.match(html, /<code>code<\/code>/);
+  assert.match(html, /<a href="https:\/\/example\.com" target="_blank" rel="noopener noreferrer">lien<\/a>/);
+  assert.match(html, /<ul>\s*<li>un<\/li>\s*<li>deux<\/li>\s*<\/ul>/);
+  assert.match(html, /<ol>\s*<li>premier<\/li>\s*<li>second<\/li>\s*<\/ol>/);
+  assert.match(html, /<pre><code>Bloc &lt;code&gt;<\/code><\/pre>/);
+});
+
+test('renderMarkdown échappe tout le HTML d’entrée (pas d’injection)', () => {
+  const html = logic.renderMarkdown('<script>alert(1)</script> **<b>x</b>** [c](https://a.b) <img src=x onerror=alert(1)>');
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<img'));
+  assert.ok(!html.includes('<b>'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;'));
+  // L'URL du lien n'est pas un javascript: (le renderer ne matche que http(s)).
+  assert.ok(!html.includes('javascript:'));
+});
+
+test('renderMarkdown gère les cas limites (vide, code non fermé, hr, paragraphes)', () => {
+  assert.equal(logic.renderMarkdown(''), '');
+  assert.equal(logic.renderMarkdown(null), '');
+  assert.match(logic.renderMarkdown('```\nabc'), /<pre><code>abc<\/code><\/pre>/);
+  assert.match(logic.renderMarkdown('a\n\nb'), /<p>a<\/p>\s*<p>b<\/p>/);
+  assert.match(logic.renderMarkdown('---'), /<hr>/);
+  assert.match(logic.renderMarkdown('ligne1\nligne2'), /<p>ligne1<br>ligne2<\/p>/);
+});
+
+test('parseSseBuffer découpe les frames complètes et garde le reste', () => {
+  const buf = 'event: stage\ndata: {"progress":5}\n\nevent: token\ndata: {"text":"bo'; // frame 2 incomplète
+  const { frames, rest } = logic.parseSseBuffer(buf);
+  assert.equal(frames.length, 1);
+  assert.deepEqual(frames[0], { event: 'stage', data: { progress: 5 } });
+  assert.equal(rest, 'event: token\ndata: {"text":"bo');
+  // Le reste complété au chunk suivant est parsé.
+  const next = logic.parseSseBuffer(rest + 'njour"}\n\n');
+  assert.equal(next.frames.length, 1);
+  assert.deepEqual(next.frames[0], { event: 'token', data: { text: 'bonjour' } });
+  assert.equal(next.rest, '');
+});
+
+test('parseSseBuffer ignore les frames sans data ou data non-JSON, gère \\r\\n', () => {
+  const { frames, rest } = logic.parseSseBuffer('event: error\r\ndata: {"message":"ko"}\r\n\r\n: commentaire\n\nnot json\n\ndata: oops\n\n');
+  assert.equal(frames.length, 1);
+  assert.deepEqual(frames[0], { event: 'error', data: { message: 'ko' } });
+  assert.equal(rest, '');
+  // Sans ligne event : nom par défaut « message ».
+  const def = logic.parseSseBuffer('data: {"a":1}\n\n');
+  assert.equal(def.frames[0].event, 'message');
+});
+
+test('formatEta et formatProgressLabel', () => {
+  assert.equal(logic.formatEta(null), '');
+  assert.equal(logic.formatEta(undefined), '');
+  assert.equal(logic.formatEta(42), '~42 s');
+  assert.equal(logic.formatEta(65), '~1 min 05 s');
+  assert.equal(logic.formatEta(600), '~10 min 00 s');
+  assert.equal(logic.formatProgressLabel('Recherche web…', 18, null), 'Recherche web… (18 %)');
+  assert.equal(logic.formatProgressLabel('Génération…', 60, 42), 'Génération… (60 %) · ETA indicative : ~42 s');
+});

@@ -77,6 +77,112 @@ final readonly class ChatMiddlewareClient
     }
 
     /**
+     * Variante streamée de chat() : POST avec stream:true, le middleware proxifie
+     * telle quelle la réponse SSE de llama.cpp. Yield des événements :
+     *   ['type' => 'token', 'content' => string] pour chaque morceau de texte,
+     *   ['type' => 'finish', 'finish_reason' => string] à la fin de la génération.
+     *
+     * @param array<int, array{role: string, content: string}> $messages
+     * @return \Generator<int, array<string, string>>
+     * @throws ChatMiddlewareException sur 409 (occupé), 503 (indisponible), 502 ou réponse invalide
+     */
+    public function chatStream(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null): \Generator
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/v1/chat/completions';
+        $payload = [
+            'model' => 'local',
+            'messages' => $messages,
+            'max_tokens' => $maxTokens,
+            'temperature' => $temperature,
+            'stream' => true,
+        ];
+        if ($level !== null) {
+            $payload['level'] = $level;
+        }
+        try {
+            $response = $this->httpClient->request('POST', $url, [
+                'headers' => [
+                    'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'text/event-stream',
+                ],
+                'json' => $payload,
+                'buffer' => false,
+                'timeout' => self::TIMEOUT_SECONDS,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status === 409) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_BUSY, 'Une génération est déjà en cours sur le modèle local.');
+            }
+            if ($status === 503) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Le backend LLM local est indisponible.');
+            }
+            if ($status >= 400) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Le middleware LLM a renvoyé une erreur (HTTP '.$status.').');
+            }
+            $decoder = new SseDecoder();
+            foreach ($this->httpClient->stream($response) as $chunk) {
+                if ($chunk->isFirst() || $chunk->isLast()) {
+                    continue;
+                }
+                foreach ($decoder->feed($chunk->getContent()) as $data) {
+                    yield from $this->parseCompletionFrame($data);
+                }
+            }
+            foreach ($decoder->flush() as $data) {
+                yield from $this->parseCompletionFrame($data);
+            }
+        } catch (ChatMiddlewareException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse invalide du middleware LLM.', $e);
+        }
+    }
+
+    /**
+     * Transforme une frame « data » OpenAI streamée en événements token/finish.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function parseCompletionFrame(string $data): array
+    {
+        if ($data === '[DONE]') {
+            return [['type' => 'finish', 'finish_reason' => 'stop']];
+        }
+        try {
+            $chunk = json_decode($data, true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+        $choices = $chunk['choices'] ?? [];
+        if (!is_array($choices) || $choices === []) {
+            return [];
+        }
+        $choice = $choices[0];
+        $events = [];
+        $delta = $choice['delta'] ?? [];
+        $content = $delta['content'] ?? '';
+        if (is_array($content)) {
+            // content en parties (ex. reasoning) : on ne garde que le texte.
+            $content = implode('', array_map(
+                static fn ($part) => is_array($part) && ($part['type'] ?? null) === 'text' && is_string($part['text'] ?? null) ? $part['text'] : '',
+                $content,
+            ));
+        }
+        if (is_string($content) && $content !== '') {
+            $events[] = ['type' => 'token', 'content' => $content];
+        }
+        $finishReason = $choice['finish_reason'] ?? null;
+        if (is_string($finishReason) && $finishReason !== '') {
+            $events[] = ['type' => 'finish', 'finish_reason' => $finishReason];
+        }
+
+        return $events;
+    }
+
+    /**
      * Recherche web via le proxy SearXNG du middleware (GET /search, format=json forcé).
      *
      * @param string|null $engines liste de moteurs SearXNG prioritaires (ex. "wikipedia,reddit"), null = recherche générale

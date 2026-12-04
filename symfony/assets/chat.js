@@ -30,6 +30,8 @@ if (chatPage) {
   let pollTimer = null;
   let sending = false;
   let showArchived = false;
+  // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds } ou null.
+  let liveStream = null;
 
   async function api(url, method = 'GET', body = null) {
     const headers = {};
@@ -152,10 +154,38 @@ if (chatPage) {
       wrap.className = 'chat-bubble-wrap';
       const bubble = document.createElement('div');
       bubble.className = `chat-bubble chat-bubble-${message.role}` + (message.status === 'error' ? ' chat-bubble-error' : '');
-      // Contenu LLM : textContent uniquement, jamais d'innerHTML.
-      bubble.textContent = message.text;
+      if (message.role === 'assistant') {
+        // Réponse LLM : markdown rendu en HTML échappé (renderMarkdown n'injecte
+        // que des balises sûres après échappement complet du texte).
+        bubble.innerHTML = message.text ? logic.renderMarkdown(message.text) : '';
+      } else {
+        // Message utilisateur : texte brut uniquement, jamais d'HTML.
+        bubble.textContent = message.text;
+      }
       wrap.append(bubble);
       if (message.role === 'assistant' && (message.status === 'pending' || message.status === 'running')) {
+        // Barre de progression + ETA pendant le flux SSE (liveStream), sinon
+        // simple indicateur « typing » (polling de secours).
+        const isLive = liveStream !== null && liveStream.messageId === message.id;
+        if (isLive) {
+          const progress = document.createElement('div');
+          progress.className = 'chat-progress';
+          const label = document.createElement('div');
+          label.className = 'chat-progress-label';
+          label.setAttribute('role', 'status');
+          label.textContent = logic.formatProgressLabel(
+            liveStream.stageMessage || 'Génération en cours…',
+            liveStream.progress,
+            liveStream.etaSeconds,
+          );
+          const bar = document.createElement('div');
+          bar.className = 'chat-progress-bar';
+          const fill = document.createElement('span');
+          fill.style.width = `${Math.max(0, Math.min(100, Number(liveStream.progress) || 0))}%`;
+          bar.append(fill);
+          progress.append(label, bar);
+          wrap.append(progress);
+        }
         const typing = document.createElement('div');
         typing.className = 'chat-typing';
         typing.setAttribute('aria-label', 'Génération en cours');
@@ -336,6 +366,108 @@ if (chatPage) {
     }
   });
 
+  /**
+   * Envoie le message via l'endpoint SSE /messages/stream et met à jour la bulle
+   * assistant en direct : barre de progression + ETA (events stage/token), puis
+   * rechargement propre de la conversation à la fin (event done).
+   * En cas d'échec avant le premier événement, retombe sur l'affichage serveur.
+   */
+  async function streamMessage(payload) {
+    const sessionResponse = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (!sessionResponse.ok) throw new Error('Session indisponible.');
+    const session = await sessionResponse.json();
+    if (!session.authenticated) throw new Error('Reconnectez-vous pour utiliser le chat.');
+
+    // Messages locaux temporaires pour un rendu immédiat (remplacés au done).
+    const now = new Date().toISOString();
+    const tempUser = { id: null, role: 'user', content: payload.content, mode: payload.mode, level: payload.level, status: 'done', error: '', sources: [], createdAt: now };
+    const tempAssistant = { id: null, role: 'assistant', content: '', mode: payload.mode, level: payload.level, status: 'running', error: '', sources: [], createdAt: now };
+    activeConversation.messages.push(tempUser, tempAssistant);
+    liveStream = { messageId: null, text: '', stageMessage: 'Envoi…', progress: 2, etaSeconds: null };
+    renderActive();
+    setStatus('Génération en cours…');
+
+    let response;
+    try {
+      response = await fetch(`/api/chat/conversations/${activeId}/messages/stream`, {
+        method: 'POST',
+        headers: {
+          'X-CSRF-Token': session.csrfToken,
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      liveStream = null;
+      await selectConversation(activeId);
+      throw error;
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      liveStream = null;
+      await selectConversation(activeId);
+      if (response.status === 409) {
+        setStatus(logic.interpret409(data));
+        return;
+      }
+      setStatus(data.error || 'Envoi impossible.');
+      return;
+    }
+    if (!response.body) throw new Error('Le navigateur ne permet pas de lire le flux SSE.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed = false;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parsed = logic.parseSseBuffer(buffer);
+        buffer = parsed.rest;
+        for (const frame of parsed.frames) {
+          if (frame.event === 'created') {
+            liveStream.messageId = frame.data.messageId;
+            tempAssistant.id = frame.data.messageId;
+          } else if (frame.event === 'stage') {
+            liveStream.stageMessage = frame.data.message || 'Traitement…';
+            if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+            renderActive();
+          } else if (frame.event === 'token') {
+            liveStream.text += frame.data.text || '';
+            tempAssistant.content = liveStream.text;
+            if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+            liveStream.etaSeconds = frame.data.eta_seconds ?? null;
+            if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+            renderActive();
+          } else if (frame.event === 'done') {
+            completed = true;
+            liveStream = null;
+            await selectConversation(activeId);
+            setStatus('');
+          } else if (frame.event === 'error') {
+            throw new Error(frame.data.message || 'Erreur pendant la génération.');
+          }
+        }
+      }
+    } catch (error) {
+      liveStream = null;
+      // Recharge l'état réel (message en erreur ou encore en cours côté serveur :
+      // schedulePolling relance alors le polling de secours).
+      if (activeId !== null) await selectConversation(activeId).catch(() => {});
+      throw error;
+    }
+    if (!completed) {
+      liveStream = null;
+      if (activeId !== null) await selectConversation(activeId).catch(() => {});
+      throw new Error("Le flux s'est interrompu avant la fin de la génération.");
+    }
+  }
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (sending || activeId === null) return;
@@ -351,21 +483,10 @@ if (chatPage) {
     sendButton.disabled = true;
     setStatus('Envoi…');
     try {
-      const response = await api(`/api/chat/conversations/${activeId}/messages`, 'POST', payload);
-      if (response.status === 409) {
-        setStatus(logic.interpret409(response.data));
-        await selectConversation(activeId);
-        return;
-      }
-      if (!response.ok) {
-        setStatus(response.data.error || 'Envoi impossible.');
-        return;
-      }
+      await streamMessage(payload);
       input.value = '';
       updateCounter();
-      setStatus('');
       if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, selection);
-      await selectConversation(activeId);
     } catch (error) {
       setStatus(error.message);
     } finally {

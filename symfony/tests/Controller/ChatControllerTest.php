@@ -14,8 +14,11 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class ChatControllerTest extends WebTestCase
 {
@@ -29,6 +32,8 @@ final class ChatControllerTest extends WebTestCase
         $client->request('GET', '/api/chat/quota');
         self::assertResponseStatusCodeSame(401);
         $client->request('PATCH', '/api/chat/conversations/1/archive', server: ['CONTENT_TYPE' => 'application/json'], content: '{"archived":true}');
+        self::assertResponseStatusCodeSame(401);
+        $client->request('POST', '/api/chat/conversations/1/messages/stream', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
     }
 
@@ -384,6 +389,147 @@ final class ChatControllerTest extends WebTestCase
 
             $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['pas valide!']]));
             self::assertResponseStatusCodeSame(422);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testStreamEndpointValidatesInputConversationAndLock(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-stream-val-');
+        $other = $this->createUser('chat-stream-other-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream val');
+            $otherConversation = (new ChatConversation())->setUser($other)->setTitle('Autre');
+            // Message assistant déjà en cours pour $user : verrou global.
+            $running = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setStatus(ChatMessageStatus::Running);
+            $em->persist($conversation);
+            $em->persist($otherConversation);
+            $em->persist($running);
+            $em->flush();
+            $id = $conversation->getId();
+            $otherId = $otherConversation->getId();
+            $server = ['CONTENT_TYPE' => 'application/json'];
+
+            $client->loginUser($user);
+            // JSON invalide.
+            $client->request('POST', "/api/chat/conversations/{$id}/messages/stream", server: $server, content: '{');
+            self::assertResponseStatusCodeSame(400);
+            // Niveau invalide.
+            $client->request('POST', "/api/chat/conversations/{$id}/messages/stream", server: $server, content: json_encode(['content' => 'ok', 'level' => 'turbo']));
+            self::assertResponseStatusCodeSame(422);
+            // Conversation d'un autre utilisateur.
+            $client->request('POST', "/api/chat/conversations/{$otherId}/messages/stream", server: $server, content: json_encode(['content' => 'ok']));
+            self::assertResponseStatusCodeSame(404);
+            // Verrou : une génération est déjà en cours pour cet utilisateur.
+            $client->request('POST', "/api/chat/conversations/{$id}/messages/stream", server: $server, content: json_encode(['content' => 'ok']));
+            self::assertResponseStatusCodeSame(409);
+            self::assertSame('Une réponse est déjà en cours de génération.', json_decode($client->getResponse()->getContent(), true)['error']);
+        } finally {
+            $this->removeUser($user);
+            $this->removeUser($other);
+        }
+    }
+
+    public function testStreamEndpointEmitsSseEventsAndPersistsDone(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-stream-ok-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream ok');
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            // Middleware LLM mocké : /search renvoie une source, le chat streame du SSE.
+            $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                if (str_contains($url, '/search')) {
+                    return new MockResponse(json_encode(['results' => [
+                        ['title' => 'Doc A', 'url' => 'https://a.example', 'content' => 'extrait A'],
+                    ]]));
+                }
+                self::assertStringContainsString('/v1/chat/completions', $url);
+                $body = json_decode((string) $options['body'], true);
+                self::assertTrue($body['stream'], 'Le flux SSE doit demander stream:true au middleware.');
+
+                return new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Bonjour\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\" le monde\"}}]}\n\ndata: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+            });
+            static::getContainer()->set(HttpClientInterface::class, $http);
+
+            $client->loginUser($user);
+            $client->request(
+                'POST',
+                "/api/chat/conversations/{$id}/messages/stream",
+                server: ['CONTENT_TYPE' => 'application/json'],
+                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'fast']),
+            );
+            $response = $client->getResponse();
+            self::assertSame(200, $response->getStatusCode());
+            self::assertSame('text/event-stream; charset=utf-8', $response->headers->get('Content-Type'));
+            self::assertStringContainsString('no-cache', (string) $response->headers->get('Cache-Control'));
+            self::assertSame('no', $response->headers->get('X-Accel-Buffering'));
+            // Le contenu SSE (events created/stage/token/done) est couvert par
+            // ChatStreamServiceTest ; ici on vérifie la persistance en base.
+
+            $em->clear();
+            $stored = $em->find(ChatConversation::class, $id);
+            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($stored);
+            self::assertCount(2, $messages);
+            self::assertSame(ChatMessageRole::Assistant, $messages[1]->getRole());
+            self::assertSame(ChatMessageStatus::Done, $messages[1]->getStatus());
+            self::assertSame('Bonjour le monde', $messages[1]->getContent());
+            self::assertEquals([['id' => 1, 'title' => 'Doc A', 'url' => 'https://a.example']], $messages[1]->getSources());
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testStreamEndpointEmitsErrorEventWhenMiddlewareIsDown(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-stream-err-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream err');
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $http = new MockHttpClient(static function (string $method, string $url): MockResponse {
+                if (str_contains($url, '/search')) {
+                    return new MockResponse(json_encode(['results' => []]));
+                }
+
+                return new MockResponse('{"detail":"indisponible"}', ['http_code' => 503]);
+            });
+            static::getContainer()->set(HttpClientInterface::class, $http);
+
+            $client->loginUser($user);
+            $client->request(
+                'POST',
+                "/api/chat/conversations/{$id}/messages/stream",
+                server: ['CONTENT_TYPE' => 'application/json'],
+                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'fast']),
+            );
+            $response = $client->getResponse();
+            self::assertSame(200, $response->getStatusCode());
+            self::assertSame('text/event-stream; charset=utf-8', $response->headers->get('Content-Type'));
+
+            $em->clear();
+            $stored = $em->find(ChatConversation::class, $id);
+            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($stored);
+            self::assertSame(ChatMessageStatus::Error, $messages[1]->getStatus());
+            self::assertNotNull($messages[1]->getError());
         } finally {
             $this->removeUser($user);
         }

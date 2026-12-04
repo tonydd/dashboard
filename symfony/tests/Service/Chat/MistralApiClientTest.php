@@ -114,4 +114,75 @@ final class MistralApiClientTest extends TestCase
             self::assertSame(MistralApiException::REASON_ERROR, $e->reason);
         }
     }
+
+    public function testChatStreamParsesSseTokensAndUsage(): void
+    {
+        $client = new MistralApiClient(
+            new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                self::assertSame('POST', $method);
+                self::assertSame('https://api.mistral.ai/v1/chat/completions', $url);
+                $body = json_decode((string) $options['body'], true);
+                self::assertTrue($body['stream']);
+                self::assertSame(['include_usage' => true], $body['stream_options']);
+                // La clé ne doit jamais fuiter dans le corps de la requête.
+                self::assertStringNotContainsString('sk-test', (string) $options['body']);
+                self::assertStringContainsString('Bearer sk-test', json_encode($options['headers']));
+
+                return new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Bon\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"jour \"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"!\"}}],\"usage\":null}\n\n",
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3}}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+            }),
+            'sk-test',
+            'mistral-large-latest',
+        );
+
+        $events = iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]), false);
+        self::assertSame([
+            ['type' => 'token', 'content' => 'Bon'],
+            ['type' => 'token', 'content' => 'jour '],
+            ['type' => 'token', 'content' => '!'],
+            ['type' => 'usage', 'prompt_tokens' => 11, 'completion_tokens' => 3],
+            ['type' => 'finish', 'finish_reason' => 'stop'],
+        ], $events);
+    }
+
+    public function testChatStreamWithoutKeyRaisesMissingKeyBeforeAnyCall(): void
+    {
+        $calls = 0;
+        $client = new MistralApiClient(
+            new MockHttpClient(static function () use (&$calls): MockResponse {
+                ++$calls;
+
+                return new MockResponse('{}');
+            }),
+            '',
+            'mistral-large-latest',
+        );
+        try {
+            iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]));
+            self::fail('Exception attendue.');
+        } catch (MistralApiException $e) {
+            self::assertSame(MistralApiException::REASON_MISSING_KEY, $e->reason);
+        }
+        self::assertSame(0, $calls, 'Aucun appel réseau ne doit avoir lieu sans clé.');
+    }
+
+    public function testChatStream429RaisesRateLimit(): void
+    {
+        $client = new MistralApiClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse('{"error":"rate limited"}', ['http_code' => 429])),
+            'sk-test',
+            'mistral-large-latest',
+        );
+        try {
+            iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]));
+            self::fail('Exception attendue.');
+        } catch (MistralApiException $e) {
+            self::assertSame(MistralApiException::REASON_RATE_LIMIT, $e->reason);
+        }
+    }
 }

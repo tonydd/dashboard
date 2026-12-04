@@ -91,6 +91,126 @@ final readonly class MistralApiClient
     }
 
     /**
+     * Variante streamée de chat() : POST avec stream:true, lecture SSE des
+     * chunks OpenAI. Yield des événements :
+     *   ['type' => 'token', 'content' => string] pour chaque morceau de texte,
+     *   ['type' => 'usage', 'prompt_tokens' => int, 'completion_tokens' => int]
+     *     en fin de flux (stream_options include_usage),
+     *   ['type' => 'finish', 'finish_reason' => string] si présent.
+     *
+     * @param array<int, array{role: string, content: string}> $messages
+     * @return \Generator<int, array<string, mixed>>
+     * @throws MistralApiException clé vide, 429, réponse invalide ou injoignable
+     */
+    public function chatStream(array $messages, int $maxTokens = 4000, float $temperature = 0.2): \Generator
+    {
+        if (trim($this->mistralApiKey) === '') {
+            throw new MistralApiException(
+                MistralApiException::REASON_MISSING_KEY,
+                'Mode pro indisponible : aucune clé API Mistral configurée (MISTRAL_API_KEY).',
+            );
+        }
+        try {
+            $response = $this->httpClient->request('POST', self::API_URL, [
+                'headers' => [
+                    'Authorization' => 'Bearer '.$this->mistralApiKey,
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'text/event-stream',
+                ],
+                'json' => [
+                    'model' => $this->mistralModel,
+                    'messages' => $messages,
+                    'max_tokens' => $maxTokens,
+                    'temperature' => $temperature,
+                    'stream' => true,
+                    'stream_options' => ['include_usage' => true],
+                ],
+                'buffer' => false,
+                'timeout' => self::TIMEOUT_SECONDS,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status === 429) {
+                throw new MistralApiException(
+                    MistralApiException::REASON_RATE_LIMIT,
+                    'Quota ou rate-limit Mistral atteint, réessayez plus tard.',
+                );
+            }
+            if ($status === 401 || $status === 403) {
+                throw new MistralApiException(
+                    MistralApiException::REASON_ERROR,
+                    'Clé API Mistral refusée par le serveur.',
+                );
+            }
+            if ($status >= 400) {
+                throw new MistralApiException(
+                    MistralApiException::REASON_ERROR,
+                    'L’API Mistral a renvoyé une erreur (HTTP '.$status.').',
+                );
+            }
+            $decoder = new SseDecoder();
+            foreach ($this->httpClient->stream($response) as $chunk) {
+                if ($chunk->isFirst() || $chunk->isLast()) {
+                    continue;
+                }
+                foreach ($decoder->feed($chunk->getContent()) as $data) {
+                    yield from $this->parseStreamFrame($data);
+                }
+            }
+            foreach ($decoder->flush() as $data) {
+                yield from $this->parseStreamFrame($data);
+            }
+        } catch (MistralApiException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new MistralApiException(MistralApiException::REASON_ERROR, 'API Mistral injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new MistralApiException(MistralApiException::REASON_ERROR, 'Réponse invalide de l’API Mistral.', $e);
+        }
+    }
+
+    /**
+     * Transforme une frame « data » OpenAI streamée en événements token/usage/finish.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function parseStreamFrame(string $data): array
+    {
+        if ($data === '[DONE]') {
+            return [['type' => 'finish', 'finish_reason' => 'stop']];
+        }
+        try {
+            $chunk = json_decode($data, true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+        $events = [];
+        $usage = $chunk['usage'] ?? null;
+        if (is_array($usage)) {
+            $events[] = [
+                'type' => 'usage',
+                'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+                'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+            ];
+        }
+        $choices = $chunk['choices'] ?? [];
+        if (is_array($choices) && $choices !== []) {
+            $choice = $choices[0];
+            $raw = $choice['delta']['content'] ?? null;
+            // Un delta est un morceau brut : pas de trim (un espace seul est du texte).
+            $content = is_string($raw) ? $raw : $this->extractText($raw);
+            if ($content !== null && $content !== '') {
+                $events[] = ['type' => 'token', 'content' => $content];
+            }
+            $finishReason = $choice['finish_reason'] ?? null;
+            if (is_string($finishReason) && $finishReason !== '') {
+                $events[] = ['type' => 'finish', 'finish_reason' => $finishReason];
+            }
+        }
+
+        return $events;
+    }
+
+    /**
      * Mistral renvoie content en chaîne, ou en tableau de parties quand le
      * modèle produit du raisonnement (parties « thinking » à ignorer, on ne
      * garde que les parties « text »).
