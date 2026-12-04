@@ -269,3 +269,102 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Page utilisateurs (/ornithorynque/users) */
+.admin-user-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.admin-user-fields {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: 10px;
+}
+
+.admin-user-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.admin-user-fields input[type='text'],
+.admin-user-fields input[type='password'],
+.admin-user-password-form input[type='password'] {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.admin-user-fields input:focus-visible,
+.admin-user-password-form input:focus-visible {
+  border-color: var(--accent);
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.admin-user-admin {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-users {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-user-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.admin-user-meta {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.admin-badge-self {
+  border: 1px solid var(--ok-border);
+  background: var(--ok-bg);
+  color: #166534;
+}
+
+.admin-user-password-form input[type='password'] {
+  width: 180px;
+}
+
+.admin-user-delete-form {
+  margin-left: auto;
+}

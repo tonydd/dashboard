@@ -15,4 +15,12 @@ class DashboardUserRepository extends ServiceEntityRepository
     {
         parent::__construct($registry, DashboardUser::class);
     }
+
+    /**
+     * @return list<DashboardUser>
+     */
+    public function findAllOrderedByUsername(): array
+    {
+        return $this->findBy([], ['username' => 'ASC']);
+    }
 }

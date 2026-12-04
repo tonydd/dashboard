@@ -1,0 +1,79 @@
+{% extends 'base.html.twig' %}
+{% block title %}Utilisateurs{% endblock %}
+{% block body %}
+<main class="admin-page">
+  <header class="status-header">
+    <a href="{{ path('dashboard_admin') }}" class="status-return">← Administration</a>
+    <a href="{{ path('dashboard_tablet') }}" class="status-return">← Tablette</a>
+    <h1>Utilisateurs</h1>
+  </header>
+
+  {% if message is defined and message %}
+    <p class="admin-flash is-ok">{{ message }}</p>
+  {% endif %}
+  {% if error is defined and error %}
+    <p class="admin-flash is-error">{{ error }}</p>
+  {% endif %}
+
+  <section class="widget admin-users-create">
+    <h2>Créer un utilisateur</h2>
+    <form method="post" action="{{ path('admin_users_action') }}" class="admin-user-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_users') }}">
+      <input type="hidden" name="action" value="create">
+      <div class="admin-user-fields">
+        <label>Nom d’utilisateur
+          <input type="text" name="username" maxlength="180" required autocomplete="off">
+        </label>
+        <label>Mot de passe
+          <input type="password" name="password" required autocomplete="new-password">
+        </label>
+        <label>Confirmation
+          <input type="password" name="confirmation" required autocomplete="new-password">
+        </label>
+        <label class="admin-user-admin">
+          <input type="checkbox" name="admin" value="1"> Administrateur (ROLE_ADMIN)
+        </label>
+      </div>
+      <button type="submit">Créer</button>
+    </form>
+  </section>
+
+  <section class="widget admin-users-list">
+    <h2>Comptes ({{ users|length }})</h2>
+    {% if users is empty %}
+      <p>Aucun utilisateur.</p>
+    {% else %}
+      <ul class="admin-users">
+        {% for user in users %}
+          <li class="admin-user-row">
+            <div class="admin-user-meta">
+              <strong>{{ user.username }}</strong>
+              {% if user.isSelf %}
+                <span class="admin-badge admin-badge-self">vous</span>
+              {% endif %}
+              {% for role in user.roles %}
+                <span class="admin-badge">{{ role }}</span>
+              {% endfor %}
+            </div>
+            <form method="post" action="{{ path('admin_users_action') }}" class="admin-user-form admin-user-password-form">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_users') }}">
+              <input type="hidden" name="action" value="password">
+              <input type="hidden" name="id" value="{{ user.id }}">
+              <input type="password" name="password" placeholder="Nouveau mot de passe" required autocomplete="new-password">
+              <input type="password" name="confirmation" placeholder="Confirmation" required autocomplete="new-password">
+              <button type="submit">Changer le mot de passe</button>
+            </form>
+            <form method="post" action="{{ path('admin_users_action') }}" class="admin-user-delete-form">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_users') }}">
+              <input type="hidden" name="action" value="delete">
+              <input type="hidden" name="id" value="{{ user.id }}">
+              <button type="submit" class="admin-delete" {% if user.isSelf %}disabled title="Vous ne pouvez pas supprimer votre propre compte"{% endif %}>Supprimer</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="status-detail">Supprimer un utilisateur révoque ses appareils de confiance et supprime ses conversations de chat.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}
