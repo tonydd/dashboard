@@ -40,29 +40,25 @@ final class ChatResearchServiceTest extends TestCase
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
         $keyValues = $this->createMock(KeyValueRepository::class);
-        $keyValues->method('getValue')->with(KeyValueKey::ChatPriorityEngines)->willReturn(['wikipedia', 'reddit']);
+        // Préférences = domaines : aucun param `engines` envoyé, tri local sur les hôtes.
+        $keyValues->method('getValue')->with(KeyValueKey::ChatPriorityEngines)->willReturn(['wikipedia.org', 'reddit.com']);
 
         $requests = [];
         $responses = [
             // 1. planification (chat, niveau fast) : 2 variantes LLM
             new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["isolants combles 2026", "prix ouate de cellulose"]}']]]])),
-            // 2. recherche : 1er passage prioritaire (wikipedia,reddit) sur les 3 requêtes
-            //    (question originale en premier), puis 2e passage général jusqu'au cap de 5 sources
+            // 2. recherche : une requête par query (question originale en 1re)
             new MockResponse(json_encode(['results' => [
-                ['title' => 'Wikipédia — Isolant', 'url' => 'https://fr.wikipedia.org/wiki/Isolant', 'content' => 'La ouate de cellulose…'],
+                ['title' => 'Blog — prix', 'url' => 'https://blog.example/prix', 'content' => '…', 'engine' => 'duckduckgo'],
+                ['title' => 'Wikipédia — Isolant', 'url' => 'https://fr.wikipedia.org/wiki/Isolant', 'content' => 'La ouate de cellulose…', 'engine' => 'google cse'],
             ]])),
             new MockResponse(json_encode(['results' => [
-                ['title' => 'Reddit — isolants', 'url' => 'https://reddit.com/r/bricolage/isolants', 'content' => 'Retour d’expérience…'],
+                ['title' => 'Reddit — isolants', 'url' => 'https://www.reddit.com/r/bricolage/isolants', 'content' => 'Retour d’expérience…', 'engine' => 'duckduckgo'],
+                ['title' => 'Doublon URL', 'url' => 'https://fr.wikipedia.org/wiki/Isolant', 'content' => 'doublon ignoré', 'engine' => 'google cse'],
             ]])),
             new MockResponse(json_encode(['results' => [
-                ['title' => 'Wikipédia — prix', 'url' => 'https://fr.wikipedia.org/wiki/Prix', 'content' => '…'],
-                ['title' => 'Doublon URL', 'url' => 'https://fr.wikipedia.org/wiki/Isolant', 'content' => 'doublon ignoré'],
-            ]])),
-            new MockResponse(json_encode(['results' => [
-                ['title' => 'Blog — prix', 'url' => 'https://blog.example/prix', 'content' => '…'],
-            ]])),
-            new MockResponse(json_encode(['results' => [
-                ['title' => 'Actu — ouate', 'url' => 'https://actu.example/ouate', 'content' => '…'],
+                ['title' => 'Actu — ouate', 'url' => 'https://actu.example/ouate', 'content' => '…', 'engine' => 'google cse'],
+                ['title' => 'Wikipédia — prix', 'url' => 'https://fr.wikipedia.org/wiki/Prix', 'content' => '…', 'engine' => 'duckduckgo'],
             ]])),
             // 3. synthèse (chat, niveau du message)
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Synthèse citée [1][2].']]]])),
@@ -78,10 +74,11 @@ final class ChatResearchServiceTest extends TestCase
         $result = $service->run($assistantMessage);
 
         self::assertSame('Synthèse citée [1][2].', $result['content']);
-        // Standard : 5 sources max. Ici 3 prioritaires + 2 complément, doublon d'URL ignoré.
+        // Standard : 5 sources max, triées avec les domaines prioritaires d'abord
+        // (wikipedia.org, reddit.com) puis le reste ; doublon d'URL ignoré.
         self::assertCount(5, $result['sources']);
         self::assertSame('https://fr.wikipedia.org/wiki/Isolant', $result['sources'][0]['url']);
-        self::assertSame('https://reddit.com/r/bricolage/isolants', $result['sources'][1]['url']);
+        self::assertSame('https://www.reddit.com/r/bricolage/isolants', $result['sources'][1]['url']);
         self::assertSame('https://fr.wikipedia.org/wiki/Prix', $result['sources'][2]['url']);
         self::assertSame('https://blog.example/prix', $result['sources'][3]['url']);
         self::assertSame('https://actu.example/ouate', $result['sources'][4]['url']);
@@ -99,30 +96,82 @@ final class ChatResearchServiceTest extends TestCase
         self::assertSame('fast', $planBody['level']);
         self::assertStringContainsString('français', $planBody['messages'][0]['content'], 'Prompt de planification dans la langue de la question.');
         self::assertStringContainsString('pays', $planBody['messages'][0]['content'], 'Le planificateur doit conserver le contexte géographique.');
-        // Les recherches passent par /search avec le param engines au 1er passage.
+        // Une recherche par requête, sans param engines (préférences = domaines).
         $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
-        self::assertCount(5, $searches);
+        self::assertCount(3, $searches);
         $queryOf = static function (array $request): array {
             parse_str((string) parse_url($request['url'], PHP_URL_QUERY), $qs);
 
             return $qs;
         };
-        self::assertSame('wikipedia,reddit', $queryOf($searches[0])['engines'] ?? null);
-        self::assertSame('wikipedia,reddit', $queryOf($searches[2])['engines'] ?? null);
-        self::assertArrayNotHasKey('engines', $queryOf($searches[3]), 'Passage de complément sans restriction de moteurs.');
-        // La question originale est toujours la 1re requête recherchée.
-        self::assertSame('Quels sont les meilleurs isolants pour des combles en 2026 ?', $queryOf($searches[0])['q']);
-        // Toutes les recherches sont biaisées vers la langue détectée (fr-FR).
         foreach ($searches as $search) {
+            self::assertArrayNotHasKey('engines', $queryOf($search), 'Préférences domaine => pas de param engines.');
             self::assertSame('fr-FR', $queryOf($search)['language'] ?? null, 'Param language=fr-FR sur chaque recherche.');
         }
-        // La synthèse garde le niveau du message et reçoit la langue impérative.
+        // La question originale est toujours la 1re requête recherchée.
+        self::assertSame('Quels sont les meilleurs isolants pour des combles en 2026 ?', $queryOf($searches[0])['q']);
+        // La synthèse garde le niveau du message, reçoit la langue impérative et
+        // le fallback « sources prioritaires » dans le prompt système.
         $synthesis = $requests[count($requests) - 1];
         $synthesisBody = json_decode((string) $synthesis['options']['body'], true);
         self::assertSame('standard', $synthesisBody['level']);
         self::assertStringContainsString('français', $synthesisBody['messages'][0]['content']);
         self::assertStringContainsString('sources françaises', $synthesisBody['messages'][0]['content'], 'Question en français => priorité aux sources françaises.');
+        self::assertStringContainsString('wikipedia.org, reddit.com', $synthesisBody['messages'][0]['content'], 'Fallback : sources prioritaires indiquées dans le prompt système.');
         self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : FRANÇAIS', $synthesisBody['messages'][1]['content']);
+    }
+
+    public function testEngineNamePreferenceSendsEnginesParamAndReordersLocally(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('eng-user'));
+        $userMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::User)
+            ->setContent('Capitale de la France ?')
+            ->setMode('local')->setLevel(ChatMessageLevel::Fast)->setStatus(ChatMessageStatus::Done);
+        $assistantMessage = (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::Assistant)
+            ->setContent('')->setMode('local')->setLevel(ChatMessageLevel::Fast)->setStatus(ChatMessageStatus::Running);
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
+        $keyValues = $this->createMock(KeyValueRepository::class);
+        $keyValues->method('getValue')->willReturn(['duckduckgo']); // nom de moteur => param engines
+
+        $requests = [];
+        $responses = [
+            // 1er passage avec engines=duckduckgo : 4 résultats => cap fast (3) atteint, pas de 2e passage.
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'A', 'url' => 'https://a.example', 'content' => 'a', 'engine' => 'google cse'],
+                ['title' => 'B', 'url' => 'https://b.example', 'content' => 'b', 'engine' => 'duckduckgo'],
+                ['title' => 'C', 'url' => 'https://c.example', 'content' => 'c', 'engine' => 'duckduckgo'],
+                ['title' => 'D', 'url' => 'https://d.example', 'content' => 'd', 'engine' => 'bing'],
+            ]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
+        ];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, &$responses): MockResponse {
+            $requests[] = ['method' => $method, 'url' => $url, 'options' => $options];
+
+            return array_shift($responses);
+        });
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+
+        $result = $service->run($assistantMessage);
+
+        self::assertSame('Paris [1].', $result['content']);
+        // Tri local : résultats duckduckgo d'abord (ordre d'arrivée conservé), cap 3.
+        self::assertCount(3, $result['sources']);
+        self::assertSame('https://b.example', $result['sources'][0]['url']);
+        self::assertSame('https://c.example', $result['sources'][1]['url']);
+        self::assertSame('https://a.example', $result['sources'][2]['url']);
+
+        $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(1, $searches, 'Le 2e passage général est court-circuité une fois le cap atteint.');
+        parse_str((string) parse_url($searches[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame('duckduckgo', $qs['engines'] ?? null, 'Préférence moteur => param engines envoyé à SearXNG.');
+        self::assertSame('Capitale de la France ?', $qs['q'] ?? '', 'Mode rapide : la question sert directement de requête.');
+        self::assertSame('fr-FR', $qs['language'] ?? null, 'Mode rapide : recherche biaisée vers le français.');
     }
 
     public function testEnglishQuestionSearchesInEnglishAndPromptsForEnglishAnswer(): void
@@ -145,11 +194,11 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            // 3 résultats dès la 1re recherche : le cap fast (3 sources) est atteint, pas de 2e passage.
+            // 3 résultats dès la 1re recherche : le cap fast (3 sources) est atteint.
             new MockResponse(json_encode(['results' => [
-                ['title' => 'Paris', 'url' => 'https://en.wikipedia.org/wiki/Paris', 'content' => '…'],
-                ['title' => 'France', 'url' => 'https://en.wikipedia.org/wiki/France', 'content' => '…'],
-                ['title' => 'Capitals', 'url' => 'https://capitals.example', 'content' => '…'],
+                ['title' => 'Paris', 'url' => 'https://en.wikipedia.org/wiki/Paris', 'content' => '…', 'engine' => 'duckduckgo'],
+                ['title' => 'France', 'url' => 'https://en.wikipedia.org/wiki/France', 'content' => '…', 'engine' => 'duckduckgo'],
+                ['title' => 'Capitals', 'url' => 'https://capitals.example', 'content' => '…', 'engine' => 'bing'],
             ]])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
@@ -172,55 +221,6 @@ final class ChatResearchServiceTest extends TestCase
         self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : ANGLAIS', $synthesisBody['messages'][1]['content']);
     }
 
-    public function testFastLevelUsesQuestionAsSingleQueryAndCapsAt3Sources(): void
-    {
-        $conversation = (new ChatConversation())->setUser(new DashboardUser('fast-user'));
-        $userMessage = (new ChatMessage())
-            ->setConversation($conversation)
-            ->setRole(ChatMessageRole::User)
-            ->setContent('Capitale de la France ?')
-            ->setMode('local')->setLevel(ChatMessageLevel::Fast)->setStatus(ChatMessageStatus::Done);
-        $assistantMessage = (new ChatMessage())
-            ->setConversation($conversation)
-            ->setRole(ChatMessageRole::Assistant)
-            ->setContent('')->setMode('local')->setLevel(ChatMessageLevel::Fast)->setStatus(ChatMessageStatus::Running);
-
-        $messagesRepo = $this->createMock(ChatMessageRepository::class);
-        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
-        $keyValues = $this->createMock(KeyValueRepository::class);
-        $keyValues->method('getValue')->willReturn(null); // défauts wikipedia,reddit
-
-        $urls = [];
-        $responses = [
-            // Pas de planification en fast : la question = seule requête, recherche prioritaire.
-            new MockResponse(json_encode(['results' => [
-                ['title' => 'A', 'url' => 'https://a.example', 'content' => 'a'],
-                ['title' => 'B', 'url' => 'https://b.example', 'content' => 'b'],
-                ['title' => 'C', 'url' => 'https://c.example', 'content' => 'c'],
-                ['title' => 'D', 'url' => 'https://d.example', 'content' => 'd'],
-            ]])),
-            // synthèse (le cap 3 est atteint dès la 1re recherche : pas de passage général)
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
-        ];
-        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$urls, &$responses): MockResponse {
-            $urls[] = $url;
-            if (str_contains($url, '/search')) {
-                parse_str((string) parse_url($url, PHP_URL_QUERY), $qs);
-                self::assertSame('Capitale de la France ?', $qs['q'] ?? '', 'Mode rapide : la question sert directement de requête.');
-                self::assertSame('fr-FR', $qs['language'] ?? null, 'Mode rapide : recherche biaisée vers le français.');
-            }
-
-            return array_shift($responses);
-        });
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
-
-        $result = $service->run($assistantMessage);
-
-        self::assertSame('Paris [1].', $result['content']);
-        self::assertCount(3, $result['sources'], 'Capacité rapide : 3 sources max.');
-        self::assertCount(1, array_filter($urls, static fn ($u) => str_contains($u, '/search')), 'Le complément général est court-circuité une fois le cap atteint.');
-    }
-
     public function testPriorityEnginesDefaultsWhenNothingStored(): void
     {
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
@@ -229,6 +229,6 @@ final class ChatResearchServiceTest extends TestCase
         $http = new MockHttpClient(static fn (): MockResponse => new MockResponse('{}'));
         $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
 
-        self::assertSame(['wikipedia', 'reddit'], $service->priorityEngines());
+        self::assertSame(['wikipedia.org', 'reddit.com'], $service->priorityEngines());
     }
 }

@@ -377,15 +377,16 @@ final class ChatControllerTest extends WebTestCase
             $client->loginUser($user);
             // Reset de la préférence (persistée en base entre les exécutions).
             static::getContainer()->get(KeyValueRepository::class)->removeByKey(KeyValueKey::ChatPriorityEngines);
-            // Sans préférence enregistrée : défauts wikipedia/reddit.
+            // Sans préférence enregistrée : défauts wikipedia.org/reddit.com (domaines).
             $client->request('GET', '/api/chat/priority-engines');
             self::assertResponseIsSuccessful();
-            self::assertSame(['wikipedia', 'reddit'], json_decode($client->getResponse()->getContent(), true)['engines']);
+            self::assertSame(['wikipedia.org', 'reddit.com'], json_decode($client->getResponse()->getContent(), true)['engines']);
 
             $server = ['CONTENT_TYPE' => 'application/json'];
-            $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['Wikipedia', ' reddit ', 'arxiv']]));
+            // Accepte noms de moteurs ET domaines (points autorisés).
+            $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['Qwant', ' Reddit.com ', 'arxiv']]));
             self::assertResponseIsSuccessful();
-            self::assertSame(['wikipedia', 'reddit', 'arxiv'], json_decode($client->getResponse()->getContent(), true)['engines']);
+            self::assertSame(['qwant', 'reddit.com', 'arxiv'], json_decode($client->getResponse()->getContent(), true)['engines']);
 
             $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['pas valide!']]));
             self::assertResponseStatusCodeSame(422);

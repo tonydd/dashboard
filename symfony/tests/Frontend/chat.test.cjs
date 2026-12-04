@@ -118,6 +118,18 @@ test('filterConversations sépare actives et archivées', () => {
   assert.deepEqual(logic.filterConversations([], true), []);
 });
 
+test('pickInitialConversation choisit la plus récente des actives, sinon null', () => {
+  const list = [
+    { id: 1, archived: false, updatedAt: '2026-01-01T10:00:00Z' },
+    { id: 2, archived: true, updatedAt: '2026-03-01T10:00:00Z' }, // archivée récente : ignorée
+    { id: 3, archived: false, updatedAt: '2026-02-01T10:00:00Z' },
+  ];
+  assert.equal(logic.pickInitialConversation(list).id, 3);
+  assert.equal(logic.pickInitialConversation([{ id: 9, archived: true, updatedAt: '2026-03-01T10:00:00Z' }]), null);
+  assert.equal(logic.pickInitialConversation([]), null);
+  assert.equal(logic.pickInitialConversation(null), null);
+});
+
 test('archiveToggleLabel et buildArchivePayload', () => {
   assert.equal(logic.archiveToggleLabel(false), 'Archiver');
   assert.equal(logic.archiveToggleLabel(true), 'Désarchiver');

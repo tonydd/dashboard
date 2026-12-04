@@ -29,6 +29,7 @@ if (chatPage) {
   let activeConversation = null;
   let pollTimer = null;
   let sending = false;
+  let creating = false;
   let showArchived = false;
   // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds } ou null.
   let liveStream = null;
@@ -333,19 +334,53 @@ if (chatPage) {
     }
   });
 
-  newButton.addEventListener('click', async () => {
-    setStatus('');
+  /**
+   * Crée une conversation et la sélectionne. Retourne son id, ou null en cas
+   * d'échec. Le drapeau `creating` évite de spammer des conversations si on
+   * clique plusieurs fois pendant la requête.
+   */
+  async function createConversation() {
+    if (creating) return null;
+    creating = true;
+    newButton.disabled = true;
     try {
       const response = await api('/api/chat/conversations', 'POST', {});
       if (!response.ok) {
         setStatus(response.data.error || 'Création impossible.');
-        return;
+        return null;
       }
       await loadConversations();
       await selectConversation(response.data.id);
+
+      return response.data.id;
     } catch (error) {
       setStatus(error.message);
+
+      return null;
+    } finally {
+      creating = false;
+      newButton.disabled = false;
     }
+  }
+
+  /**
+   * Sélection initiale au chargement : la conversation active la plus récente,
+   * ou une conversation créée à la volée s'il n'y en a aucune (pour que le
+   * premier clic sur « Envoyer » fonctionne immédiatement).
+   */
+  async function ensureInitialSelection() {
+    if (activeId !== null) return;
+    const initial = logic.pickInitialConversation(conversations);
+    if (initial) {
+      await selectConversation(initial.id);
+      return;
+    }
+    await createConversation();
+  }
+
+  newButton.addEventListener('click', async () => {
+    setStatus('');
+    await createConversation();
   });
 
   prioritySave.addEventListener('click', async () => {
@@ -470,7 +505,7 @@ if (chatPage) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (sending || activeId === null) return;
+    if (sending) return;
     const selection = currentModeSelection();
     let payload;
     try {
@@ -483,6 +518,12 @@ if (chatPage) {
     sendButton.disabled = true;
     setStatus('Envoi…');
     try {
+      // Aucune conversation sélectionnée (ex. 1er envoi avant le chargement) :
+      // on en crée une à la volée au lieu de ne rien faire.
+      if (activeId === null) {
+        const created = await createConversation();
+        if (created === null) return;
+      }
       await streamMessage(payload);
       input.value = '';
       updateCounter();
@@ -512,7 +553,7 @@ if (chatPage) {
 
   restoreModeSelection();
   updateCounter();
-  loadConversations();
+  loadConversations().then(ensureInitialSelection).catch(() => {});
   loadQuota();
   loadPriorityEngines();
 }

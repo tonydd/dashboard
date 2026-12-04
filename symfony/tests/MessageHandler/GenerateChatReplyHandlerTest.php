@@ -171,6 +171,10 @@ final class GenerateChatReplyHandlerTest extends TestCase
 
             return array_shift($mistralResponses) ?? new MockResponse('{}');
         });
+        // Préférence de source = nom de moteur : le 1er passage /search part avec
+        // le param engines, le 2e passage est général (dédup par URL).
+        $researchKeyValues = $this->createMock(KeyValueRepository::class);
+        $researchKeyValues->method('getValue')->willReturn(['wikipedia']);
 
         return new GenerateChatReplyHandler(
             $em,
@@ -185,7 +189,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new ChatResearchService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
                     $repository,
-                    $this->createMock(KeyValueRepository::class),
+                    $researchKeyValues,
                 ),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),

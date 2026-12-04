@@ -51,7 +51,7 @@ class ChatController extends AbstractController
         }
         $stored = $this->keyValues->getValue(KeyValueKey::ChatPriorityEngines);
 
-        return $this->json(['engines' => is_array($stored) ? array_values($stored) : ['wikipedia', 'reddit']]);
+        return $this->json(['engines' => is_array($stored) ? array_values($stored) : ['wikipedia.org', 'reddit.com']]);
     }
 
     #[Route('/priority-engines', name: 'api_chat_priority_engines_put', methods: ['PUT'])]
@@ -66,13 +66,14 @@ class ChatController extends AbstractController
         }
         $engines = $data['engines'] ?? null;
         if (!is_array($engines) || count($engines) > 10) {
-            return $this->json(['error' => 'Champ "engines" requis (tableau de 10 moteurs max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->json(['error' => 'Champ "engines" requis (tableau de 10 entrées max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
         $clean = [];
         foreach ($engines as $engine) {
+            // Accepte un nom de moteur SearXNG ("qwant") ou un domaine ("wikipedia.org").
             $engine = is_string($engine) ? strtolower(trim($engine)) : '';
-            if (!preg_match('/^[a-z0-9_-]{2,40}$/', $engine)) {
-                return $this->json(['error' => 'Nom de moteur invalide (2 à 40 caractères alphanumériques).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            if (!preg_match('/^[a-z0-9_.-]{2,60}$/', $engine)) {
+                return $this->json(['error' => 'Entrée invalide (nom de moteur ou domaine, 2 à 60 caractères).'], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
             $clean[] = $engine;
         }

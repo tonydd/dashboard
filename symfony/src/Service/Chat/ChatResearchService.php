@@ -37,12 +37,22 @@ final readonly class ChatResearchService
 {
     /** Borne technique en mode avancé : 15 sources × ~1200 caractères tiennent dans le contexte (32k). */
     private const MAX_SOURCES_DEEP = 15;
-    private const RESULTS_PER_QUERY = 5;
+    /**
+     * Résultats demandés à SearXNG par requête : pool élargi par rapport au cap
+     * du niveau, pour que les moteurs prioritaires classés plus bas dans le
+     * classement puissent remonter (la priorisation se fait localement).
+     */
+    private const SEARCH_POOL_PER_QUERY = 10;
     private const MAX_CHARS_PER_SOURCE = 1200;
     private const HISTORY_MESSAGES = 8;
 
-    /** Moteurs SearXNG prioritaires par défaut (Wikipédia, Reddit) si aucune préférence enregistrée. */
-    private const DEFAULT_PRIORITY_ENGINES = ['wikipedia', 'reddit'];
+    /**
+     * Sources prioritaires par défaut si aucune préférence enregistrée.
+     * Domaines (et non noms de moteurs) : depuis SearXNG 2026.12.1, les moteurs
+     * « wikipedia »/« reddit » ne produisent plus de résultats de liste, mais les
+     * URL wikipedia.org/reddit.com restent atteignables via les autres moteurs.
+     */
+    private const DEFAULT_PRIORITY_ENGINES = ['wikipedia.org', 'reddit.com'];
 
     /**
      * max_tokens appliqués par le middleware selon le niveau (LEVEL_PARAMS du
@@ -79,10 +89,14 @@ PROMPT;
         $frenchContext = $language === 'fr'
             ? "- La question est en français et porte sur le contexte français : appuie-toi prioritairement sur des sources françaises (administration, droit, marché, pratiques en France). Ne cite des sources étrangères (ex. américaines) que si elles sont vraiment pertinentes.\n"
             : '';
+        // Fallback ultime : les sources prioritaires configurées sont aussi
+        // indiquées dans le prompt (en complément du param engines / tri local).
+        $preferred = implode(', ', $this->priorityEngines());
 
         $prompt = <<<PROMPT
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement dans la langue de la question de l'utilisateur (ici : {$languageName}), sans jamais changer de langue.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
+- Privilégie les sources prioritaires configurées : {$preferred}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
 - Distingue faits établis, affirmations des sources et déductions.
 - Si les éléments sont insuffisants, dis-le explicitement plutôt que d'inventer.
@@ -100,7 +114,7 @@ PROMPT;
     ) {
     }
 
-    /** @return array<int, string> moteurs prioritaires configurés (défaut : wikipedia, reddit). */
+    /** @return array<int, string> moteurs/domaines prioritaires configurés (défaut : wikipedia.org, reddit.com). */
     public function priorityEngines(): array
     {
         $stored = $this->keyValues->getValue(KeyValueKey::ChatPriorityEngines);
@@ -270,39 +284,75 @@ PROMPT;
             ChatMessageLevel::Standard => 5,
             ChatMessageLevel::Deep => self::MAX_SOURCES_DEEP,
         };
-        $sources = [];
-        $seenUrls = [];
-        $addResult = function (array $result) use (&$sources, &$seenUrls, $maxSources): bool {
-            $url = is_string($result['url'] ?? null) ? $result['url'] : '';
-            if ($url === '' || isset($seenUrls[$url])) {
-                return true;
+        // Préférences = noms de moteurs SearXNG et/ou domaines (ex. "qwant",
+        // "service-public.fr"). Le paramètre `engines` de SearXNG ne restreint
+        // que les moteurs qu'il connaît (les inconnus sont ignorés), donc on
+        // l'envoie pour les noms de moteurs, et on re-trie localement ensuite en
+        // matchant aussi les hôtes d'URL — garantie indépendante de la version
+        // de SearXNG (wikipedia/reddit n'y existent plus comme moteurs de liste).
+        $preferred = $this->priorityEngines();
+        $engineNames = array_values(array_filter($preferred, static fn (string $p): bool => !str_contains($p, '.')));
+        $enginesParam = $engineNames === [] ? null : implode(',', $engineNames);
+        $isPreferred = static function (array $result) use ($preferred): bool {
+            $engines = [$result['engine'] ?? null];
+            if (is_array($result['engines'] ?? null)) {
+                $engines = array_merge($engines, $result['engines']);
             }
-            $seenUrls[$url] = true;
+            foreach ($engines as $engine) {
+                if (is_string($engine) && in_array(strtolower(trim($engine)), $preferred, true)) {
+                    return true;
+                }
+            }
+            $host = parse_url((string) ($result['url'] ?? ''), PHP_URL_HOST);
+            if (is_string($host)) {
+                foreach ($preferred as $pref) {
+                    if (str_contains($pref, '.') && ($host === $pref || str_ends_with($host, '.'.$pref))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $pool = [];
+        $seenUrls = [];
+        $collect = static function (array $results) use (&$pool, &$seenUrls): void {
+            foreach ($results as $result) {
+                $url = is_string($result['url'] ?? null) ? $result['url'] : '';
+                if ($url === '' || isset($seenUrls[$url])) {
+                    continue;
+                }
+                $seenUrls[$url] = true;
+                $pool[] = $result;
+            }
+        };
+        // 1er passage : moteurs prioritaires via le paramètre `engines` (si des
+        // noms de moteurs sont configurés).
+        if ($enginesParam !== null) {
+            foreach ($queries as $query) {
+                $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, $enginesParam, $searxngLanguage));
+            }
+        }
+        // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
+        foreach ($queries as $query) {
+            if (count($pool) >= $maxSources) {
+                break;
+            }
+            $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, null, $searxngLanguage));
+        }
+        // Tri stable : résultats des moteurs prioritaires d'abord, dans leur
+        // ordre d'arrivée, puis le reste. Les identifiants [n] sont attribués
+        // après ce classement pour que [1] soit la source la plus prioritaire.
+        usort($pool, static fn (array $a, array $b): int => ($isPreferred($b) ? 1 : 0) <=> ($isPreferred($a) ? 1 : 0));
+        $sources = [];
+        foreach (array_slice($pool, 0, $maxSources) as $result) {
+            $url = (string) $result['url'];
             $sources[] = [
                 'id' => count($sources) + 1,
                 'title' => is_string($result['title'] ?? null) && $result['title'] !== '' ? $result['title'] : $url,
                 'url' => $url,
                 'content' => mb_substr((string) ($result['content'] ?? ''), 0, self::MAX_CHARS_PER_SOURCE),
             ];
-
-            return count($sources) < $maxSources;
-        };
-        // 1er passage : moteurs prioritaires (wikipedia, reddit, …) si configurés.
-        $priorityEngines = implode(',', $this->priorityEngines());
-        foreach ($queries as $query) {
-            foreach ($this->middlewareClient->search($query, self::RESULTS_PER_QUERY, $priorityEngines, $searxngLanguage) as $result) {
-                if (!$addResult($result)) {
-                    return $sources;
-                }
-            }
-        }
-        // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
-        foreach ($queries as $query) {
-            foreach ($this->middlewareClient->search($query, self::RESULTS_PER_QUERY, null, $searxngLanguage) as $result) {
-                if (!$addResult($result)) {
-                    return $sources;
-                }
-            }
         }
 
         return $sources;

@@ -138,6 +138,15 @@
     return (Array.isArray(list) ? list : []).filter((c) => Boolean(c.archived) === Boolean(archived));
   }
 
+  /**
+   * Conversation à sélectionner automatiquement au chargement : la plus récente
+   * parmi les actives, ou null s'il n'y en a aucune (il faudra en créer une).
+   */
+  function pickInitialConversation(list) {
+    const active = sortConversations(filterConversations(list, false));
+    return active.length > 0 ? active[0] : null;
+  }
+
   /** Libellé du bouton d'archivage pour une conversation. */
   function archiveToggleLabel(archived) {
     return archived ? 'Désarchiver' : 'Archiver';
@@ -323,6 +332,7 @@
     interpret409,
     formatQuota,
     filterConversations,
+    pickInitialConversation,
     archiveToggleLabel,
     buildArchivePayload,
     escapeHtml,
