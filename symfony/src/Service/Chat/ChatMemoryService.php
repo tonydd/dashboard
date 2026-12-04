@@ -2,6 +2,7 @@
 
 namespace App\Service\Chat;
 
+use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
 use App\Repository\ChatMessageRepository;
@@ -18,7 +19,7 @@ use Doctrine\ORM\EntityManagerInterface;
 final readonly class ChatMemoryService
 {
     /** Prompt de résumé stable (identique à chaque appel, pour le cache de prompt llama.cpp). */
-    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"]}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons.";
+    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale).";
 
     private const SUMMARIZE_MAX_TOKENS = 400;
 
@@ -39,9 +40,10 @@ final readonly class ChatMemoryService
     }
 
     /**
-     * Fait générer et persister le résumé + les mots-clés d'un message.
-     * En cas d'échec (middleware occupé/indisponible, JSON invalide), laisse
-     * les champs à null : le sweep retentera plus tard.
+     * Fait générer et persister le résumé + les mots-clés d'un message, et
+     * renomme la conversation (titre court généré) si elle porte encore le
+     * titre par défaut. En cas d'échec (middleware occupé/indisponible, JSON
+     * invalide), laisse les champs à null : le sweep retentera plus tard.
      */
     public function summarize(ChatMessage $message): void
     {
@@ -58,9 +60,16 @@ final readonly class ChatMemoryService
             if ($data === null) {
                 return;
             }
-            [$summary, $keywords] = $data;
+            [$summary, $keywords, $title] = $data;
             $message->setSummary($summary);
             $message->setKeywords($keywords);
+            if ($title !== null) {
+                $conversation = $message->getConversation();
+                // Un titre personnalisé (posé à la création) n'est jamais écrasé.
+                if ($conversation->getTitle() === ChatConversation::DEFAULT_TITLE) {
+                    $conversation->setTitle($title);
+                }
+            }
             $this->em->flush();
         } catch (\Throwable) {
             // Échec silencieux : le sweep retentera.
@@ -136,8 +145,10 @@ final readonly class ChatMemoryService
 
     /**
      * Parse la réponse du LLM : JSON strict, tolère les blocs ```json ... ```.
+     * Le champ "title" est optionnel (rétrocompatibilité avec un ancien prompt
+     * mis en cache côté llama.cpp).
      *
-     * @return array{0: string, 1: array<int, string>}|null [summary, keywords] ou null si invalide
+     * @return array{0: string, 1: array<int, string>, 2: string|null}|null [summary, keywords, title] ou null si invalide
      */
     private function parseSummaryJson(string $raw): ?array
     {
@@ -158,7 +169,12 @@ final readonly class ChatMemoryService
             static fn ($keyword) => is_string($keyword) ? trim($keyword) : '',
             $keywords,
         ), static fn (string $keyword) => $keyword !== ''));
+        $title = $data['title'] ?? null;
+        $title = is_string($title) ? mb_substr(trim($title), 0, 200) : null;
+        if ($title === '') {
+            $title = null;
+        }
 
-        return [trim($summary), $keywords];
+        return [trim($summary), $keywords, $title];
     }
 }

@@ -8,6 +8,9 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: ChatConversationRepository::class)]
 class ChatConversation
 {
+    /** Titre par défaut : remplacé automatiquement par un titre généré après le premier summarize. */
+    public const DEFAULT_TITLE = 'Nouvelle conversation';
+
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]
@@ -18,7 +21,7 @@ class ChatConversation
     private DashboardUser $user;
 
     #[ORM\Column(length: 200)]
-    private string $title = 'Nouvelle conversation';
+    private string $title = self::DEFAULT_TITLE;
 
     #[ORM\Column]
     private bool $archived = false;

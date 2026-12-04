@@ -21,7 +21,7 @@ final class SummarizeChatMessageHandlerTest extends TestCase
     public function testDoneAssistantMessageWithoutSummaryIsSummarized(): void
     {
         $message = $this->message(ChatMessageRole::Assistant, ChatMessageStatus::Done, null);
-        $payload = json_encode(['summary' => 'Résumé du message.', 'keywords' => ['chaudière']]);
+        $payload = json_encode(['summary' => 'Résumé du message.', 'keywords' => ['chaudière'], 'title' => 'Chaudière et chauffage']);
         $responses = [new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))];
         $calls = 0;
 
@@ -30,6 +30,7 @@ final class SummarizeChatMessageHandlerTest extends TestCase
         self::assertSame(1, $calls, 'Le LLM local est appelé une fois.');
         self::assertSame('Résumé du message.', $message->getSummary());
         self::assertSame(['chaudière'], $message->getKeywords());
+        self::assertSame('Chaudière et chauffage', $message->getConversation()->getTitle(), 'Le summarize renomme la conversation (titre par défaut).');
     }
 
     public function testNonAssistantOrNotDoneOrAlreadySummarizedMessagesAreIgnored(): void

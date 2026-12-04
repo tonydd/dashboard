@@ -29,16 +29,42 @@ final class ChatMemoryServiceTest extends TestCase
         self::assertSame($words, array_unique($words), 'Pas de doublons.');
     }
 
-    public function testSummarizePersistsSummaryAndKeywordsFromStrictJson(): void
+    public function testSummarizePersistsSummaryKeywordsAndRenamesDefaultTitle(): void
     {
         $message = $this->assistantMessage('Réponse sur la chaudière');
-        $payload = json_encode(['summary' => 'La chaudière chauffe bien.', 'keywords' => ['chaudière', 'chauffage']]);
+        $payload = json_encode(['summary' => 'La chaudière chauffe bien.', 'keywords' => ['chaudière', 'chauffage'], 'title' => 'Entretien de la chaudière']);
         $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))]);
 
         $service->summarize($message);
 
         self::assertSame('La chaudière chauffe bien.', $message->getSummary());
         self::assertSame(['chaudière', 'chauffage'], $message->getKeywords());
+        self::assertSame('Entretien de la chaudière', $message->getConversation()->getTitle(), 'Titre par défaut remplacé par le titre généré.');
+    }
+
+    public function testSummarizeNeverOverwritesCustomTitle(): void
+    {
+        $message = $this->assistantMessage('Réponse');
+        $message->getConversation()->setTitle('Mon titre perso');
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x'], 'title' => 'Titre généré']);
+        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))]);
+
+        $service->summarize($message);
+
+        self::assertSame('Mon titre perso', $message->getConversation()->getTitle(), 'Un titre personnalisé n’est jamais écrasé.');
+    }
+
+    public function testSummarizeWithoutTitleKeepsDefaultTitle(): void
+    {
+        // Rétrocompat : ancien prompt en cache côté llama.cpp sans champ title.
+        $message = $this->assistantMessage('Réponse');
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x']]);
+        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))]);
+
+        $service->summarize($message);
+
+        self::assertSame('Résumé.', $message->getSummary());
+        self::assertSame(ChatConversation::DEFAULT_TITLE, $message->getConversation()->getTitle());
     }
 
     public function testSummarizeToleratesFencedJsonBlock(): void

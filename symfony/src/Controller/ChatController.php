@@ -105,7 +105,7 @@ class ChatController extends AbstractController
         }
         $title = trim((string) ($data['title'] ?? ''));
         if ($title === '') {
-            $title = 'Nouvelle conversation';
+            $title = ChatConversation::DEFAULT_TITLE;
         }
         if (mb_strlen($title) > 200) {
             return $this->json(['error' => 'Titre trop long (200 caractères max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
