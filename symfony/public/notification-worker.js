@@ -3,8 +3,8 @@
 const CACHE_NAME = 'dashboard-app-v1';
 const PRECACHE_URLS = [
   '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
+  '/app-icons/icon-192.png',
+  '/app-icons/icon-512.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,7 +55,7 @@ self.addEventListener('fetch', (event) => {
 
   // Assets statiques (assets compilés, icônes, manifest, worker) : cache-first
   // avec revalidation en arrière-plan (stale-while-revalidate).
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/app-icons/')
       || url.pathname === '/manifest.json' || url.pathname === '/manifest-camera-node.json'
       || url.pathname === '/notification-worker.js') {
     event.respondWith((async () => {
@@ -93,7 +93,7 @@ self.addEventListener('push', (event) => {
   }
   const options = {
     body: typeof payload.message === 'string' ? payload.message : '',
-    icon: '/icons/icon-192.png',
+    icon: '/app-icons/icon-192.png',
     data: { url },
   };
   if (typeof payload.id === 'string' && payload.id.length <= 128) options.tag = payload.id;

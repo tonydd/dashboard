@@ -18,7 +18,7 @@ final class PwaMetaTest extends WebTestCase
         $html = $client->getResponse()->getContent();
 
         self::assertStringContainsString('rel="manifest" href="/manifest.json"', $html);
-        self::assertStringContainsString('rel="apple-touch-icon" href="/icons/icon-192.png"', $html);
+        self::assertStringContainsString('rel="apple-touch-icon" href="/app-icons/icon-192.png"', $html);
         self::assertStringContainsString('name="apple-mobile-web-app-capable" content="yes"', $html);
         self::assertStringContainsString('name="mobile-web-app-capable" content="yes"', $html);
         self::assertStringContainsString('name="apple-mobile-web-app-status-bar-style"', $html);
