@@ -108,6 +108,25 @@ final class ChatContextBuilderTest extends TestCase
         self::assertStringNotContainsString('Mémoire', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
     }
 
+    public function testSystemPromptForcesLanguageOfLastUserMessage(): void
+    {
+        $conversation = new ChatConversation();
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Bonjour, comment ça va ?'),
+        ]);
+        $builder = new ChatContextBuilder($repository, $this->memoryService());
+        self::assertStringContainsString('Réponds impérativement en français.', $builder->build($conversation)[0]['content']);
+
+        $conversationEn = new ChatConversation();
+        $repositoryEn = $this->createMock(ChatMessageRepository::class);
+        $repositoryEn->method('findByConversationOrdered')->willReturn([
+            (new ChatMessage())->setConversation($conversationEn)->setRole(ChatMessageRole::User)->setContent('What is the weather like today?'),
+        ]);
+        $builderEn = new ChatContextBuilder($repositoryEn, $this->memoryService());
+        self::assertStringContainsString('Réponds impérativement en anglais.', $builderEn->build($conversationEn)[0]['content']);
+    }
+
     public function testBuildProUsesExpertSystemPromptAndKeepsHistoryAndMemory(): void
     {
         $conversation = new ChatConversation();

@@ -186,15 +186,20 @@ final readonly class ChatMiddlewareClient
      * Recherche web via le proxy SearXNG du middleware (GET /search, format=json forcé).
      *
      * @param string|null $engines liste de moteurs SearXNG prioritaires (ex. "wikipedia,reddit"), null = recherche générale
+     * @param string|null $language code de langue SearXNG (ex. "fr-FR") transmis tel quel au proxy /search
+     *                              pour biaiser les résultats vers cette langue/pays
      * @return array<int, array<string, mixed>> entrées du champ "results" de SearXNG
      * @throws ChatMiddlewareException sur erreur HTTP ou réponse invalide
      */
-    public function search(string $query, int $maxResults = 10, ?string $engines = null): array
+    public function search(string $query, int $maxResults = 10, ?string $engines = null, ?string $language = null): array
     {
         $url = rtrim($this->researchMiddlewareUrl, '/').'/search';
         $queryParams = ['q' => $query, 'format' => 'json'];
         if ($engines !== null && $engines !== '') {
             $queryParams['engines'] = $engines;
+        }
+        if ($language !== null && $language !== '') {
+            $queryParams['language'] = $language;
         }
         try {
             $response = $this->httpClient->request('GET', $url, [

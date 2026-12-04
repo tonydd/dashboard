@@ -16,14 +16,14 @@ use App\Repository\ChatMessageRepository;
  */
 final readonly class ChatContextBuilder
 {
-    private const SYSTEM_PROMPT = "Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds en français, de façon concise et factuelle. Si tu ne sais pas, dis-le clairement.";
+    private const SYSTEM_PROMPT = "Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds de façon concise et factuelle, dans la langue du dernier message de l'utilisateur. Si tu ne sais pas, dis-le clairement.";
 
     private const PRO_SYSTEM_PROMPT = <<<'PROMPT'
 Tu es un expert de très haut niveau, reconnu pour la rigueur et la fiabilité de tes réponses.
 Considère la question de l'utilisateur comme très pointue : elle mérite une réponse exacte, structurée et approfondie.
 Vérifie chaque fait avant de l'énoncer (fact-checking) et indique tes sources quand c'est pertinent.
 Ne extrapole jamais : si tu n'es pas certain d'une information, réponds explicitement « je ne sais pas » plutôt que d'inventer ou d'halluciner une réponse.
-Réponds en français, de manière claire, factuelle et sans remplissage.
+Réponds dans la langue du dernier message de l'utilisateur, de manière claire, factuelle et sans remplissage.
 PROMPT;
 
     public function __construct(
@@ -63,22 +63,24 @@ PROMPT;
         $recent = array_slice($all, max(0, count($all) - $window));
 
         $system = $systemPrompt;
-        if ($user instanceof DashboardUser) {
-            // La mémoire est recherchée à partir du dernier message user (le nouveau prompt).
-            $lastUserMessage = null;
-            foreach (array_reverse($recent) as $message) {
-                if ($message->getRole() === ChatMessageRole::User) {
-                    $lastUserMessage = $message;
-                    break;
-                }
+        // Le dernier message user sert aussi à détecter la langue de la réponse.
+        $lastUserMessage = null;
+        foreach (array_reverse($recent) as $message) {
+            if ($message->getRole() === ChatMessageRole::User) {
+                $lastUserMessage = $message;
+                break;
             }
-            if ($lastUserMessage !== null) {
-                $section = $this->memoryService->buildMemorySection(
-                    $this->memoryService->findRelevantMemories($user, $lastUserMessage->getContent()),
-                );
-                if ($section !== '') {
-                    $system .= "\n\n".$section;
-                }
+        }
+        // Cohérence de langue : le LLM répond dans la langue du dernier message user.
+        $languageName = ChatLanguageDetector::name(ChatLanguageDetector::detect($lastUserMessage?->getContent() ?? ''));
+        $system .= "\nRéponds impérativement en {$languageName}.";
+        if ($user instanceof DashboardUser && $lastUserMessage !== null) {
+            // La mémoire est recherchée à partir du dernier message user (le nouveau prompt).
+            $section = $this->memoryService->buildMemorySection(
+                $this->memoryService->findRelevantMemories($user, $lastUserMessage->getContent()),
+            );
+            if ($section !== '') {
+                $system .= "\n\n".$section;
             }
         }
 

@@ -131,6 +131,29 @@ final class ChatMiddlewareClientTest extends TestCase
         self::assertSame('https://a.example', $results[0]['url']);
     }
 
+    public function testSearchSendsLanguageParamWhenProvided(): void
+    {
+        $seen = [];
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static function (string $method, string $url, array $options) use (&$seen): MockResponse {
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $qs);
+                $seen[] = $qs;
+
+                return new MockResponse(json_encode(['results' => []]));
+            }),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+
+        $client->search('PER tranche 11 %', 5, null, 'fr-FR');
+        $client->search('retirement account', 5, null, 'en-US');
+        $client->search('sans langue', 5);
+
+        self::assertSame('fr-FR', $seen[0]['language'] ?? null);
+        self::assertSame('en-US', $seen[1]['language'] ?? null);
+        self::assertArrayNotHasKey('language', $seen[2], 'Sans langue explicite, le param est omis.');
+    }
+
     public function testSearchWithoutEnginesOmitsParamAndHttpErrorRaises(): void
     {
         $seen = [];
