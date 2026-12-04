@@ -12,8 +12,10 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 
 /**
  * Consomme SummarizeChatMessage (transport async) : ne traite que les
- * messages assistant terminés (done) sans résumé. Toute erreur est
- * avalée : le sweep retentera plus tard.
+ * messages assistant terminés (done) sans résumé. Ne plante JAMAIS :
+ * message ou conversation supprimé entre-temps, LLM indisponible, etc.
+ * Toute erreur est avalée (le sweep ne retient de toute façon que les
+ * messages dont la conversation existe encore).
  */
 #[AsMessageHandler]
 final readonly class SummarizeChatMessageHandler
@@ -26,19 +28,19 @@ final readonly class SummarizeChatMessageHandler
 
     public function __invoke(SummarizeChatMessage $message): void
     {
-        $chatMessage = $this->em->find(ChatMessage::class, $message->chatMessageId);
-        if (!$chatMessage instanceof ChatMessage
-            || $chatMessage->getRole() !== ChatMessageRole::Assistant
-            || $chatMessage->getStatus() !== ChatMessageStatus::Done
-            || $chatMessage->getSummary() !== null
-            || $chatMessage->getFinishedAt() === null) {
-            return;
-        }
-
         try {
+            $chatMessage = $this->em->find(ChatMessage::class, $message->chatMessageId);
+            if (!$chatMessage instanceof ChatMessage
+                || $chatMessage->getRole() !== ChatMessageRole::Assistant
+                || $chatMessage->getStatus() !== ChatMessageStatus::Done
+                || $chatMessage->getSummary() !== null
+                || $chatMessage->getFinishedAt() === null) {
+                return;
+            }
+
             $this->memoryService->summarize($chatMessage);
         } catch (\Throwable) {
-            // Le sweep retentera.
+            // Conversation supprimée entre-temps ou erreur LLM : on avale tout.
         }
     }
 }

@@ -86,7 +86,7 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         }
     }
 
-    public function testFindUnsummarizedDoneOnlyReturnsOldEnoughDoneMessages(): void
+    public function testFindUnsummarizedDoneOnlyReturnsMessagesOfOldEnoughConversations(): void
     {
         self::bootKernel();
         $em = self::getContainer()->get(EntityManagerInterface::class);
@@ -94,31 +94,38 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         $repository = $em->getRepository(ChatMessage::class);
 
         $user = $this->createUser($em, 'mem-sweep-');
-        $conv = (new ChatConversation())->setUser($user)->setTitle('conv');
-        $em->persist($conv);
+        $oldConv = (new ChatConversation())->setUser($user)->setTitle('vieille conv');
+        $oldConv->setCreatedAt(new \DateTimeImmutable('-30 minutes'));
+        $recentConv = (new ChatConversation())->setUser($user)->setTitle('conv récente');
+        $em->persist($oldConv);
+        $em->persist($recentConv);
 
-        $old = $this->assistantDone($conv, 'vieux', null);
-        $old->setFinishedAt(new \DateTimeImmutable('-30 minutes'));
-        $recent = $this->assistantDone($conv, 'récent', null);
+        // Le délai du sweep se mesure sur la CRÉATION de la conversation, pas sur
+        // la fin du message : un message qui vient de finir est retenu si la
+        // conversation a plus d'1 minute.
+        $old = $this->assistantDone($oldConv, 'vieux', null);
+        $old->setFinishedAt(new \DateTimeImmutable('-1 minute'));
+        $recent = $this->assistantDone($recentConv, 'récent', null);
         $recent->setFinishedAt(new \DateTimeImmutable('-1 minute'));
-        $summarized = $this->assistantDone($conv, 'déjà résumé', ['x']);
-        $summarized->setFinishedAt(new \DateTimeImmutable('-30 minutes'));
+        $summarized = $this->assistantDone($oldConv, 'déjà résumé', ['x']);
+        $summarized->setFinishedAt(new \DateTimeImmutable('-1 minute'));
         $em->persist($old);
         $em->persist($recent);
         $em->persist($summarized);
         $em->flush();
 
         try {
-            $results = $repository->findUnsummarizedDone(10, 20);
+            $results = $repository->findUnsummarizedDone(1, 20);
             $ids = array_map(static fn (ChatMessage $m) => $m->getId(), $results);
-            self::assertContains($old->getId(), $ids);
-            self::assertNotContains($recent->getId(), $ids, 'Trop récent (< 10 min) : exclu.');
+            self::assertContains($old->getId(), $ids, 'Conversation créée il y a plus d’1 min : retenu.');
+            self::assertNotContains($recent->getId(), $ids, 'Conversation créée à l’instant (< 1 min) : exclue.');
             self::assertNotContains($summarized->getId(), $ids, 'Déjà résumé : exclu.');
         } finally {
             foreach ([$old, $recent, $summarized] as $m) {
                 $em->remove($m);
             }
-            $em->remove($conv);
+            $em->remove($oldConv);
+            $em->remove($recentConv);
             $this->removeUser($em, $user);
             $em->flush();
         }

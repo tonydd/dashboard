@@ -34,10 +34,9 @@ final readonly class GenerateChatReplyHandler
         $chatMessage->setStartedAt(new \DateTimeImmutable());
         $this->em->flush();
 
-        // Pas de résumé ici : il est généré par le sweep de mémoire, 1h après
-        // le dernier échange (voir ChatMemorySweepHandler), pour laisser le
-        // temps à la conversation d'évoluer. La commande app:chat:summarize
-        // permet de forcer la génération immédiate (tests).
+        // Pas de résumé ici : il est généré par le sweep de mémoire, 1 min après
+        // la création de la conversation (voir ChatMemorySweepHandler). La
+        // commande app:chat:summarize permet de forcer la génération immédiate.
         try {
             $this->agentService->generate($chatMessage);
         } catch (\Throwable $e) {

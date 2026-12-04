@@ -77,21 +77,24 @@ class ChatMessageRepository extends ServiceEntityRepository
     }
 
     /**
-     * Messages assistant terminés (done) sans résumé, terminés depuis plus de
-     * $olderThanMinutes minutes — cibles du sweep de mémoire (filet de sécurité).
+     * Messages assistant terminés (done) sans résumé dont la conversation a été
+     * créée depuis plus de $olderThanMinutes minutes — cibles du sweep de mémoire
+     * (filet de sécurité). La jointure interne exclut les messages orphelins
+     * (conversation supprimée entre-temps).
      *
      * @return ChatMessage[]
      */
-    public function findUnsummarizedDone(int $olderThanMinutes = 10, int $limit = 20): array
+    public function findUnsummarizedDone(int $olderThanMinutes = 1, int $limit = 20): array
     {
         $cutoff = new \DateTimeImmutable("-{$olderThanMinutes} minutes");
 
         return $this->createQueryBuilder('m')
+            ->innerJoin('m.conversation', 'c')
             ->andWhere('m.role = :role')
             ->andWhere('m.status = :status')
             ->andWhere('m.summary IS NULL')
             ->andWhere('m.finishedAt IS NOT NULL')
-            ->andWhere('m.finishedAt < :cutoff')
+            ->andWhere('c.createdAt < :cutoff')
             ->setParameter('role', ChatMessageRole::Assistant)
             ->setParameter('status', ChatMessageStatus::Done)
             ->setParameter('cutoff', $cutoff)
@@ -99,6 +102,17 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->setMaxResults($limit)
             ->getQuery()
             ->getResult();
+    }
+
+    /** Suppression en masse des messages d'une conversation (avant suppression de la conversation). */
+    public function deleteAllForConversation(ChatConversation $conversation): void
+    {
+        $this->createQueryBuilder('m')
+            ->delete()
+            ->where('m.conversation = :conversation')
+            ->setParameter('conversation', $conversation)
+            ->getQuery()
+            ->execute();
     }
 
     /**

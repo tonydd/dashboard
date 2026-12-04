@@ -16,7 +16,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 
 final class ChatMemorySweepHandlerTest extends TestCase
 {
-    public function testSweepWaitsOneHourBeforeDispatchingSummaries(): void
+    public function testSweepWaitsOneMinuteAfterConversationCreationBeforeDispatchingSummaries(): void
     {
         $message = (new ChatMessage())
             ->setConversation(new ChatConversation())
@@ -27,10 +27,10 @@ final class ChatMemorySweepHandlerTest extends TestCase
         $ref->setValue($message, 21);
 
         $repository = $this->createMock(ChatMessageRepository::class);
-        // Le sweep ne retient que les messages terminés depuis plus d'1h.
+        // Le sweep ne retient que les messages des conversations créées depuis plus d'1 min.
         $repository->expects(self::once())
             ->method('findUnsummarizedDone')
-            ->with(60, 20)
+            ->with(1, 20)
             ->willReturn([$message]);
 
         $dispatched = [];

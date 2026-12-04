@@ -141,6 +141,26 @@ class ChatController extends AbstractController
         return $this->json($this->serializeConversation($conversation));
     }
 
+    #[Route('/conversations/{id}', name: 'api_chat_conversation_delete', requirements: ['id' => '\d+'], methods: ['DELETE'])]
+    public function deleteConversation(int $id): Response
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        if ($this->messages->hasPendingAssistantInConversation($conversation)) {
+            // Ne jamais supprimer une conversation dont une génération est en cours.
+            return $this->json(['error' => 'Une génération est en cours dans cette conversation.'], Response::HTTP_CONFLICT);
+        }
+        $this->conversationService->delete($conversation);
+
+        return new Response('', Response::HTTP_NO_CONTENT);
+    }
+
     #[Route('/conversations', name: 'api_chat_conversation_list', methods: ['GET'])]
     public function listConversations(Request $request): JsonResponse
     {

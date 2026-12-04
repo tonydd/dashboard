@@ -10,6 +10,7 @@ if (chatPage) {
   const newButton = chatPage.querySelector('[data-chat-new]');
   const tabButtons = [...chatPage.querySelectorAll('[data-chat-tab]')];
   const archiveButton = chatPage.querySelector('[data-chat-archive]');
+  const deleteButton = chatPage.querySelector('[data-chat-delete]');
   const titleEl = chatPage.querySelector('[data-chat-title]');
   const messagesEl = chatPage.querySelector('[data-chat-messages]');
   const statusEl = chatPage.querySelector('[data-chat-status]');
@@ -222,12 +223,14 @@ if (chatPage) {
     if (!activeConversation) {
       titleEl.textContent = 'Aucune conversation sélectionnée';
       archiveButton.hidden = true;
+      deleteButton.hidden = true;
       renderMessages();
       return;
     }
     titleEl.textContent = activeConversation.title;
     archiveButton.hidden = false;
     archiveButton.textContent = logic.archiveToggleLabel(activeConversation.archived);
+    deleteButton.hidden = false;
     renderMessages();
     renderSidebar();
   }
@@ -377,6 +380,28 @@ if (chatPage) {
     }
     await createConversation();
   }
+
+  deleteButton.addEventListener('click', async () => {
+    if (!activeConversation) return;
+    if (!window.confirm(`Supprimer définitivement « ${activeConversation.title} » et tous ses messages ?`)) return;
+    const deletedId = activeConversation.id;
+    try {
+      const response = await api(`/api/chat/conversations/${deletedId}`, 'DELETE');
+      if (!response.ok) {
+        setStatus(response.data.error || 'Suppression impossible.');
+        return;
+      }
+      activeId = null;
+      activeConversation = null;
+      await loadConversations();
+      renderActive();
+      setStatus('Conversation supprimée.');
+      // Sélectionne la plus récente restante (ou en crée une s'il n'y en a plus).
+      await ensureInitialSelection();
+    } catch (error) {
+      setStatus(error.message);
+    }
+  });
 
   newButton.addEventListener('click', async () => {
     setStatus('');

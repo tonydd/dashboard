@@ -38,7 +38,10 @@
     <section class="chat-main">
       <div class="chat-main-header">
         <h2 data-chat-title>Aucune conversation sélectionnée</h2>
-        <button type="button" class="chat-archive-btn" data-chat-archive hidden>Archiver</button>
+        <div class="chat-header-actions">
+          <button type="button" class="chat-archive-btn" data-chat-archive hidden>Archiver</button>
+          <button type="button" class="chat-delete-btn" data-chat-delete hidden>Supprimer</button>
+        </div>
       </div>
       <div class="chat-messages" data-chat-messages aria-live="polite"></div>
       <p class="chat-status" data-chat-status role="status" aria-live="polite"></p>

@@ -59,6 +59,21 @@ final class SummarizeChatMessageHandlerTest extends TestCase
         self::assertTrue(true);
     }
 
+    public function testDeletedConversationNeverCrashesTheJob(): void
+    {
+        // Message introuvable (conversation supprimée entre le sweep et le handler).
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('find')->willReturn(null);
+        (new SummarizeChatMessageHandler($em, $this->memoryService([])))(new SummarizeChatMessage(999));
+
+        // Le lookup lui-même en erreur (ex. conversation supprimée) : tout est avalé.
+        $emError = $this->createMock(EntityManagerInterface::class);
+        $emError->method('find')->willThrowException(new \RuntimeException('conversation supprimée'));
+        (new SummarizeChatMessageHandler($emError, $this->memoryService([])))(new SummarizeChatMessage(1000));
+
+        self::assertTrue(true, 'Aucune exception propagée : le job ne plante jamais.');
+    }
+
     public function testMiddlewareFailureLeavesSummaryNullWithoutThrowing(): void
     {
         $message = $this->message(ChatMessageRole::Assistant, ChatMessageStatus::Done, null);

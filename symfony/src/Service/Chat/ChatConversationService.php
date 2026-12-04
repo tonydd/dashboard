@@ -9,10 +9,11 @@ use App\Repository\ChatMessageRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Création et archivage des conversations d'un utilisateur.
+ * Création, archivage et suppression des conversations d'un utilisateur.
  * Règle métier : au-delà de MAX_ACTIVE_CONVERSATIONS actives, la plus ancienne
  * conversation active est archivée automatiquement à la création d'une
- * nouvelle (jamais supprimée, flag `archived` uniquement).
+ * nouvelle (jamais supprimée automatiquement, flag `archived` uniquement ;
+ * la suppression définitive est explicite, via delete()).
  */
 final readonly class ChatConversationService
 {
@@ -44,6 +45,17 @@ final readonly class ChatConversationService
     public function setArchived(ChatConversation $conversation, bool $archived): void
     {
         $conversation->setArchived($archived);
+        $this->em->flush();
+    }
+
+    /**
+     * Supprime définitivement une conversation et tous ses messages.
+     * Le scoping user et l'absence de génération en cours sont vérifiés par l'appelant.
+     */
+    public function delete(ChatConversation $conversation): void
+    {
+        $this->messages->deleteAllForConversation($conversation);
+        $this->em->remove($conversation);
         $this->em->flush();
     }
 

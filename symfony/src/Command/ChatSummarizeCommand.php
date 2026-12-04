@@ -15,14 +15,14 @@ use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * Force la génération immédiate des résumés (mémoire chat) sans attendre
- * le délai d'1h du sweep — utile pour les tests et le débogage.
+ * le délai d'1 min du sweep — utile pour les tests et le débogage.
  *
  *   app:chat:summarize                 # tous les messages done sans résumé
  *   app:chat:summarize --message-id=42 # un message précis
  */
 #[AsCommand(
     name: 'app:chat:summarize',
-    description: 'Dispatche immédiatement la génération des résumés de la mémoire chat (sans attendre le sweep à +1h).',
+    description: 'Dispatche immédiatement la génération des résumés de la mémoire chat (sans attendre le sweep à +1 min).',
 )]
 final class ChatSummarizeCommand extends Command
 {
@@ -59,7 +59,7 @@ final class ChatSummarizeCommand extends Command
         }
 
         // Sans option : tous les messages assistant done sans résumé, quel que
-        // soit leur âge (le sweep, lui, n'agit qu'après 1h).
+        // soit l'âge de la conversation (le sweep, lui, n'agit qu'après 1 min).
         $targets = $this->messages->findUnsummarizedDone(0, self::MAX_DISPATCH);
         foreach ($targets as $message) {
             $this->bus->dispatch(new SummarizeChatMessage((int) $message->getId()));

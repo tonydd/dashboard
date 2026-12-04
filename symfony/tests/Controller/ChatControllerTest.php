@@ -35,6 +35,8 @@ final class ChatControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/conversations/1/messages/stream', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
+        $client->request('DELETE', '/api/chat/conversations/1');
+        self::assertResponseStatusCodeSame(401);
     }
 
     public function testCreateConversationReturns201(): void
@@ -390,6 +392,79 @@ final class ChatControllerTest extends WebTestCase
 
             $client->request('PUT', '/api/chat/priority-engines', server: $server, content: json_encode(['engines' => ['pas valide!']]));
             self::assertResponseStatusCodeSame(422);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testDeleteConversationRemovesItAndItsMessages(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-del-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('À supprimer');
+            $em->persist($conversation);
+            $message = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Bonjour à supprimer')->setStatus(ChatMessageStatus::Done);
+            $em->persist($message);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($user);
+            $client->request('DELETE', "/api/chat/conversations/{$id}");
+            self::assertResponseStatusCodeSame(204);
+
+            $em->clear();
+            self::assertNull($em->find(ChatConversation::class, $id), 'Conversation supprimée.');
+            self::assertNull($em->getRepository(ChatMessage::class)->findOneBy(['content' => 'Bonjour à supprimer']), 'Messages supprimés aussi.');
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testDeleteConversationOfOtherUserReturns404(): void
+    {
+        $client = static::createClient();
+        $owner = $this->createUser('chat-del-owner-');
+        $other = $this->createUser('chat-del-other-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($owner)->setTitle('Pas à toi');
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($other);
+            $client->request('DELETE', "/api/chat/conversations/{$id}");
+            self::assertResponseStatusCodeSame(404);
+
+            $em->clear();
+            self::assertNotNull($em->find(ChatConversation::class, $id), 'La conversation du propriétaire est intacte.');
+        } finally {
+            $this->removeUser($other);
+            $this->removeUser($owner);
+        }
+    }
+
+    public function testDeleteConversationWithPendingGenerationReturns409(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-del-busy-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $pending = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
+            $em->persist($pending);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($user);
+            $client->request('DELETE', "/api/chat/conversations/{$id}");
+            self::assertResponseStatusCodeSame(409);
+
+            $em->clear();
+            self::assertNotNull($em->find(ChatConversation::class, $id), 'Génération en cours : la conversation est conservée.');
         } finally {
             $this->removeUser($user);
         }
