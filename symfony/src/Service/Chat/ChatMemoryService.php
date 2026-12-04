@@ -5,6 +5,7 @@ namespace App\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
+use App\Enum\ChatMessageLevel;
 use App\Repository\ChatMessageRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -48,6 +49,10 @@ final readonly class ChatMemoryService
     public function summarize(ChatMessage $message): void
     {
         try {
+            // Niveau "fast" : le middleware force alors reasoning_effort=none —
+            // sinon LFM3 peut coucher sa réponse dans reasoning_content et
+            // laisser content vide ("réponse vide"), le résumé échouant alors
+            // silencieusement.
             $raw = $this->middlewareClient->chat(
                 [
                     ['role' => 'system', 'content' => self::SUMMARIZE_SYSTEM_PROMPT],
@@ -55,6 +60,7 @@ final readonly class ChatMemoryService
                 ],
                 self::SUMMARIZE_MAX_TOKENS,
                 0.1,
+                ChatMessageLevel::Fast->value,
             );
             $data = $this->parseSummaryJson($raw);
             if ($data === null) {
