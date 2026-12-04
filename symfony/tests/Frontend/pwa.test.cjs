@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const logic = require(path.join(__dirname, '..', '..', 'assets', 'pwaLogic.cjs'));
+const logic = require(path.join(__dirname, '..', '..', 'assets', 'pwaLogic.js'));
 
 test('isStandalone détecte les modes installés et navigator.standalone', () => {
   assert.equal(logic.isStandalone(true, 'browser'), true);

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const logic = require(path.join(__dirname, '..', '..', 'assets', 'chatLogic.cjs'));
+const logic = require(path.join(__dirname, '..', '..', 'assets', 'chatLogic.js'));
 
 test('nextPollDelay et shouldStopPolling selon le statut', () => {
   assert.equal(logic.nextPollDelay('pending'), 3000);

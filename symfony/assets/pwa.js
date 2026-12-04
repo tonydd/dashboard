@@ -1,5 +1,5 @@
 import './styles/pwa.css';
-import './pwaLogic.cjs';
+import './pwaLogic.js';
 
 // Enregistrement du service worker racine (app-shell hors-ligne + push) sur
 // toutes les pages ; l'enregistrement est idempotent.

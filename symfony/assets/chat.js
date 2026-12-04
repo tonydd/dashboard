@@ -1,5 +1,5 @@
 import './styles/chat.css';
-import './chatLogic.cjs';
+import './chatLogic.js';
 
 const logic = globalThis.ChatLogic;
 const chatPage = document.querySelector('[data-chat-page]');
