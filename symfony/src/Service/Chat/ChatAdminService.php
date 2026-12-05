@@ -1,0 +1,131 @@
+<?php
+
+namespace App\Service\Chat;
+
+use App\Enum\KeyValueKey;
+use App\Repository\KeyValueRepository;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+/**
+ * Pilotage admin du LLM local via le research-middleware :
+ * - GET /admin/config  : configuration courante (profils par mode + serveur) ;
+ * - PUT /admin/config  : sauvegarde ; le middleware redémarre llama-server
+ *   via le superviseur si les paramètres de démarrage ont changé.
+ *
+ * Après chaque lecture/écriture réussie, un snapshot des profils est stocké en
+ * KeyValue (ChatLlmProfiles) : la génération l'utilise pour estimer la
+ * progression du flux (max_tokens effectifs par niveau) sans requête HTTP.
+ */
+final readonly class ChatAdminService
+{
+    private const CONFIG_TIMEOUT_SECONDS = 8;
+
+    /** PUT /admin/config peut déclencher un redémarrage du backend LLM. */
+    private const SAVE_TIMEOUT_SECONDS = 330;
+
+    public function __construct(
+        private HttpClientInterface $httpClient,
+        private string $researchMiddlewareUrl,
+        private string $researchMiddlewareToken,
+        private KeyValueRepository $keyValues,
+    ) {
+    }
+
+    /**
+     * @return array{profiles: array<string, mixed>, server: array<string, mixed>}|null
+     *         null si le middleware est injoignable ou répond mal (page admin : afficher les valeurs de repli)
+     */
+    public function fetchConfig(): ?array
+    {
+        try {
+            $response = $this->httpClient->request('GET', $this->url('/admin/config'), [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'timeout' => self::CONFIG_TIMEOUT_SECONDS,
+            ]);
+            if ($response->getStatusCode() !== 200) {
+                return null;
+            }
+            $data = $response->toArray();
+        } catch (ExceptionInterface|TransportException) {
+            return null;
+        }
+        $profiles = $data['profiles'] ?? null;
+        $server = $data['server'] ?? null;
+        if (!is_array($profiles) || !is_array($server)) {
+            return null;
+        }
+        $this->storeSnapshot(['profiles' => $profiles]);
+
+        return ['profiles' => $profiles, 'server' => $server];
+    }
+
+    /**
+     * Sauvegarde la configuration LLM côté middleware.
+     *
+     * @param array<string, mixed> $profiles profils par mode (fast|standard|deep)
+     * @param array<string, mixed> $server   paramètres de démarrage llama-server
+     * @return array{ok: bool, restarted: bool, message: string} message lisible pour le flash admin
+     */
+    public function saveConfig(array $profiles, array $server): array
+    {
+        try {
+            $response = $this->httpClient->request('PUT', $this->url('/admin/config'), [
+                'headers' => [
+                    'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
+                    'Content-Type' => 'application/json',
+                ],
+                'json' => ['profiles' => $profiles, 'server' => $server],
+                'timeout' => self::SAVE_TIMEOUT_SECONDS,
+            ]);
+            $status = $response->getStatusCode();
+            $data = $response->toArray();
+        } catch (ExceptionInterface|TransportException $e) {
+            return ['ok' => false, 'restarted' => false, 'message' => 'Middleware LLM injoignable : '.($e->getMessage() ?: 'erreur réseau').'.'];
+        }
+
+        $detail = is_string($data['detail'] ?? null) ? $data['detail'] : '';
+        if ($status === 200) {
+            $this->storeSnapshot(['profiles' => $profiles]);
+
+            return [
+                'ok' => true,
+                'restarted' => ($data['restarted'] ?? false) === true,
+                'message' => $detail !== '' ? $detail : 'Configuration LLM enregistrée.',
+            ];
+        }
+
+        $reason = match (true) {
+            $status === 400 => 'valeurs refusées par le middleware',
+            $status === 409 => 'une génération est en cours (config enregistrée, redémarrage non effectué)',
+            $status === 503 => 'le superviseur LLM n\'a pas pu redémarrer le backend',
+            default => 'erreur HTTP '.$status,
+        };
+
+        return [
+            'ok' => false,
+            'restarted' => false,
+            'message' => 'Échec de la sauvegarde ('.$reason.') : '.($detail !== '' ? $detail : 'aucun détail.'),
+        ];
+    }
+
+    /**
+     * Snapshot des profils en KeyValue : la génération lit max_tokens sans
+     * appeler le middleware (estimation de progression du flux).
+     *
+     * @param array{profiles: array<string, mixed>} $config
+     */
+    public function storeSnapshot(array $config): void
+    {
+        $this->keyValues->setValue(KeyValueKey::ChatLlmProfiles, [
+            'profiles' => $config['profiles'],
+            'savedAt' => (new \DateTimeImmutable())->format(\DateTimeImmutable::ATOM),
+        ]);
+    }
+
+    private function url(string $path): string
+    {
+        return rtrim($this->researchMiddlewareUrl, '/').$path;
+    }
+}

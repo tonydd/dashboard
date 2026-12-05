@@ -1,0 +1,246 @@
+<?php
+
+namespace App\Controller;
+
+use App\Service\Chat\ChatAdminService;
+use App\Service\Chat\ChatResearchService;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
+
+/**
+ * Interface admin « Chat IA » : pilotage de tous les paramètres du modèle LFM
+ * derrière le Minichat.
+ *
+ * - Profils de génération + paramètres serveur : proxifiés au research
+ *   middleware (PUT /admin/config). Un changement de paramètre de démarrage
+ *   (contexte, threads, modèle…) déclenche un redémarrage de llama-server
+ *   côté middleware ; les profils s'appliquent dès la requête suivante.
+ * - Prompts système et longueurs de réponse : stockés en KeyValue côté
+ *   dashboard (injection à la génération).
+ */
+class ChatAdminController extends AbstractController
+{
+    /** Défauts des profils (miroir de llm_config.py, affichés si le middleware est injoignable). */
+    private const DEFAULT_PROFILES = [
+        'fast' => ['max_tokens' => 350, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'standard' => ['max_tokens' => 700, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+    ];
+
+    /** Défauts serveur (miroir de llm_config.py). */
+    private const DEFAULT_SERVER = [
+        'model' => 'LiquidAI/LFM3-1.7B-GGUF:Q4_K_M',
+        'ctx' => 32768,
+        'threads' => 4,
+        'threads_batch' => 4,
+        'parallel' => 1,
+        'temp' => 0.1,
+        'top_k' => 50,
+        'repeat_penalty' => 1.1,
+        'reasoning' => 'auto',
+        'reasoning_budget' => 256,
+        'extra_args' => [],
+    ];
+
+    private const PROFILE_LABELS = [
+        'fast' => 'Interne (planification & résumés)',
+        'standard' => 'Recherche',
+        'deep' => 'Réflexion',
+    ];
+
+    public function __construct(
+        private readonly ChatAdminService $adminService,
+        private readonly ChatResearchService $researchService,
+    ) {
+    }
+
+    #[Route('/ornithorynque/chat-ia', name: 'admin_chat_ia', methods: ['GET'])]
+    public function index(Request $request): Response
+    {
+        $this->denyAccessUnlessGranted('ROLE_ADMIN');
+
+        $config = $this->adminService->fetchConfig();
+        $middlewareUnreachable = $config === null;
+
+        return $this->render('dashboard/chat_admin.html.twig', [
+            'profiles' => $config['profiles'] ?? self::DEFAULT_PROFILES,
+            'server' => $config['server'] ?? self::DEFAULT_SERVER,
+            'profileLabels' => self::PROFILE_LABELS,
+            'prompts' => $this->researchService->effectivePrompts(),
+            'replyLength' => $this->researchService->replyLengthRules(),
+            'middlewareUnreachable' => $middlewareUnreachable,
+            'message' => (string) $request->query->get('message', ''),
+            'error' => (string) $request->query->get('error', ''),
+        ]);
+    }
+
+    #[Route('/ornithorynque/chat-ia/llm', name: 'admin_chat_ia_llm', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('admin_chat_llm', tokenKey: '_csrf_token')]
+    public function saveLlm(Request $request): Response
+    {
+        $profilesInput = $request->request->all('p');
+        $serverInput = $request->request->all('server');
+
+        $profiles = [];
+        foreach (['fast', 'standard', 'deep'] as $name) {
+            $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
+        }
+        $error = null;
+        $profiles = $this->collectExtraJson($profiles, $error);
+        $server = $error === null ? $this->parseServer(is_array($serverInput) ? $serverInput : []) : [];
+        if ($error !== null) {
+            return $this->redirectToIndex(error: $error);
+        }
+
+        $result = $this->adminService->saveConfig($profiles, $server);
+        if ($result['ok']) {
+            $message = $result['message']
+                .($result['restarted'] ? ' Backend LLM redémarré avec les nouveaux paramètres.' : '');
+
+            return $this->redirectToIndex(message: $message);
+        }
+
+        return $this->redirectToIndex(error: $result['message']);
+    }
+
+    #[Route('/ornithorynque/chat-ia/prompts', name: 'admin_chat_ia_prompts', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('admin_chat_prompts', tokenKey: '_csrf_token')]
+    public function savePrompts(Request $request): Response
+    {
+        $error = null;
+        $first = $this->intOrError($request->request->get('reply_length_first'), 0, 2000, $error);
+        $followup = $this->intOrError($request->request->get('reply_length_followup'), 0, 2000, $error);
+        if ($error !== null) {
+            return $this->redirectToIndex(error: $error);
+        }
+
+        $this->researchService->savePrompts(
+            (string) $request->request->get('prompt_planning', ''),
+            (string) $request->request->get('prompt_synthesis_standard', ''),
+            (string) $request->request->get('prompt_synthesis_deep', ''),
+            $first,
+            $followup,
+        );
+
+        return $this->redirectToIndex(message: 'Prompts système et longueurs de réponse enregistrés (effet au prochain échange).');
+    }
+
+    /**
+     * @param array<string, mixed> $data champs du formulaire pour un profil
+     * @return array<string, mixed> profil au format du middleware
+     */
+    private function parseProfile(array $data): array
+    {
+        $effort = (string) ($data['reasoning_effort'] ?? 'none');
+        if (!in_array($effort, ['none', 'low', 'medium', 'high'], true)) {
+            $effort = 'none';
+        }
+
+        return [
+            'max_tokens' => $this->nullableInt($data['max_tokens'] ?? null),
+            'temperature' => $this->nullableFloat($data['temperature'] ?? null),
+            'top_p' => $this->nullableFloat($data['top_p'] ?? null),
+            'top_k' => $this->nullableInt($data['top_k'] ?? null),
+            'repeat_penalty' => $this->nullableFloat($data['repeat_penalty'] ?? null),
+            'reasoning_effort' => $effort,
+        ];
+    }
+
+    /**
+     * Décode les champs « extra » (JSON libre par profil) en tableau.
+     *
+     * @param array<string, array<string, mixed>> $profiles
+     * @return array<string, array<string, mixed>>
+     */
+    private function collectExtraJson(array $profiles, ?string &$error): array
+    {
+        foreach ($profiles as $name => $profile) {
+            $raw = trim((string) ($profile['extra'] ?? '{}'));
+            $decoded = $raw === '' ? [] : json_decode($raw, true);
+            if (!is_array($decoded)) {
+                $error = sprintf('Paramètres avancés du profil « %s » : JSON invalide.', $name);
+                unset($profiles[$name]['extra']);
+
+                return $profiles;
+            }
+            $profiles[$name]['extra'] = $decoded;
+        }
+
+        return $profiles;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed> section serveur au format du middleware
+     */
+    private function parseServer(array $data): array
+    {
+        $reasoning = (string) ($data['reasoning'] ?? 'auto');
+        if (!in_array($reasoning, ['none', 'auto'], true)) {
+            $reasoning = 'auto';
+        }
+        $extraArgs = [];
+        foreach (preg_split('/\R/u', trim((string) ($data['extra_args'] ?? ''))) ?: [] as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                $extraArgs[] = $line;
+            }
+        }
+
+        return [
+            'model' => trim((string) ($data['model'] ?? '')),
+            'ctx' => $this->nullableInt($data['ctx'] ?? null),
+            'threads' => $this->nullableInt($data['threads'] ?? null),
+            'threads_batch' => $this->nullableInt($data['threads_batch'] ?? null),
+            'parallel' => $this->nullableInt($data['parallel'] ?? null),
+            'temp' => $this->nullableFloat($data['temp'] ?? null),
+            'top_k' => $this->nullableInt($data['top_k'] ?? null),
+            'repeat_penalty' => $this->nullableFloat($data['repeat_penalty'] ?? null),
+            'reasoning' => $reasoning,
+            'reasoning_budget' => $this->nullableInt($data['reasoning_budget'] ?? null),
+            'extra_args' => $extraArgs,
+        ];
+    }
+
+    private function redirectToIndex(string $message = '', string $error = ''): Response
+    {
+        $params = [];
+        if ($message !== '') {
+            $params['message'] = $message;
+        }
+        if ($error !== '') {
+            $params['error'] = $error;
+        }
+
+        return $this->redirectToRoute('admin_chat_ia', $params);
+    }
+
+    private function nullableInt(mixed $value): ?int
+    {
+        return is_numeric($value) ? (int) $value : null;
+    }
+
+    private function nullableFloat(mixed $value): ?float
+    {
+        return is_numeric($value) ? (float) $value : null;
+    }
+
+    /**
+     * Entier validé avec bornes ; alimente $error (référence) en cas d'échec.
+     */
+    private function intOrError(mixed $value, int $min, int $max, ?string &$error = null): int
+    {
+        $int = is_numeric($value) ? (int) $value : -1;
+        if ($int < $min || $int > $max) {
+            $error = sprintf('Valeur invalide : entier entre %d et %d attendu.', $min, $max);
+        }
+
+        return max($min, $int);
+    }
+}

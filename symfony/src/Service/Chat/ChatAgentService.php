@@ -43,7 +43,7 @@ final readonly class ChatAgentService
                 $this->proUsage->record($result['usage']['prompt_tokens'], $result['usage']['completion_tokens']);
             } else {
                 // Tous les modes locaux passent par le pipeline recherche web,
-                // avec le niveau du message (fast|standard|deep).
+                // avec le niveau du message (standard|deep).
                 $result = $this->researchService->run($assistantMessage);
                 $assistantMessage->setContent($result['content']);
                 $assistantMessage->setSources($result['sources']);

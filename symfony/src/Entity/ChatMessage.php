@@ -30,7 +30,7 @@ class ChatMessage
     #[ORM\Column(length: 10)]
     private string $mode = 'local';
 
-    /** Niveau de génération local (fast|standard|deep), ignoré en mode pro. */
+    /** Niveau de génération local (standard|deep), ignoré en mode pro. */
     #[ORM\Column(type: 'string', length: 10, enumType: ChatMessageLevel::class, options: ['default' => 'standard'])]
     private ChatMessageLevel $level = ChatMessageLevel::Standard;
 

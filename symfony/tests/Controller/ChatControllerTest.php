@@ -524,7 +524,7 @@ final class ChatControllerTest extends WebTestCase
             $em->flush();
             $id = $conversation->getId();
 
-            // Middleware LLM mocké : /search renvoie une source, le chat streame du SSE.
+            // Middleware LLM mocké : planification puis synthèse en SSE, /search renvoie une source.
             $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
                 if (str_contains($url, '/search')) {
                     return new MockResponse(json_encode(['results' => [
@@ -533,6 +533,12 @@ final class ChatControllerTest extends WebTestCase
                 }
                 self::assertStringContainsString('/v1/chat/completions', $url);
                 $body = json_decode((string) $options['body'], true);
+                if (!($body['stream'] ?? false)) {
+                    // Appel de planification : requêtes de recherche en JSON.
+                    return new MockResponse(json_encode(['choices' => [
+                        ['message' => ['content' => '{"queries": ["requête test"]}']],
+                    ]]));
+                }
                 self::assertTrue($body['stream'], 'Le flux SSE doit demander stream:true au middleware.');
 
                 return new MockResponse([
@@ -547,7 +553,7 @@ final class ChatControllerTest extends WebTestCase
                 'POST',
                 "/api/chat/conversations/{$id}/messages/stream",
                 server: ['CONTENT_TYPE' => 'application/json'],
-                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'fast']),
+                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'standard']),
             );
             $response = $client->getResponse();
             self::assertSame(200, $response->getStatusCode());
@@ -595,7 +601,7 @@ final class ChatControllerTest extends WebTestCase
                 'POST',
                 "/api/chat/conversations/{$id}/messages/stream",
                 server: ['CONTENT_TYPE' => 'application/json'],
-                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'fast']),
+                content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'standard']),
             );
             $response = $client->getResponse();
             self::assertSame(200, $response->getStatusCode());

@@ -16,6 +16,13 @@ final readonly class ChatMiddlewareClient
 {
     private const TIMEOUT_SECONDS = 300;
 
+    /**
+     * Profil interne du middleware (planification des requêtes, résumés
+     * mémoire) : pas un niveau de message exposé au Minichat, mais un profil
+     * de paramètres LLM à part entière, éditable dans l'admin « Chat IA ».
+     */
+    public const PROFILE_INTERNAL = 'fast';
+
     public function __construct(
         private HttpClientInterface $httpClient,
         private string $researchMiddlewareUrl,
@@ -25,7 +32,7 @@ final readonly class ChatMiddlewareClient
 
     /**
      * @param array<int, array{role: string, content: string}> $messages
-     * @param string|null $level niveau de génération local (fast|standard|deep) transmis
+     * @param string|null $level profil de génération local (standard|deep, ou profil interne « fast ») transmis
      *                           au middleware, qui applique les paramètres llama.cpp ; null = aucun
      * @return string contenu textuel de la réponse
      * @throws ChatMiddlewareException sur 409 (occupé), 503 (indisponible) ou réponse invalide

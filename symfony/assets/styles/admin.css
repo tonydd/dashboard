@@ -368,3 +368,67 @@
 .admin-user-delete-form {
   margin-left: auto;
 }
+
+/* — Chat IA (pilotage du modèle LFM du Minichat) — */
+
+.chat-admin-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.chat-admin-form fieldset {
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 10px;
+  padding: 12px 14px 6px;
+  display: grid;
+  gap: 10px;
+}
+
+.chat-admin-form legend {
+  font-weight: 700;
+  padding: 0 8px;
+}
+
+.chat-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.chat-admin-field {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.chat-admin-field-wide {
+  grid-column: 1 / -1;
+}
+
+.chat-admin-field > label {
+  font-weight: 600;
+}
+
+.chat-admin-field input,
+.chat-admin-field select,
+.chat-admin-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.chat-admin-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted, #8b93a7);
+}
+
+.chat-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

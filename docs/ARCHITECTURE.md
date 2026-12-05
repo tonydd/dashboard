@@ -130,16 +130,30 @@ Chat conversationnel par utilisateur (`DashboardUser`), deux modes de
 génération :
 
 - **Entités** : `ChatConversation` (titre, flag `archived`, scoping user) et
-  `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, statut
-  `pending`/`running`/`done`/`error`, `summary`/`keywords` pour la mémoire).
+  `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, niveau
+  `standard`/`deep`, statut `pending`/`running`/`done`/`error`,
+  `summary`/`keywords` pour la mémoire).
 - **Mode local** : le handler Messenger `GenerateChatReplyHandler` appelle le
   middleware LLM de `192.168.1.59:8090` (`POST /v1/chat/completions`,
   `RESEARCH_MIDDLEWARE_URL`/`RESEARCH_MIDDLEWARE_TOKEN`, verrou fichier côté
-  middleware → 409). En dev, tunnel SSH `ssh -N -L 8090:127.0.0.1:8090
-  anthony@192.168.1.59` ; le conteneur `php` de dev ne joint pas directement le
-  réseau de l'hôte (pare-feu), les workers Messenger manuels tournent en
-  `--network host`. Un seul échange local à la fois (409 API par user + verrou
-  middleware).
+  middleware → 409). Deux modes : **Recherche** (niveau `standard`, par défaut)
+  et **Réflexion** (niveau `deep`, raisonnement activé) ; un profil interne
+  « fast » (`ChatMiddlewareClient::PROFILE_INTERNAL`) sert aux appels techniques
+  (planification des requêtes, résumés mémoire). En dev, tunnel SSH
+  `ssh -N -L 8090:127.0.0.1:8090 anthony@192.168.1.59` ; le conteneur `php`
+  de dev ne joint pas directement le réseau de l'hôte (pare-feu), les workers
+  Messenger manuels tournent en `--network host`. Un seul échange local à la
+  fois (409 API par user + verrou middleware).
+- **Middleware (config dynamique)** : les paramètres des profils et du serveur
+  vivent dans `/var/lib/local-research-agent/llm-config.json` (`llm_config.py`,
+  sections « profiles » = effet immédiat par requête, « server » = paramètres
+  de démarrage llama-server lus par `llm_supervisor.py`). `GET/PUT /admin/config`
+  (même token Bearer) ; si la section serveur change, le middleware fait
+  redémarrer le backend par le superviseur (commandes socket
+  `research`/`restart`/`status`) — refus 409 si une génération est en cours,
+  rollback automatique vers la dernière config connue si le démarrage échoue.
+  Code source backupé hors git (`~/Nextcloud/Logiciels/local-research-agent`),
+  déployé dans `/opt/local-research-agent/app` sur le serveur home.
 - **Mode pro** : `MistralApiClient` appelle `https://api.mistral.ai/v1/chat/completions`
   (`MISTRAL_API_KEY`, modèle `MISTRAL_MODEL`, défaut `mistral-large-latest`),
   prompt système « expert » (fact-check, « je ne sais pas » plutôt
@@ -155,8 +169,17 @@ génération :
   (jamais supprimée) ; `PATCH /api/chat/conversations/{id}/archive` pour
   (dés)archiver depuis l'UI (onglets Actives/Archivées).
 - **UI** : page `/chat` (twig + `assets/chat.js`, logique pure testable dans
-  `assets/chatLogic.cjs`), polling 3 s tant qu'un message assistant est
-  `pending`/`running`, contenu LLM rendu en `textContent` uniquement.
+  `assets/chatLogic.cjs`), sélecteur de mode Recherche/Réflexion/Pro, polling
+  3 s tant qu'un message assistant est `pending`/`running`, contenu LLM rendu
+  en `textContent` uniquement.
+- **Réglages (admin)** : page `/ornithorynque/chat-ia` (`ROLE_ADMIN` + CSRF)
+  pilotant tous les paramètres LLM via `ChatAdminService`, avec un paragraphe
+  d'aide par paramètre : profils par mode (effet immédiat), paramètres serveur
+  (redémarrage auto), prompts système éditables (`KeyValue`, placeholders
+  `{language}`, `{french_context}`, `{preferred_sources}`, `{length_rule}`)
+  et limites de longueur de réponse (première réponse courte — défaut 120
+  mots, échanges suivants — défaut 300, 0 = illimité). Snapshot des profils
+  en `KeyValue` (`chat_llm_profiles`) pour l'estimation de progression du flux.
 
 ## Règles de sécurité transverses
 

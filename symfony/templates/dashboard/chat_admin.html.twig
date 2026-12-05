@@ -1,0 +1,169 @@
+{% extends 'base.html.twig' %}
+{% block title %}Chat IA — Administration{% endblock %}
+{% block body %}
+
+{% set profile_fields = [
+  {key: 'max_tokens', label: 'max_tokens (tokens)', type: 'number',
+   help: 'Nombre maximal de tokens que le modèle peut produire pour cette réponse (1 token ≈ ¾ de mot en français). Au-delà, la réponse est coupée net : des réponses qui se terminent abruptement ou vides = l’augmenter ; pour des réponses plus courtes au quotidien, jouez plutôt sur les limites de mots plus bas. Valeurs : 1 à 32768. Défauts : 350 (Interne), 700 (Recherche), 3000 (Réflexion).'},
+  {key: 'temperature', label: 'temperature', type: 'number', step: '0.01',
+   help: 'Aléa dans le choix du mot suivant. 0 = toujours le mot le plus probable (déterministe, parfois répétitif) ; 0.15 = factuel et stable, recommandé pour une synthèse de sources ; 0.5 à 1 = réponses plus variées et créatives, au prix de la fiabilité. Valeurs : 0 à 2.'},
+  {key: 'top_p', label: 'top_p', type: 'number', step: '0.01',
+   help: '« Nucleus sampling » : ne garde que les mots dont la probabilité cumulée atteint cette valeur (0.9 = 90 %). Complète la temperature en éliminant les mots improbables. Baisser (0.8) = plus sûr et plus plat ; monter (0.95 et plus) = plus varié. Valeurs : 0 à 1.'},
+  {key: 'top_k', label: 'top_k', type: 'number',
+   help: 'Limite le tirage aux K mots les plus probables à chaque étape. Vide = défaut du serveur (50). Baisser (20) = réponses plus prévisibles ; monter (100 et plus) = plus de variété. Laisser vide en cas de doute.'},
+  {key: 'repeat_penalty', label: 'repeat_penalty', type: 'number', step: '0.01',
+   help: 'Pénalise les mots déjà produits dans la réponse (1.0 = aucune pénalité). Vide = défaut du serveur (1.1). Au-dessus de 1.2, le français peut se dégrader (mots éludés) ; en-dessous de 1.0, les répétitions reviennent. Valeurs : 0 à 4.'},
+  {key: 'reasoning_effort', label: 'reasoning_effort', type: 'select', options: ['none', 'low', 'medium', 'high'],
+   help: 'Effort de raisonnement LFM3 : phase de « thinking » avant la réponse. none = réponse immédiate (recommandé pour Interne et Recherche) ; low/medium/high = le modèle réfléchit davantage — plus lent, souvent plus juste sur les questions complexes (high recommandé pour Réflexion).'},
+  {key: 'extra', label: 'Paramètres avancés (JSON)', type: 'textarea',
+   help: 'Paramètres supplémentaires passés tels quels à llama.cpp, en objet JSON. Exemples : {"min_p": 0.05}, {"stop": ["\\n\\n"]}, {"seed": 42}. Laisser {} sinon. Champs acceptés (non exhaustifs) : typical_p, mirostat, xtc_probability, dynatemp_range, presence_penalty, frequency_penalty…'},
+] %}
+
+{% set server_fields = [
+  {key: 'model', label: 'Modèle (Dépôt/Modèle-GGUF:QUANT)', type: 'text',
+   help: 'Modèle chargé au démarrage, au format Hugging Face « Dépôt/Modèle-GGUF:QUANT » (téléchargé au premier lancement seulement). Actuel : LiquidAI/LFM3-1.7B-GGUF:Q4_K_M (1,7 milliards de paramètres, quantization Q4_K_M ≈ 1,1 Go). ⚠ Un identifiant introuvable fait échouer le démarrage : le superviseur annule alors la modification et relance l’ancien modèle automatiquement.'},
+  {key: 'ctx', label: 'Contexte — ctx (tokens)', type: 'number',
+   help: 'Taille du contexte en tokens, partagée entre le prompt (sources + historique) et la réponse. Plus grand = le modèle voit plus de sources, mais consomme plus de RAM (KV cache) ; en dessous de 8192, les réponses « Réflexion » riches en sources risquent d’être tronquées. Défaut : 32768. Valeurs : 512 à 131072.'},
+  {key: 'threads', label: 'Threads génération — -t', type: 'number',
+   help: 'Threads CPU utilisés pendant la génération, token par token. Idéalement le nombre de cœurs physiques du serveur (4 sur DELL-SERVER-HOME). Trop de threads = contention, trop peu = réponses lentes.'},
+  {key: 'threads_batch', label: 'Threads ingestion prompt — -tb', type: 'number',
+   help: 'Threads utilisés pour l’ingestion du prompt (traitement par lots, avant la génération). Peut être plus élevé que les threads de génération. Défaut : 4.'},
+  {key: 'parallel', label: 'Slots parallèles — -np', type: 'number',
+   help: 'Nombre de génération simultanées que le serveur accepte. Le Minichat traite un échange à la fois (verrou 409 côté middleware) : laissez 1 — chaque slot divise le contexte disponible.'},
+  {key: 'temp', label: 'temperature (défaut serveur)', type: 'number', step: '0.01',
+   help: 'Défaut serveur appliqué quand une requête ne précise pas la temperature — les profils ci-dessus la surchargent pour chaque mode. Sert surtout aux requêtes sans profil (autres clients du serveur LLM). Défaut : 0.1.'},
+  {key: 'top_k', label: 'top_k (défaut serveur)', type: 'number',
+   help: 'Défaut serveur de top_k (50), même logique que la temperature : surchargé par les profils quand ils le précisent, utilisé sinon.'},
+  {key: 'repeat_penalty', label: 'repeat_penalty (défaut serveur)', type: 'number', step: '0.01',
+   help: 'Défaut serveur de pénalité de répétition (1.1), surchargé par les profils quand ils le précisent.'},
+  {key: 'reasoning', label: 'Raisonnement serveur', type: 'select', options: ['auto', 'none'],
+   help: 'auto = chaque requête décide du raisonnement via le reasoning_effort de son profil (laisser auto pour que les profils fonctionnent) ; none = raisonnement LFM3 coupé côté serveur pour tout le monde.'},
+  {key: 'reasoning_budget', label: 'Budget raisonnement — tokens', type: 'number',
+   help: 'Plafond de tokens de « thinking » par réponse quand le raisonnement est actif (mode Réflexion). Plus haut = réflexions plus approfondies mais nettement plus lentes. Défaut : 256. Valeurs : 0 à 8192.'},
+  {key: 'extra_args', label: 'Flags llama-server supplémentaires', type: 'textarea_lines',
+   help: 'Flags CLI supplémentaires passés au démarrage, un par ligne. Exemples : --flash-attn, --cache-type-k=q8_0 (cache KV quantifié, divise la RAM du contexte par ~2). ⚠ Un flag inconnu empêche le démarrage du backend : le superviseur annule alors la modification et relance avec les paramètres précédents.'},
+] %}
+
+<main class="admin-page chat-admin">
+  <header class="status-header">
+    <a href="{{ path('dashboard_admin') }}" class="status-return">← Administration</a>
+    <a href="{{ path('dashboard_chat') }}" class="status-return">Chat</a>
+    <h1>Chat IA — modèle LFM derrière le Minichat</h1>
+  </header>
+
+  {% if message %}<p class="admin-flash is-ok">{{ message }}</p>{% endif %}
+  {% if error %}<p class="admin-flash is-error">{{ error }}</p>{% endif %}
+  {% if middlewareUnreachable %}
+    <p class="admin-flash is-error">Middleware LLM injoignable : les valeurs par défaut sont affichées et la sauvegarde des paramètres LLM échouera tant qu’il est indisponible (tunnel SSH ou service research-middleware down).</p>
+  {% endif %}
+
+  <form method="post" action="{{ path('admin_chat_ia_llm') }}" class="widget chat-admin-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_llm') }}">
+
+    <h2 class="status-section-title">Profils de génération — effet immédiat</h2>
+    <p class="status-detail">Ces paramètres s’appliquent à chaque requête du mode correspondant : enregistrement sans redémarrage, effet au prochain message. « Interne » sert aux appels techniques du dashboard (planification des requêtes de recherche, résumés mémoire) — le garder court et sans raisonnement. Les autres clients du modèle (recherche web via app.py) ne passent pas par ces profils.</p>
+
+    {% for name, profile in profiles %}
+    <fieldset class="chat-admin-profile">
+      <legend>{{ profileLabels[name] ?? name }} <code>{{ name }}</code></legend>
+      <div class="chat-admin-grid">
+        {% for field in profile_fields %}
+        <div class="chat-admin-field{% if field.type == 'textarea' %} chat-admin-field-wide{% endif %}">
+          {% set field_id = 'p-' ~ name ~ '-' ~ field.key %}
+          <label for="{{ field_id }}">{{ field.label }}</label>
+          {% if field.type == 'select' %}
+            <select id="{{ field_id }}" name="p[{{ name }}][{{ field.key }}]">
+              {% for option in field.options %}
+              <option value="{{ option }}"{{ profile[field.key] == option ? ' selected' : '' }}>{{ option }}</option>
+              {% endfor %}
+            </select>
+          {% elseif field.type == 'textarea' %}
+            <textarea id="{{ field_id }}" name="p[{{ name }}][{{ field.key }}]" rows="2" spellcheck="false">{{ profile[field.key]|json_encode }}</textarea>
+          {% else %}
+            <input type="number" id="{{ field_id }}" name="p[{{ name }}][{{ field.key }}]"
+                   value="{{ profile[field.key] ?? '' }}"{% if field.step is defined %} step="{{ field.step }}"{% endif %}>
+          {% endif %}
+          <p class="chat-admin-help">{{ field.help }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+
+    <h2 class="status-section-title">Paramètres serveur llama.cpp — redémarrage automatique</h2>
+    <p class="status-detail">⚠ Toute modification de cette section enregistre la configuration puis <strong>redémarre le backend LLM</strong> (10 à 30 s de chargement du modèle). Le redémarrage est refusé si une génération est en cours : la config est alors enregistrée, réessayez une fois le chat au repos. En cas de paramètre invalide, le superviseur relance l’ancienne configuration automatiquement.</p>
+
+    <div class="chat-admin-grid">
+      {% for field in server_fields %}
+      <div class="chat-admin-field{% if field.type in ['textarea', 'textarea_lines'] %} chat-admin-field-wide{% endif %}">
+        {% set field_id = 'server-' ~ field.key %}
+        <label for="{{ field_id }}">{{ field.label }}</label>
+        {% if field.type == 'select' %}
+          <select id="{{ field_id }}" name="server[{{ field.key }}]">
+            {% for option in field.options %}
+            <option value="{{ option }}"{{ server[field.key] == option ? ' selected' : '' }}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        {% elseif field.type == 'textarea' %}
+          <textarea id="{{ field_id }}" name="server[{{ field.key }}]" rows="3" spellcheck="false">{{ server[field.key] }}</textarea>
+        {% elseif field.type == 'textarea_lines' %}
+          <textarea id="{{ field_id }}" name="server[{{ field.key }}]" rows="2" spellcheck="false">{{ server[field.key]|join("\n") }}</textarea>
+        {% else %}
+          <input type="{{ field.type }}" id="{{ field_id }}" name="server[{{ field.key }}]"
+                 value="{{ server[field.key] ?? '' }}"{% if field.step is defined %} step="{{ field.step }}"{% endif %}>
+        {% endif %}
+        <p class="chat-admin-help">{{ field.help }}</p>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="chat-admin-actions">
+      <button type="submit">Enregistrer les paramètres LLM</button>
+      <span class="status-detail">Redémarre le backend uniquement si un paramètre serveur a changé.</span>
+    </div>
+  </form>
+
+  <form method="post" action="{{ path('admin_chat_ia_prompts') }}" class="widget chat-admin-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_prompts') }}">
+
+    <h2 class="status-section-title">Longueur des réponses & prompts système</h2>
+    <p class="status-detail">La limite de mots injectée dans les prompts système dépend du moment de la conversation : première réponse courte et synthétique, puis de la place pour approfondir lors des échanges suivants. 0 = illimité. Effet au prochain échange, sans redémarrage.</p>
+
+    <div class="chat-admin-grid">
+      <div class="chat-admin-field">
+        <label for="reply_length_first">Mots max — première réponse</label>
+        <input type="number" id="reply_length_first" name="reply_length_first" value="{{ replyLength.first }}" min="0" max="2000">
+        <p class="chat-admin-help">Limite de mots demandée à la première réponse d’une conversation (celle qui répond au tout premier message) : courte et synthétique, pour inviter à approfondir par des questions de suivi. Défaut : 120. 0 = illimité.</p>
+      </div>
+      <div class="chat-admin-field">
+        <label for="reply_length_followup">Mots max — échanges suivants</label>
+        <input type="number" id="reply_length_followup" name="reply_length_followup" value="{{ replyLength.followup }}" min="0" max="2000">
+        <p class="chat-admin-help">Limite de mots des réponses après la première : laisse la place à l’approfondissement quand l’utilisateur rebondit. Défaut : 300. 0 = illimité. Ces deux limites s’appliquent aux modes Recherche et Réflexion via le placeholder {length_rule} des prompts.</p>
+      </div>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_planning">Prompt système — planification (commun)</label>
+      <textarea id="prompt_planning" name="prompt_planning" rows="6" spellcheck="false">{{ prompts.planning }}</textarea>
+      <p class="chat-admin-help">Utilisé pour transformer la question en requêtes de recherche. Placeholder : {language} = nom de la langue détectée. Le modèle doit répondre en JSON {"queries": ["…"]} : une modification cassant ce format dégrade la recherche (repli : la question brute). Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_synthesis_standard">Prompt système — synthèse Recherche (standard)</label>
+      <textarea id="prompt_synthesis_standard" name="prompt_synthesis_standard" rows="10" spellcheck="false">{{ prompts.synthesisStandard }}</textarea>
+      <p class="chat-admin-help">Prompt système de la réponse du mode Recherche. Placeholders : {language} = langue de réponse ; {french_context} = règle « sources françaises » si la question est en français, vide sinon ; {preferred_sources} = moteurs/domaines prioritaires ; {length_rule} = phrase de limite de mots calculée depuis les deux paramètres ci-dessus — conservez-la pour que les limites s’appliquent. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_synthesis_deep">Prompt système — synthèse Réflexion (deep)</label>
+      <textarea id="prompt_synthesis_deep" name="prompt_synthesis_deep" rows="10" spellcheck="false">{{ prompts.synthesisDeep }}</textarea>
+      <p class="chat-admin-help">Prompt système de la réponse du mode Réflexion, mêmes placeholders que le mode Recherche. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-actions">
+      <button type="submit">Enregistrer les prompts</button>
+      <span class="status-detail">Stockés côté dashboard (KeyValue) — aucun redémarrage LLM.</span>
+    </div>
+  </form>
+</main>
+{% endblock %}

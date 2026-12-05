@@ -51,7 +51,8 @@ test('sortConversations trie par updatedAt décroissant sans muter l’entrée',
 });
 
 test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => {
-  assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'fast' });
+  // « local:fast » (mode Rapide supprimé) : ramené au niveau standard.
+  assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'standard' });
   assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'standard' });
   assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'deep' });
   assert.deepEqual(logic.parseModeSelection('pro'), { mode: 'pro', level: 'standard' });
@@ -62,12 +63,12 @@ test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => 
 });
 
 test('buildMessagesPayload valide le contenu et envoie mode + level', () => {
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'fast' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'standard' });
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:deep'), { content: 'bonjour', mode: 'local', level: 'deep' });
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'pro'), { content: 'bonjour', mode: 'pro', level: 'standard' });
   // Sélection inconnue : ramenée à local/standard.
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'standard' });
-  assert.throws(() => logic.buildMessagesPayload('', 'local:fast'), /vide/);
+  assert.throws(() => logic.buildMessagesPayload('', 'local:deep'), /vide/);
   // Cohérent avec l'API S1 : pas de trim, seuls les espaces comptent comme du contenu.
   assert.deepEqual(logic.buildMessagesPayload('   ', 'local'), { content: '   ', mode: 'local', level: 'standard' });
   assert.throws(() => logic.buildMessagesPayload('x'.repeat(4001), 'local'), /4000/);
@@ -79,7 +80,7 @@ test('formatMessage expose le niveau, son libellé et les sources', () => {
     id: 7, role: 'assistant', content: 'réponse', mode: 'local', level: 'deep',
     status: 'done', sources: [{ id: 1, title: 'Wikipedia', url: 'https://fr.wikipedia.org' }],
   });
-  assert.equal(msg.modeLabel, 'Avancé');
+  assert.equal(msg.modeLabel, 'Réflexion');
   assert.equal(msg.sources.length, 1);
   const pro = logic.formatMessage({ role: 'assistant', mode: 'pro', status: 'done' });
   assert.equal(pro.modeLabel, 'Pro');
