@@ -36,6 +36,12 @@ if (chatPage) {
   let showArchived = false;
   // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds } ou null.
   let liveStream = null;
+  // AbortController du flux SSE en cours (bouton Stop), ou null.
+  let activeAbort = null;
+  // Clés des messages déjà animés à l'apparition (voir enterClassFor) : la liste
+  // est reconstruite à chaque token, on n'anime donc que les nouveaux messages.
+  let animatedMessageKeys = new Set();
+  const seenTempMessages = new WeakSet();
   // Suggestions de conversations similaires : debounce du dernier typing,
   // séquence pour ne rendre que la réponse la plus récente.
   let similarTimer = null;
@@ -58,6 +64,34 @@ if (chatPage) {
 
   function setStatus(text) {
     statusEl.textContent = text;
+  }
+
+  const SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.9 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg>';
+  const STOP_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+
+  /** Bascule le bouton rond entre Envoyer (repos) et Stop (génération en cours). */
+  function setSendMode(stop) {
+    sendButton.innerHTML = stop ? STOP_ICON : SEND_ICON;
+    sendButton.classList.toggle('chat-send-stop', stop);
+    sendButton.setAttribute('aria-label', stop ? 'Arrêter la génération' : 'Envoyer');
+    sendButton.title = stop ? 'Arrêter la génération' : 'Envoyer';
+  }
+
+  /**
+   * Classe d'animation d'apparition pour un message, uniquement la première
+   * fois qu'il est rendu (les rendus suivants, un par token, restent statiques).
+   */
+  function enterClassFor(raw) {
+    if (raw.id !== null && raw.id !== undefined) {
+      const key = `id-${raw.id}`;
+      if (animatedMessageKeys.has(key)) return '';
+      animatedMessageKeys.add(key);
+    } else if (seenTempMessages.has(raw)) {
+      return '';
+    } else {
+      seenTempMessages.add(raw);
+    }
+    return ' chat-enter';
   }
 
   function stopPolling() {
@@ -154,7 +188,7 @@ if (chatPage) {
     for (const raw of activeConversation.messages) {
       const message = logic.formatMessage(raw);
       const row = document.createElement('div');
-      row.className = `chat-message chat-message-${message.role}`;
+      row.className = `chat-message chat-message-${message.role}${enterClassFor(raw)}`;
       const avatar = document.createElement('span');
       avatar.className = 'chat-avatar';
       avatar.textContent = message.role === 'user' ? 'toi' : 'IA';
@@ -235,7 +269,7 @@ if (chatPage) {
     }
     titleEl.textContent = activeConversation.title;
     archiveButton.hidden = false;
-    archiveButton.textContent = logic.archiveToggleLabel(activeConversation.archived);
+    archiveButton.querySelector('[data-chat-archive-label]').textContent = logic.archiveToggleLabel(activeConversation.archived);
     deleteButton.hidden = false;
     renderMessages();
     renderSidebar();
@@ -248,7 +282,9 @@ if (chatPage) {
     if (last.role !== 'assistant') return;
     const delay = logic.nextPollDelay(last.status);
     if (delay <= 0) {
-      setStatus(last.status === 'error' ? 'La génération a échoué.' : '');
+      // Message d'erreur « Connexion interrompue » = génération arrêtée par l'utilisateur.
+      const interrupted = last.status === 'error' && typeof last.error === 'string' && last.error.startsWith('Connexion interrompue');
+      setStatus(interrupted ? 'Génération arrêtée.' : (last.status === 'error' ? 'La génération a échoué.' : ''));
       return;
     }
     setStatus('Génération en cours…');
@@ -386,6 +422,8 @@ if (chatPage) {
       return;
     }
     activeId = id;
+    // Réanime l'apparition des bulles à chaque changement de conversation.
+    animatedMessageKeys = new Set();
     activeConversation = response.data;
     setStatus('');
     renderActive();
@@ -511,7 +549,7 @@ if (chatPage) {
    * rechargement propre de la conversation à la fin (event done).
    * En cas d'échec avant le premier événement, retombe sur l'affichage serveur.
    */
-  async function streamMessage(payload) {
+  async function streamMessage(payload, controller) {
     const sessionResponse = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
     if (!sessionResponse.ok) throw new Error('Session indisponible.');
     const session = await sessionResponse.json();
@@ -538,6 +576,7 @@ if (chatPage) {
         credentials: 'same-origin',
         cache: 'no-store',
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
     } catch (error) {
       liveStream = null;
@@ -572,6 +611,8 @@ if (chatPage) {
           if (frame.event === 'created') {
             liveStream.messageId = frame.data.messageId;
             tempAssistant.id = frame.data.messageId;
+            // Le message temporaire reçoit son id : pas de seconde animation.
+            animatedMessageKeys.add(`id-${frame.data.messageId}`);
           } else if (frame.event === 'stage') {
             liveStream.stageMessage = frame.data.message || 'Traitement…';
             if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
@@ -609,7 +650,13 @@ if (chatPage) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (sending) return;
+    // Génération en cours : le bouton Envoyer est devenu Stop → on interrompt
+    // le flux SSE ; le serveur détecte la déconnexion au prochain événement et
+    // marque le message en erreur (verrou « une génération à la fois » libéré).
+    if (sending) {
+      if (activeAbort !== null) activeAbort.abort();
+      return;
+    }
     const selection = currentModeSelection();
     let payload;
     try {
@@ -619,7 +666,9 @@ if (chatPage) {
       return;
     }
     sending = true;
-    sendButton.disabled = true;
+    setSendMode(true);
+    const controller = new AbortController();
+    activeAbort = controller;
     setStatus('Envoi…');
     try {
       // Aucune conversation sélectionnée (ex. 1er envoi avant le chargement) :
@@ -628,16 +677,21 @@ if (chatPage) {
         const created = await createConversation();
         if (created === null) return;
       }
-      await streamMessage(payload);
+      await streamMessage(payload, controller);
       input.value = '';
       updateCounter();
       hideSimilar();
       if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, selection);
     } catch (error) {
-      setStatus(error.message);
+      if (error && error.name === 'AbortError') {
+        setStatus('Génération arrêtée.');
+      } else {
+        setStatus(error.message);
+      }
     } finally {
       sending = false;
-      sendButton.disabled = false;
+      activeAbort = null;
+      setSendMode(false);
       input.focus();
     }
   });

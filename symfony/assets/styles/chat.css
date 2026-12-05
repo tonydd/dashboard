@@ -1,7 +1,7 @@
 /* Minichat — interface de chat (thème sombre du dashboard). */
 
 .chat-page {
-  width: min(1200px, 100%);
+  width: 100%;
   margin: 0 auto;
   padding: 1rem 1rem 1.5rem;
   display: flex;
@@ -109,11 +109,15 @@
   font-weight: 700;
   font-size: 0.95rem;
   cursor: pointer;
-  transition: filter 0.15s ease;
+  transition: filter 0.15s ease, transform 0.1s ease;
 }
 
 .chat-new-btn:hover {
   filter: brightness(1.08);
+}
+
+.chat-new-btn:active {
+  transform: scale(0.98);
 }
 
 .chat-tabs {
@@ -175,11 +179,12 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .chat-conversation-item > button:hover {
   background: rgb(255 255 255 / 6%);
+  transform: translateY(-1px);
 }
 
 .chat-conversation-item.active > button {
@@ -312,29 +317,17 @@
   white-space: nowrap;
 }
 
-.chat-archive-btn {
-  flex-shrink: 0;
-  padding: 0.4rem 0.8rem;
-  border: 1px solid var(--panel-border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.chat-archive-btn:hover {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
 .chat-header-actions {
   display: flex;
   gap: 0.5rem;
   flex-shrink: 0;
 }
 
+.chat-archive-btn,
 .chat-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   flex-shrink: 0;
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--panel-border);
@@ -343,6 +336,22 @@
   color: var(--muted);
   font-size: 0.8rem;
   cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.chat-archive-btn[hidden],
+.chat-delete-btn[hidden] {
+  display: none;
+}
+
+.chat-archive-btn:hover,
+.chat-delete-btn:hover {
+  transform: translateY(-1px);
+}
+
+.chat-archive-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
 }
 
 .chat-delete-btn:hover {
@@ -377,6 +386,16 @@
   display: flex;
   gap: 0.6rem;
   max-width: 85%;
+}
+
+/* Apparition des nouveaux messages seulement (chat-enter, ajouté au premier rendu). */
+.chat-message.chat-enter {
+  animation: chat-fade-up 0.3s ease both;
+}
+
+@keyframes chat-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 .chat-message-user {
@@ -525,8 +544,15 @@
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-strong) 100%);
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-strong) 50%, var(--accent) 100%);
+  background-size: 200% 100%;
+  animation: chat-shimmer 1.8s linear infinite;
   transition: width 0.25s ease;
+}
+
+@keyframes chat-shimmer {
+  from { background-position: 0% 0; }
+  to { background-position: -200% 0; }
 }
 
 .chat-bubble-error {
@@ -647,6 +673,8 @@
   font-size: 0.85rem;
   text-align: left;
   cursor: pointer;
+  animation: chat-fade-up 0.25s ease both;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .chat-similar-item:hover {
@@ -696,14 +724,28 @@
 
 .chat-mode-option span {
   display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
   padding: 0.45rem 0.7rem;
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   background: transparent;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.chat-mode-option svg {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+
+.chat-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
 }
 
 .chat-mode-option small {
@@ -718,6 +760,10 @@
 .chat-mode-option input:checked + span {
   border-color: var(--accent);
   background: rgb(242 179 111 / 12%);
+}
+
+.chat-mode-option input:checked + span svg {
+  color: var(--accent);
 }
 
 .chat-mode-option input:focus-visible + span {
@@ -768,7 +814,7 @@
   background: var(--accent);
   color: var(--on-accent);
   cursor: pointer;
-  transition: filter 0.15s ease, transform 0.1s ease;
+  transition: filter 0.15s ease, transform 0.1s ease, background 0.2s ease;
 }
 
 .chat-send:hover:not(:disabled) {
@@ -782,4 +828,26 @@
 .chat-send:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Bouton Stop : même pastille ronde, pendant la génération. */
+.chat-send.chat-send-stop {
+  background: var(--state-alert);
+  color: #fff;
+}
+
+.chat-send.chat-send-stop:hover {
+  filter: brightness(1.1);
+}
+
+/* ---------- Accessibilité : mouvement réduit ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-page *,
+  .chat-page *::before,
+  .chat-page *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

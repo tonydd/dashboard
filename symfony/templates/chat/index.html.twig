@@ -16,7 +16,7 @@
   <div class="chat-layout">
     <aside class="chat-sidebar">
       <button type="button" class="chat-new-btn" data-chat-new>
-        <span aria-hidden="true">＋</span> Nouvelle conversation
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg> Nouvelle conversation
       </button>
       <div class="chat-tabs" role="tablist">
         <button type="button" role="tab" data-chat-tab="active" aria-selected="true">Actives</button>
@@ -39,8 +39,14 @@
       <div class="chat-main-header">
         <h2 data-chat-title>Aucune conversation sélectionnée</h2>
         <div class="chat-header-actions">
-          <button type="button" class="chat-archive-btn" data-chat-archive hidden>Archiver</button>
-          <button type="button" class="chat-delete-btn" data-chat-delete hidden>Supprimer</button>
+          <button type="button" class="chat-archive-btn" data-chat-archive hidden>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M20 6H4a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-2 4H6V8h12zm-1 8H9a1 1 0 0 1 0-2h8a1 1 0 0 1 0 2zm0-3H9a1 1 0 0 1 0-2h8a1 1 0 0 1 0 2z"/></svg>
+            <span data-chat-archive-label>Archiver</span>
+          </button>
+          <button type="button" class="chat-delete-btn" data-chat-delete hidden>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 0 0 0 2h16a1 1 0 0 0 0-2h-4V4a1 1 0 0 0-1-1zm-2.1 6 .8 11a2 2 0 0 0 2 1.9h4.6a2 2 0 0 0 2-1.9l.8-11z"/></svg>
+            <span>Supprimer</span>
+          </button>
         </div>
       </div>
       <div class="chat-messages" data-chat-messages aria-live="polite"></div>
@@ -50,15 +56,24 @@
         <div class="chat-mode-picker" role="radiogroup" aria-label="Mode de génération">
           <label class="chat-mode-option">
             <input type="radio" name="chat-mode" value="local:standard" checked>
-            <span><strong>Recherche</strong><small>3–5 sources · réponse concise</small></span>
+            <span>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>
+              <span class="chat-mode-text"><strong>Recherche</strong><small>3–5 sources · réponse concise</small></span>
+            </span>
           </label>
           <label class="chat-mode-option">
             <input type="radio" name="chat-mode" value="local:deep">
-            <span><strong>Réflexion</strong><small>Sources étendues · raisonnement approfondi</small></span>
+            <span>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>
+              <span class="chat-mode-text"><strong>Réflexion</strong><small>Sources étendues · raisonnement approfondi</small></span>
+            </span>
           </label>
           <label class="chat-mode-option">
             <input type="radio" name="chat-mode" value="pro">
-            <span><strong>Pro</strong><small>Mistral · payant</small></span>
+            <span>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
+              <span class="chat-mode-text"><strong>Pro</strong><small>Mistral · payant</small></span>
+            </span>
           </label>
         </div>
         <div class="chat-input-row">
