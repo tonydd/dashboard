@@ -3,6 +3,33 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+// L'app-shell du worker utilise l'API Cache des service workers, absente du
+// contexte vm sous `node --test` : on la simule en mémoire.
+function cachesStub() {
+  const stores = new Map();
+  const store = (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name);
+  };
+  return {
+    open: async (name) => {
+      const entries = store(name);
+      return {
+        addAll: async (urls) => urls.forEach((url) => entries.set(url, url)),
+        put: async (request, response) => entries.set(request.url, response),
+      };
+    },
+    keys: async () => [...stores.keys()],
+    delete: async (name) => stores.delete(name),
+    match: async (request) => {
+      for (const entries of stores.values()) {
+        if (entries.has(request.url)) return entries.get(request.url);
+      }
+      return undefined;
+    },
+  };
+}
+
 function worker(windows = []) {
   const handlers = {};
   const shown = [];
@@ -13,7 +40,7 @@ function worker(windows = []) {
     clients: { matchAll: async () => windows, openWindow: async (url) => { opened.push(url); return {}; } },
     addEventListener: (type, handler) => { handlers[type] = handler; },
   };
-  vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL });
+  vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL, caches: cachesStub() });
   return { handlers, shown, opened };
 }
 
@@ -39,7 +66,7 @@ test('new worker activates immediately and takes control of existing windows', a
     clients: { claim: async () => { claimed = true; } },
     addEventListener: (type, handler) => { handlers[type] = handler; },
   };
-  vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL });
+  vm.runInNewContext(fs.readFileSync('public/notification-worker.js', 'utf8'), { self, URL, caches: cachesStub() });
   let task;
   handlers.install({ waitUntil: (promise) => { task = promise; } });
   await task;

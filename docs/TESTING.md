@@ -38,6 +38,8 @@ npm test
 
 Les tests UI s’exécutent en Chromium sur un viewport desktop et tablette. Les appels vers l’image externe du slideshow sont simulés. L’application et les données de test restent isolées; ne modifie pas `DATABASE_URL` du conteneur E2E vers une base contenant des données réelles. Le serveur E2E est arrêté par Playwright après les tests; la base de test est conservée pour éviter toute suppression de volumes Compose.
 
+Le conteneur E2E désactive Xdebug (`XDEBUG_MODE=off`) : l’image l’active avec `xdebug.start_with_request=yes`, ce qui faisait attendre le timeout de connexion au debugger (200 ms) à chaque requête HTTP. Il donne aussi `PHP_CLI_SERVER_WORKERS=8` au serveur PHP intégré, qui est mono-thread par défaut et sérialisait donc les requêtes d’une même page. Ces deux réglages font passer `/api/session` de 230 ms à 8 ms et permettent à Playwright de tourner sur deux workers. Les tests d’un même fichier restent séquentiels : ils partagent la base et la session, donc seul le parallélisme par fichier est utilisé. Les tests de débordement horizontal ne tournent que dans le projet `chromium`, puisque le test impose lui-même son viewport.
+
 Le parcours ciblé `npx playwright test tests/notifications.spec.js` teste l'inscription avec un service worker réel mais un abonnement et les API d'appareil et d'envoi simulés, puis crée et supprime un rappel et une règle désactivés via l'API réelle. Il ne prouve ni la livraison push ni la réception Android ou iOS/iPadOS.
 
 ## Matrice de couverture

@@ -10,6 +10,13 @@ services:
     environment:
       APP_ENV: test
       APP_SECRET: e2e-only-secret
+      # Xdebug stays in the image for PHPUnit coverage, but with
+      # start_with_request=yes every HTTP request waits for the 200 ms debugger
+      # connection timeout before doing any work.
+      XDEBUG_MODE: "off"
+      # The built-in server is single-threaded; without workers the requests of
+      # a single page serialize and Playwright cannot run tests in parallel.
+      PHP_CLI_SERVER_WORKERS: 8
       DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-root}@db:3306/dashboard_e2e?serverVersion=8.0.39&charset=utf8mb4"
       BACKGROUND_PATH: /tmp/e2e-backgrounds
       BACKGROUND_TOKEN: ""

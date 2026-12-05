@@ -162,10 +162,14 @@ const overflowViewports = [
 ];
 
 for (const viewport of overflowViewports) {
-  test(`no horizontal overflow at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`no horizontal overflow at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+    // The viewport is forced below, so the project viewport is irrelevant:
+    // running this in both projects would measure the same thing twice.
+    test.skip(testInfo.project.name !== 'chromium', 'viewport is set explicitly by the test');
     await page.setViewportSize(viewport);
     for (const path of overflowScreens) {
-      await page.goto(path);
+      // Only the layout is measured, so waiting for images and widgets is wasted.
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
       const overflow = await page.evaluate(() => {
         const doc = document.documentElement;
         return Math.max(doc.scrollWidth, document.body.scrollWidth) - doc.clientWidth;

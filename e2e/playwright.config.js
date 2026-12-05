@@ -5,11 +5,14 @@ const baseURL = 'http://127.0.0.1:8001';
 
 module.exports = defineConfig({
   testDir: './tests',
-  fullyParallel: true,
+  // Tests inside one spec file stay sequential: they share the same seeded
+  // database and session, so only whole files are distributed across workers.
+  fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // The PHP built-in server handles one request at a time.
-  workers: 1,
+  // The E2E container runs the PHP built-in server with PHP_CLI_SERVER_WORKERS,
+  // so a second worker no longer queues behind the first one.
+  workers: 2,
   reporter: process.env.CI
     ? [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]]
     : 'list',
