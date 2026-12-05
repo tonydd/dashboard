@@ -618,6 +618,53 @@
   color: var(--accent-cool);
 }
 
+/* ---------- Suggestions de conversations similaires ---------- */
+
+.chat-similar {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.55rem 1.1rem;
+  border-top: 1px solid var(--panel-border);
+}
+
+.chat-similar-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.chat-similar-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: rgb(0 0 0 / 15%);
+  color: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-similar-item:hover {
+  border-color: var(--accent-cool);
+}
+
+.chat-similar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-similar-item small {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 /* ---------- Composer ---------- */
 
 .chat-composer {

@@ -145,6 +145,52 @@ final readonly class ChatMemoryService
     }
 
     /**
+     * Conversations les plus proches d'un brouillon de prompt (suggestions
+     * pré-envoi, sans appel LLM) : même recherche que la mémoire, mais
+     * dédoublonnée par conversation (meilleur score conservé) et hors
+     * conversations archivées et de la conversation courante.
+     *
+     * @return array<int, array{id: int, title: string, updatedAt: \DateTimeImmutable, score: int}>
+     */
+    public function findSimilarConversations(DashboardUser $user, string $prompt, ?int $excludeConversationId = null, int $max = 3): array
+    {
+        $words = $this->extractSignificantWords($prompt);
+        if ($words === []) {
+            return [];
+        }
+
+        $best = [];
+        foreach ($this->messages->searchKeywords($user, $words) as $candidate) {
+            $conversation = $candidate->getConversation();
+            $id = $conversation->getId();
+            if ($conversation->isArchived()
+                || $id === null
+                || ($excludeConversationId !== null && $id === $excludeConversationId)) {
+                continue;
+            }
+            $keywords = array_map(
+                static fn ($keyword) => mb_strtolower(trim((string) $keyword)),
+                $candidate->getKeywords() ?? [],
+            );
+            $score = count(array_intersect($words, $keywords));
+            if ($score > 0 && $candidate->getSummary() !== null
+                && (!isset($best[$id]) || $score > $best[$id]['score'])) {
+                $best[$id] = [
+                    'id' => $id,
+                    'title' => $conversation->getTitle(),
+                    'updatedAt' => $conversation->getUpdatedAt(),
+                    'score' => $score,
+                ];
+            }
+        }
+
+        $similar = array_values($best);
+        usort($similar, static fn (array $a, array $b) => $b['score'] <=> $a['score']);
+
+        return array_slice($similar, 0, $max);
+    }
+
+    /**
      * Bloc texte injecté dans le prompt système, borné (max 3 résumés,
      * ~300 caractères chacun). Chaîne vide si aucune mémoire.
      *

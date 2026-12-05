@@ -157,6 +157,15 @@
     return { archived: Boolean(archived) };
   }
 
+  /**
+   * true si le texte contient au moins un mot significatif (suite de lettres
+   * d'au moins 4 caractères), miroir minimal du seuil PHP d'extractSignificantWords :
+   * évite d'appeler /similar-conversations pour un brouillon sans mot utile.
+   */
+  function hasSignificantWord(value) {
+    return /[a-zàâäéèêëîïôöùûüç]{4,}/i.test(String(value == null ? '' : value).trim());
+  }
+
   /* ---------- Rendu markdown (réponses LLM) ---------- */
 
   function escapeHtml(value) {
@@ -335,6 +344,7 @@
     pickInitialConversation,
     archiveToggleLabel,
     buildArchivePayload,
+    hasSignificantWord,
     escapeHtml,
     inlineMarkdown,
     renderMarkdown,

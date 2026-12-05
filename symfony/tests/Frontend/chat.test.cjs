@@ -139,6 +139,15 @@ test('archiveToggleLabel et buildArchivePayload', () => {
   assert.deepEqual(logic.buildArchivePayload('oui'), { archived: true });
 });
 
+test('hasSignificantWord détecte un mot utile dans un brouillon', () => {
+  assert.equal(logic.hasSignificantWord('Comment fonctionne la chaudière ?'), true);
+  assert.equal(logic.hasSignificantWord('météo'), true, 'Mot accentué de 5 lettres.');
+  assert.equal(logic.hasSignificantWord('Et ? Ou si !'), false, 'Aucun mot de 4+ lettres.');
+  assert.equal(logic.hasSignificantWord('   '), false);
+  assert.equal(logic.hasSignificantWord('abc'), false, 'Trop court.');
+  assert.equal(logic.hasSignificantWord(null), false, 'Entrée invalide tolérée.');
+});
+
 test('formatQuota libelle l’usage cumulé du mode pro', () => {
   assert.equal(logic.formatQuota({ mode: 'pro', requests: 12, inputTokens: 30000, outputTokens: 4500, updatedAt: null }),
     'Pro : 12 requêtes, 34 500 tokens utilisés');

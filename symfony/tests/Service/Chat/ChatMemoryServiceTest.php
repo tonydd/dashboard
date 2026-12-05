@@ -133,6 +133,59 @@ final class ChatMemoryServiceTest extends TestCase
         self::assertSame([], $service->findRelevantMemories(new DashboardUser('u'), 'Et ? Ou si !'));
     }
 
+    public function testFindSimilarConversationsDedupesKeepsBestScoreAndExcludesCurrentAndArchived(): void
+    {
+        $user = new DashboardUser('similar-user');
+        $conversations = [
+            (new ChatConversation())->setUser($user)->setTitle('Chaudière')->setUpdatedAt(new \DateTimeImmutable('2025-01-02')),
+            (new ChatConversation())->setUser($user)->setTitle('Météo')->setUpdatedAt(new \DateTimeImmutable('2025-01-01')),
+            (new ChatConversation())->setUser($user)->setTitle('Archivée')->setArchived(true)->setUpdatedAt(new \DateTimeImmutable('2025-01-01')),
+        ];
+        // Simule l'auto-increment manquant en mémoire (clé du dédoublonnage).
+        $ids = [11, 22, 33];
+        $settle = static function (ChatConversation $conversation, int $id): ChatConversation {
+            $ref = new \ReflectionProperty(ChatConversation::class, 'id');
+            $ref->setAccessible(true);
+            $ref->setValue($conversation, $id);
+
+            return $conversation;
+        };
+        foreach ($conversations as $i => $conversation) {
+            $settle($conversation, $ids[$i]);
+        }
+
+        $mk = static function (ChatConversation $conversation, array $keywords): ChatMessage {
+            return (new ChatMessage())->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)->setStatus(ChatMessageStatus::Done)
+                ->setContent('x')->setSummary('résumé')->setKeywords($keywords);
+        };
+
+        $candidates = [
+            $mk($conversations[0], ['chaudière', 'chauffage']),          // score 2
+            $mk($conversations[0], ['chaudière']),                       // même conversation, score 1 (perdu au dédoublonnage)
+            $mk($conversations[1], ['météo', 'chaudière']),              // score 1, conversation différente
+            $mk($conversations[2], ['chaudière', 'chauffage', 'météo']), // archivée : ignorée
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('searchKeywords')->willReturn($candidates);
+        $service = $this->buildService([], $repository);
+
+        $similar = $service->findSimilarConversations($user, 'Comment fonctionne la chaudière et le chauffage ?');
+
+        self::assertCount(2, $similar);
+        self::assertSame(11, $similar[0]['id']);
+        self::assertSame('Chaudière', $similar[0]['title']);
+        self::assertSame(2, $similar[0]['score']);
+        self::assertSame(22, $similar[1]['id']);
+        self::assertEquals(new \DateTimeImmutable('2025-01-01'), $similar[1]['updatedAt']);
+
+        // Conversation courante exclue, idem pour l'archivée seule correspondante.
+        $rest = $service->findSimilarConversations($user, 'chaudière', 11);
+        self::assertSame([22], array_column($rest, 'id'), 'La conversation courante est exclue.');
+        self::assertSame([11], array_column($service->findSimilarConversations($user, 'chauffage'), 'id'), 'La conversation archivée est exclue.');
+        self::assertSame([], $service->findSimilarConversations($user, 'Et ? Ou si !'));
+    }
+
     public function testBuildMemorySectionFormatsAndTruncates(): void
     {
         $service = $this->buildService([]);

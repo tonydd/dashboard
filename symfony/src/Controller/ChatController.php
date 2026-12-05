@@ -15,6 +15,7 @@ use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatConversationService;
+use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatStreamService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,6 +41,7 @@ class ChatController extends AbstractController
         private readonly ChatConversationService $conversationService,
         private readonly KeyValueRepository $keyValues,
         private readonly ChatStreamService $streamService,
+        private readonly ChatMemoryService $memoryService,
     ) {
     }
 
@@ -203,6 +205,43 @@ class ChatController extends AbstractController
                 $this->messages->findByConversationOrdered($conversation),
             ),
         ]);
+    }
+
+    /**
+     * Conversations similaires d'un brouillon de prompt : suggestions pré-envoi
+     * basées sur les mots-clés indexés par la mémoire, pour éviter une
+     * génération LLM inutile si la question a déjà été posée.
+     */
+    #[Route('/similar-conversations', name: 'api_chat_similar_conversations', methods: ['POST'])]
+    public function similarConversations(Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $data = $this->decodeBody($request);
+        if ($data === null) {
+            return $this->json(['error' => 'JSON invalide.'], Response::HTTP_BAD_REQUEST);
+        }
+        $content = (string) ($data['content'] ?? '');
+        $length = mb_strlen($content);
+        if ($length < 1 || $length > 4000) {
+            return $this->json(['error' => 'Le contenu doit faire entre 1 et 4000 caractères.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $excludeConversationId = $data['excludeConversationId'] ?? null;
+        if ($excludeConversationId !== null && (!is_int($excludeConversationId) || $excludeConversationId < 1)) {
+            return $this->json(['error' => 'Champ "excludeConversationId" invalide (entier positif).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->json(['conversations' => array_map(
+            static fn (array $similar) => [
+                'id' => $similar['id'],
+                'title' => $similar['title'],
+                'updatedAt' => $similar['updatedAt']->format(\DateTimeInterface::ATOM),
+                'score' => $similar['score'],
+            ],
+            $this->memoryService->findSimilarConversations($user, $content, $excludeConversationId),
+        )]);
     }
 
     #[Route('/conversations/{id}/messages', name: 'api_chat_message_post', requirements: ['id' => '\d+'], methods: ['POST'])]

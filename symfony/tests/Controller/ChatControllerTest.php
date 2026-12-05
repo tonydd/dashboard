@@ -35,6 +35,8 @@ final class ChatControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/conversations/1/messages/stream', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
+        $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
+        self::assertResponseStatusCodeSame(401);
         $client->request('DELETE', '/api/chat/conversations/1');
         self::assertResponseStatusCodeSame(401);
     }
@@ -230,6 +232,59 @@ final class ChatControllerTest extends WebTestCase
         } finally {
             $this->removeUser($userA);
             $this->removeUser($userB);
+        }
+    }
+
+    public function testSimilarConversationsReturnsKeywordMatches(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-similar-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Chaudière');
+            $em->persist($conversation);
+            $message = (new ChatMessage())->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)->setStatus(ChatMessageStatus::Done)
+                ->setContent('Réponse sur la chaudière')
+                ->setSummary('La chaudière chauffe bien.')
+                ->setKeywords(['chaudière', 'chauffage']);
+            $em->persist($message);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $client->loginUser($user);
+            $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'Comment fonctionne la chaudière ?']));
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertCount(1, $body['conversations']);
+            self::assertSame($id, $body['conversations'][0]['id']);
+            self::assertSame('Chaudière', $body['conversations'][0]['title']);
+            self::assertSame(1, $body['conversations'][0]['score']);
+            self::assertNotFalse($body['conversations'][0]['updatedAt']);
+
+            // Conversation courante exclue : plus aucune suggestion.
+            $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'chaudière', 'excludeConversationId' => $id]));
+            self::assertResponseIsSuccessful();
+            self::assertSame([], json_decode($client->getResponse()->getContent(), true)['conversations']);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testSimilarConversationsValidatesInput(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-similar-val-');
+        try {
+            $client->loginUser($user);
+            $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => '']));
+            self::assertResponseStatusCodeSame(422);
+            $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode(['content' => 'chaudière', 'excludeConversationId' => 'x']));
+            self::assertResponseStatusCodeSame(422);
+            $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: 'pas du json');
+            self::assertResponseStatusCodeSame(400);
+        } finally {
+            $this->removeUser($user);
         }
     }
 

@@ -22,8 +22,10 @@ if (chatPage) {
   const priorityInput = chatPage.querySelector('[data-chat-priority-input]');
   const prioritySave = chatPage.querySelector('[data-chat-priority-save]');
   const priorityStatus = chatPage.querySelector('[data-chat-priority-status]');
+  const similarEl = chatPage.querySelector('[data-chat-similar]');
 
   const MODE_STORAGE_KEY = 'minichat-mode';
+  const SIMILAR_DEBOUNCE_MS = 400;
 
   let conversations = [];
   let activeId = null;
@@ -34,6 +36,10 @@ if (chatPage) {
   let showArchived = false;
   // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds } ou null.
   let liveStream = null;
+  // Suggestions de conversations similaires : debounce du dernier typing,
+  // séquence pour ne rendre que la réponse la plus récente.
+  let similarTimer = null;
+  let similarSeq = 0;
 
   async function api(url, method = 'GET', body = null) {
     const headers = {};
@@ -301,6 +307,77 @@ if (chatPage) {
     renderSidebar();
   }
 
+  /* ---------- Suggestions de conversations similaires (pré-envoi) ---------- */
+
+  function hideSimilar() {
+    if (similarTimer !== null) {
+      clearTimeout(similarTimer);
+      similarTimer = null;
+    }
+    similarSeq++;
+    similarEl.replaceChildren();
+    similarEl.hidden = true;
+  }
+
+  /** Recherche (debounce) les conversations proches du brouillon courant. */
+  function scheduleSimilar() {
+    if (similarTimer !== null) clearTimeout(similarTimer);
+    if (!logic.hasSignificantWord(input.value)) {
+      hideSimilar();
+      return;
+    }
+    similarTimer = setTimeout(runSimilar, SIMILAR_DEBOUNCE_MS);
+  }
+
+  async function runSimilar() {
+    similarTimer = null;
+    if (sending) return;
+    const content = input.value;
+    const seq = ++similarSeq;
+    try {
+      const response = await api('/api/chat/similar-conversations', 'POST', {
+        content,
+        excludeConversationId: activeId,
+      });
+      if (seq !== similarSeq) return;
+      if (response.ok) renderSimilar(response.data.conversations || []);
+    } catch {
+      // Best effort : une suggestion ratée ne doit jamais gêner la saisie.
+    }
+  }
+
+  function renderSimilar(list) {
+    similarEl.replaceChildren();
+    if (!Array.isArray(list) || list.length === 0) {
+      similarEl.hidden = true;
+      return;
+    }
+    const hint = document.createElement('p');
+    hint.className = 'chat-similar-hint';
+    hint.textContent = 'Conversations similaires — peut-être déjà répondues :';
+    similarEl.append(hint);
+    for (const similar of list) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chat-similar-item';
+      const title = document.createElement('span');
+      title.className = 'chat-similar-title';
+      title.textContent = similar.title;
+      const date = document.createElement('small');
+      date.textContent = logic.formatRelativeDate(similar.updatedAt);
+      button.append(title, date);
+      button.addEventListener('click', async () => {
+        input.value = '';
+        updateCounter();
+        hideSimilar();
+        await selectConversation(similar.id).catch(() => {});
+        input.focus();
+      });
+      similarEl.append(button);
+    }
+    similarEl.hidden = false;
+  }
+
   async function selectConversation(id) {
     stopPolling();
     const response = await api(`/api/chat/conversations/${id}`);
@@ -313,6 +390,8 @@ if (chatPage) {
     setStatus('');
     renderActive();
     schedulePolling();
+    // La conversation exclue de la recherche vient de changer : on réévalue.
+    scheduleSimilar();
   }
 
   for (const button of tabButtons) {
@@ -552,6 +631,7 @@ if (chatPage) {
       await streamMessage(payload);
       input.value = '';
       updateCounter();
+      hideSimilar();
       if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, selection);
     } catch (error) {
       setStatus(error.message);
@@ -567,14 +647,18 @@ if (chatPage) {
       updateCounter();
       input.style.height = 'auto';
       input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+      scheduleSimilar();
     }
     if (event.target && event.target.name === 'chat-mode' && globalThis.localStorage) {
       localStorage.setItem(MODE_STORAGE_KEY, currentModeSelection());
     }
   });
 
-  // Arrêt propre du polling si l'utilisateur quitte la page.
-  window.addEventListener('pagehide', stopPolling);
+  // Arrêt propre du polling et des suggestions si l'utilisateur quitte la page.
+  window.addEventListener('pagehide', () => {
+    stopPolling();
+    hideSimilar();
+  });
 
   restoreModeSelection();
   updateCounter();
