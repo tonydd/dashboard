@@ -160,4 +160,166 @@ final class ChatContextBuilderTest extends TestCase
             new ChatMiddlewareClient(new MockHttpClient($httpResponses), 'http://127.0.0.1:8090', 'token'),
         );
     }
+
+    public function testBuildSynthesisRealTurnsReplaceLastUserNoDuplication(): void
+    {
+        $conversation = new ChatConversation();
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Question initiale')->setStatus(ChatMessageStatus::Done),
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('Réponse de l\'assistant.')->setStatus(ChatMessageStatus::Done),
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Peux-tu approfondir ?')->setStatus(ChatMessageStatus::Done),
+        ];
+
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+        $builder = new ChatContextBuilder($repository, $this->memoryService());
+
+        $prompt = $builder->buildSynthesis(
+            'System prompt',
+            $conversation,
+            null,
+            'LANGUE DE RÉPONSE IMPÉRATIVE : FRANÇAIS\n\nQUESTION :\nPeux-tu approfondir ?\n\nSOURCES ET EXTRAITS :\n(aucune source)',
+            20,
+        );
+
+        // System + user initiale + assistant + user final (remplacement)
+        self::assertCount(4, $prompt);
+        self::assertSame('system', $prompt[0]['role']);
+        self::assertSame('System prompt', $prompt[0]['content']);
+
+        // Tours réels
+        self::assertSame('user', $prompt[1]['role']);
+        self::assertSame('Question initiale', $prompt[1]['content']);
+        self::assertSame('assistant', $prompt[2]['role']);
+        self::assertSame('Réponse de l\'assistant.', $prompt[2]['content']);
+
+        // Dernier message = user avec le contenu fourni (pas de doublon)
+        self::assertSame('user', $prompt[3]['role']);
+        self::assertStringContainsString('Peux-tu approfondir ?', $prompt[3]['content']);
+        self::assertStringContainsString('SOURCES ET EXTRAITS', $prompt[3]['content']);
+
+        // La question courante n'est pas dupliquée dans les tours intermédiaires
+        self::assertStringNotContainsString('Peux-tu approfondir ?', $prompt[1]['content']);
+    }
+
+    public function testBuildSynthesisIgnoresEmptyPendingAssistant(): void
+    {
+        $conversation = new ChatConversation();
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Question initiale')->setStatus(ChatMessageStatus::Done),
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('Réponse.')->setStatus(ChatMessageStatus::Done),
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et ça ?')->setStatus(ChatMessageStatus::Done),
+            // Assistant pending vide : doit être ignoré
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending),
+        ];
+
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+        $builder = new ChatContextBuilder($repository, $this->memoryService());
+
+        $prompt = $builder->buildSynthesis(
+            'System',
+            $conversation,
+            null,
+            'Contenu final',
+            20,
+        );
+
+        // System + user + assistant + user final (le pending vide est exclu)
+        self::assertCount(4, $prompt);
+
+        // Aucun contenu vide
+        foreach ($prompt as $msg) {
+            self::assertNotEmpty(trim($msg['content']), 'Aucun contenu vide.');
+        }
+    }
+
+    public function testBuildSynthesisRespectsSlidingWindow(): void
+    {
+        $conversation = new ChatConversation();
+        $messages = [];
+        for ($i = 1; $i <= 9; ++$i) {
+            $role = $i % 2 === 1 ? ChatMessageRole::User : ChatMessageRole::Assistant;
+            $messages[] = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole($role)
+                ->setContent("Message {$i}")
+                ->setStatus(ChatMessageStatus::Done);
+        }
+        // Le dernier est un user (la question courante)
+        self::assertSame(ChatMessageRole::User, $messages[array_key_last($messages)]->getRole());
+
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+        $builder = new ChatContextBuilder($repository, $this->memoryService());
+
+        // Fenêtre de 4 messages
+        $prompt = $builder->buildSynthesis('Sys', $conversation, null, 'Final', 4);
+
+        // recentTurns avec window=4 : les 4 derniers messages (6, 7, 8, 9)
+        // lastUserMessage = message 9 (remplacé par le bloc final, jamais dupliqué)
+        // On garde 6, 7, 8 + le message final = 4 messages + system = 5
+        self::assertCount(5, $prompt);
+        self::assertSame('system', $prompt[0]['role']);
+        self::assertSame('Message 6', $prompt[1]['content']);
+        self::assertSame('Message 8', $prompt[3]['content']);
+        self::assertSame('Final', $prompt[4]['content']);
+    }
+
+    public function testBuildSynthesisInjectsMemorySectionWithUser(): void
+    {
+        $user = new DashboardUser('synth-memory-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?')->setStatus(ChatMessageStatus::Done),
+        ];
+
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $memoryRepository = $this->createMock(ChatMessageRepository::class);
+        $memoryRepository->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière fonctionne bien.')->setKeywords(['chaudière']),
+        ]);
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($memoryRepository));
+
+        $prompt = $builder->buildSynthesis(
+            'System prompt',
+            $conversation,
+            $user,
+            'Question',
+            20,
+        );
+
+        self::assertSame('system', $prompt[0]['role']);
+        self::assertStringContainsString('Mémoire (déjà connu) :', $prompt[0]['content']);
+        self::assertStringContainsString('La chaudière fonctionne bien.', $prompt[0]['content']);
+    }
+
+    public function testBuildSynthesisNoMemorySectionWithoutUser(): void
+    {
+        $conversation = new ChatConversation();
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Bonjour')->setStatus(ChatMessageStatus::Done),
+        ];
+
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+        $builder = new ChatContextBuilder($repository, $this->memoryService());
+
+        $prompt = $builder->buildSynthesis(
+            'System prompt',
+            $conversation,
+            null,
+            'Question',
+            20,
+        );
+
+        self::assertSame('system', $prompt[0]['role']);
+        self::assertStringNotContainsString('Mémoire', $prompt[0]['content']);
+        self::assertStringNotContainsString('déjà connu', $prompt[0]['content']);
+    }
 }

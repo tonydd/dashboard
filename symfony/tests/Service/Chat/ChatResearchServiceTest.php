@@ -11,8 +11,11 @@ use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
+use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatResearchService;
+use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -54,6 +57,17 @@ final class ChatResearchServiceTest extends TestCase
             ->setStatus($status);
     }
 
+    private function contextBuilder(ChatMessageRepository $messagesRepo, ?ChatMessageRepository $memoryRepo = null): ChatContextBuilder
+    {
+        $memoryService = new ChatMemoryService(
+            $this->createMock(EntityManagerInterface::class),
+            $memoryRepo ?? $this->createMock(ChatMessageRepository::class),
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+        );
+
+        return new ChatContextBuilder($messagesRepo, $memoryService);
+    }
+
     public function testRunPipelinesPlanSearchSynthesizeAndPersistsSources(): void
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('researcher'));
@@ -86,7 +100,7 @@ final class ChatResearchServiceTest extends TestCase
         ];
         $http = $this->httpMock($requests, $responses);
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
-        $service = new ChatResearchService($client, $messagesRepo, $keyValues);
+        $service = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
 
         $result = $service->run($assistantMessage);
 
@@ -174,7 +188,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
 
         $result = $service->run($assistantMessage);
 
@@ -215,7 +229,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
 
         $result = $service->run($assistantMessage);
 
@@ -249,7 +263,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse courte.']]]])),
         ]);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
         $assistant = $firstHistory[1];
         $service->run($assistant);
         $body = json_decode((string) $requests[count($requests) - 1]['options']['body'], true);
@@ -272,7 +286,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse approfondie.']]]])),
         ]);
-        $service2 = new ChatResearchService(new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'), $messagesRepo2, $keyValues);
+        $service2 = new ChatResearchService(new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'), $messagesRepo2, $keyValues, $this->contextBuilder($messagesRepo2));
         $service2->run($followupHistory[3]);
         $body2 = json_decode((string) $requests2[count($requests2) - 1]['options']['body'], true);
         self::assertStringContainsString('Réponds directement en 500 mots maximum', $body2['messages'][0]['content']);
@@ -297,7 +311,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK']]]])),
         ]);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
         $service->run($assistantMessage);
 
         $planBody = json_decode((string) $requests[0]['options']['body'], true);
@@ -321,8 +335,167 @@ final class ChatResearchServiceTest extends TestCase
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $keyValues = $this->keyValues();
         $http = new MockHttpClient(static fn (): MockResponse => new MockResponse('{}'));
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
 
         self::assertSame(['wikipedia.org', 'reddit.com'], $service->priorityEngines());
+    }
+
+    public function testSynthesisSendsPriorTurnsAsRealMessagesInsteadOfTextDump(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('synth-user'));
+        $history = [
+            $this->message($conversation, ChatMessageRole::User, 'Question initiale', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, 'Première réponse complète.', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::User, 'Peux-tu approfondir ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running),
+        ];
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn($history);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            // Planification
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            // Recherche : aucune source
+            new MockResponse(json_encode(['results' => []])),
+            // Synthèse
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse synthétisée.']]]])),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+        );
+
+        $service->run($history[3]);
+
+        // Vérifier le payload de synthèse (dernière requête)
+        $synthesis = $requests[count($requests) - 1];
+        $synthesisBody = json_decode((string) $synthesis['options']['body'], true);
+
+        // messages[0] = system
+        self::assertSame('system', $synthesisBody['messages'][0]['role']);
+
+        // messages[1] = user / « Question initiale » (premier tour réel)
+        self::assertSame('user', $synthesisBody['messages'][1]['role']);
+        self::assertSame('Question initiale', $synthesisBody['messages'][1]['content']);
+
+        // messages[2] = assistant / « Première réponse complète. » (deuxième tour réel)
+        self::assertSame('assistant', $synthesisBody['messages'][2]['role']);
+        self::assertSame('Première réponse complète.', $synthesisBody['messages'][2]['content']);
+
+        // Le dernier message = user avec la question courante + sources
+        $last = $synthesisBody['messages'][count($synthesisBody['messages']) - 1];
+        self::assertSame('user', $last['role']);
+        self::assertStringContainsString('Peux-tu approfondir ?', $last['content']);
+        self::assertStringContainsString('SOURCES ET EXTRAITS', $last['content']);
+
+        // La chaîne « HISTORIQUE DE LA CONVERSATION » n'apparaît nulle part
+        foreach ($synthesisBody['messages'] as $msg) {
+            self::assertStringNotContainsString('HISTORIQUE DE LA CONVERSATION', $msg['content']);
+        }
+
+        // Aucun contenu vide
+        foreach ($synthesisBody['messages'] as $msg) {
+            self::assertNotEmpty(trim($msg['content']), 'Aucun message à contenu vide.');
+        }
+
+        // La question courante n'est pas dupliquée dans les tours intermédiaires
+        for ($i = 1; $i < count($synthesisBody['messages']) - 1; ++$i) {
+            self::assertStringNotContainsString(
+                'Peux-tu approfondir ?',
+                $synthesisBody['messages'][$i]['content'],
+                'La question courante ne figure pas dans les tours intermédiaires.',
+            );
+        }
+    }
+
+    public function testPlanningReceivesRecentConversationContext(): void
+    {
+        /* ----- Avec historique antérieur ----- */
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('plan-user'));
+        $history = [
+            $this->message($conversation, ChatMessageRole::User, 'Question précédente ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, 'Réponse de l\'assistant à la question précédente.', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::User, 'Peux-tu approfondir ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running),
+        ];
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn($history);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            // Planification seule suffit pour ce test
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['results' => []])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK.']]]])),
+        ]);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+        );
+
+        $service->run($history[3]);
+
+        // La première requête est la planification (POST /v1/chat/completions, level=fast)
+        $plan = $requests[0];
+        self::assertSame('POST', $plan['method']);
+        self::assertStringContainsString('/v1/chat/completions', $plan['url']);
+        $planBody = json_decode((string) $plan['options']['body'], true);
+        self::assertSame('fast', $planBody['level']);
+
+        // Le message user contient le contexte récent
+        $planUser = $planBody['messages'][1]['content'];
+        self::assertStringContainsString('CONTEXTE RÉCENT DE LA CONVERSATION :', $planUser);
+        self::assertStringContainsString('Assistant (extrait) :', $planUser);
+        self::assertStringContainsString('QUESTION :', $planUser);
+        self::assertStringContainsString('Peux-tu approfondir ?', $planUser);
+
+        // La question courante n'apparaît qu'une seule fois dans le message user de planification
+        self::assertSame(
+            1,
+            substr_count($planUser, 'Peux-tu approfondir ?'),
+            'La question courante n\'apparaît qu\'une seule fois dans le message de planification.',
+        );
+
+        /* ----- Sans historique antérieur : la question seule ----- */
+        $conversation2 = (new ChatConversation())->setUser(new DashboardUser('plan-user-2'));
+        $history2 = [
+            $this->message($conversation2, ChatMessageRole::User, 'Ma question ?', ChatMessageStatus::Done),
+            $this->message($conversation2, ChatMessageRole::Assistant, '', ChatMessageStatus::Running),
+        ];
+
+        $messagesRepo2 = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo2->method('findByConversationOrdered')->willReturn($history2);
+        $keyValues2 = $this->keyValues();
+
+        $requests2 = [];
+        $http2 = $this->httpMock($requests2, [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['results' => []])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK.']]]])),
+        ]);
+        $service2 = new ChatResearchService(
+            new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo2,
+            $keyValues2,
+            $this->contextBuilder($messagesRepo2),
+        );
+
+        $service2->run($history2[1]);
+
+        $plan2 = $requests2[0];
+        $planBody2 = json_decode((string) $plan2['options']['body'], true);
+        // Sans historique, le message user est la question seule
+        self::assertSame('Ma question ?', $planBody2['messages'][1]['content']);
+        self::assertStringNotContainsString('CONTEXTE RÉCENT', $planBody2['messages'][1]['content']);
     }
 }

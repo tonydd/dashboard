@@ -176,20 +176,23 @@ final class GenerateChatReplyHandlerTest extends TestCase
         $researchKeyValues = $this->createMock(KeyValueRepository::class);
         $researchKeyValues->method('getValue')->willReturn(['wikipedia']);
 
+        $contextBuilder = new ChatContextBuilder($repository, new ChatMemoryService(
+            $em,
+            $this->createMock(ChatMessageRepository::class),
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+        ));
+
         return new GenerateChatReplyHandler(
             $em,
             new ChatAgentService(
                 $em,
-                new ChatContextBuilder($repository, new ChatMemoryService(
-                    $em,
-                    $this->createMock(ChatMessageRepository::class),
-                    new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
-                )),
+                $contextBuilder,
                 new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
                 new ChatResearchService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
                     $repository,
                     $researchKeyValues,
+                    $contextBuilder,
                 ),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),

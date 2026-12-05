@@ -20,9 +20,11 @@ use App\Repository\KeyValueRepository;
  *   3. synthèse : le LLM rédige une réponse dans la langue de la question
  *      (détectée, français par défaut ; une question en français oriente la
  *      recherche et la synthèse vers le contexte France) en citant les sources
- *      entre crochets [n], avec l'historique récent en contexte (questions de
- *      suivi). Le niveau fixe aussi les paramètres de génération côté
- *      middleware (profils éditables dans l'admin « Chat IA »).
+ *      entre crochets [n]. Les questions de suivi sont traitées comme un vrai
+ *      échange : historique transmis en tours user/assistant (ChatContextBuilder),
+ *      contexte récent également donné à la planification. Le niveau fixe aussi
+ *      les paramètres de génération côté middleware (profils éditables dans
+ *      l'admin « Chat IA »).
  *
  * Règles par niveau :
  *   - standard (Recherche) : ≤ 3 requêtes, 3 à 5 sources, réponse concise ;
@@ -51,7 +53,14 @@ final readonly class ChatResearchService
      */
     private const SEARCH_POOL_PER_QUERY = 10;
     private const MAX_CHARS_PER_SOURCE = 1200;
+    /** Fenêtre de l'historique transmis à la synthèse (messages, pas échanges). */
     private const HISTORY_MESSAGES = 8;
+    /**
+     * Contexte donné à la planification pour les questions de suivi : les
+     * derniers messages, tronqués (le profil « fast » n'a qu'un petit budget).
+     */
+    private const PLANNING_CONTEXT_MESSAGES = 4;
+    private const PLANNING_CONTEXT_MAX_CHARS = 400;
 
     /**
      * Sources prioritaires par défaut si aucune préférence enregistrée.
@@ -225,6 +234,7 @@ PROMPT;
         private ChatMiddlewareClient $middlewareClient,
         private ChatMessageRepository $messages,
         private KeyValueRepository $keyValues,
+        private ChatContextBuilder $contextBuilder,
     ) {
     }
 
@@ -252,7 +262,7 @@ PROMPT;
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
         $language = ChatLanguageDetector::detect($question);
-        $queries = $this->planQueries($question, $level, $language);
+        $queries = $this->planQueries($question, $level, $language, $conversation);
         $sources = $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language));
         $content = $this->synthesize($question, $queries, $sources, $conversation, $level, $language);
 
@@ -283,7 +293,7 @@ PROMPT;
             'message' => 'Planification des requêtes de recherche…',
             'progress' => 5,
         ]);
-        $queries = $this->planQueries($question, $level, $language);
+        $queries = $this->planQueries($question, $level, $language, $conversation);
 
         $emit('stage', [
             'stage' => 'search',
@@ -333,7 +343,7 @@ PROMPT;
     }
 
     /** @return array<int, string> */
-    private function planQueries(string $question, ChatMessageLevel $level, string $language): array
+    private function planQueries(string $question, ChatMessageLevel $level, string $language, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
             return [];
@@ -342,7 +352,7 @@ PROMPT;
         $raw = $this->middlewareClient->chat(
             [
                 ['role' => 'system', 'content' => $this->planSystemPrompt(ChatLanguageDetector::name($language))],
-                ['role' => 'user', 'content' => $question],
+                ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
             ],
             300,
             0.2,
@@ -377,6 +387,52 @@ PROMPT;
         }
 
         return array_slice($unique, 0, $maxQueries);
+    }
+
+    /**
+     * Message user de la planification : la question courante, précédée du
+     * contexte récent pour que les questions de suivi (« et pour X ? »)
+     * produisent des requêtes de recherche autonomes.
+     */
+    private function planningUserPrompt(string $question, ChatConversation $conversation): string
+    {
+        $context = $this->planningContext($conversation);
+        if ($context === '') {
+            return $question;
+        }
+
+        return "CONTEXTE RÉCENT DE LA CONVERSATION :\n".$context."\n\n"
+            ."Si la QUESTION ci-dessous est une suite de cet échange, reprends son sujet dans chaque requête pour qu'elles restent compréhensibles seules.\n\n"
+            ."QUESTION :\n".$question;
+    }
+
+    /**
+     * Derniers messages précédant la question courante, tronqués (bornage du
+     * budget de contexte du profil « fast »).
+     */
+    private function planningContext(ChatConversation $conversation): string
+    {
+        $previous = array_values(array_filter(
+            $this->messages->findByConversationOrdered($conversation),
+            static fn (ChatMessage $message) => trim($message->getContent()) !== '',
+        ));
+        // Le dernier message user est la question courante, transmise à part.
+        $last = $previous === [] ? null : $previous[array_key_last($previous)];
+        if ($last instanceof ChatMessage && $last->getRole() === ChatMessageRole::User) {
+            array_pop($previous);
+        }
+        $lines = [];
+        foreach (array_slice($previous, -self::PLANNING_CONTEXT_MESSAGES) as $message) {
+            $label = $message->getRole() === ChatMessageRole::User ? 'Utilisateur' : 'Assistant (extrait)';
+            $lines[] = $label.' : '.$this->truncate(trim($message->getContent()), self::PLANNING_CONTEXT_MAX_CHARS);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function truncate(string $text, int $maxChars): string
+    {
+        return mb_strlen($text) <= $maxChars ? $text : mb_substr($text, 0, $maxChars).'…';
     }
 
     /**
@@ -507,6 +563,10 @@ PROMPT;
     }
 
     /**
+     * Prompt de synthèse : system prompt du mode, historique réel de la
+     * conversation en tours user/assistant (questions de suivi) et message user
+     * final portant la question courante, les requêtes et les extraits.
+     *
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{role: string, content: string}>
@@ -517,34 +577,35 @@ PROMPT;
         foreach ($sources as $source) {
             $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
         }
-        // Historique récent pour gérer les questions de suivi (« et pour X ? »).
-        $history = array_slice($this->messages->findByConversationOrdered($conversation), -self::HISTORY_MESSAGES);
-        $historyLines = [];
-        $hasPriorReply = false;
-        foreach ($history as $message) {
-            if (trim($message->getContent()) === '') {
-                continue;
-            }
-            if ($message->getRole() === ChatMessageRole::Assistant) {
-                $hasPriorReply = true;
-            }
-            $historyLines[] = ($message->getRole() === ChatMessageRole::User ? 'Utilisateur' : 'Assistant').' : '.$message->getContent();
-        }
         // Première réponse de la conversation : limite courte et synthétique ;
         // échanges suivants : la limite configurée « approfondissement ».
         $lengthRules = $this->replyLengthRules();
-        $maxWords = $hasPriorReply ? $lengthRules['followup'] : $lengthRules['first'];
+        $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
         $languageName = ChatLanguageDetector::name($language);
         $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper($languageName)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
             ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
-            .($historyLines === [] ? '' : "HISTORIQUE DE LA CONVERSATION :\n".implode("\n", $historyLines)."\n\n")
             ."Cite les sources utiles entre crochets.";
 
-        return [
-            ['role' => 'system', 'content' => $this->synthesisSystemPrompt($language, $level, $maxWords)],
-            ['role' => 'user', 'content' => $user],
-        ];
+        return $this->contextBuilder->buildSynthesis(
+            $this->synthesisSystemPrompt($language, $level, $maxWords),
+            $conversation,
+            $conversation->getUser(),
+            $user,
+            self::HISTORY_MESSAGES,
+        );
+    }
+
+    /** Vrai si la conversation contient déjà une réponse assistant (échange précédent). */
+    private function hasPriorReply(ChatConversation $conversation): bool
+    {
+        foreach ($this->messages->findByConversationOrdered($conversation) as $message) {
+            if ($message->getRole() === ChatMessageRole::Assistant && trim($message->getContent()) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

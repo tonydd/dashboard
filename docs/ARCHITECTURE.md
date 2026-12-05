@@ -143,7 +143,11 @@ génération :
   `ssh -N -L 8090:127.0.0.1:8090 anthony@192.168.1.59` ; le conteneur `php`
   de dev ne joint pas directement le réseau de l'hôte (pare-feu), les workers
   Messenger manuels tournent en `--network host`. Un seul échange local à la
-  fois (409 API par user + verrou middleware).
+  fois (409 API par user + verrou middleware). **Questions de suivi** : la
+  synthèse reçoit l'historique de la conversation en vrais tours
+  user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
+  la planification des requêtes reçoit un contexte récent borné, pour que les
+  relances (« et pour X ? ») produisent des recherches autonomes.
 - **Middleware (config dynamique)** : les paramètres des profils et du serveur
   vivent dans `/var/lib/local-research-agent/llm-config.json` (`llm_config.py`,
   sections « profiles » = effet immédiat par requête, « server » = paramètres
@@ -162,7 +166,8 @@ génération :
 - **Mémoire (S4)** : après chaque échange, un job `SummarizeChatMessage`
   génère résumé + mots-clés du message assistant ; un sweep cron (toutes les
   10 min) réindexe les messages terminés depuis plus d'1h. Les mots-clés
-  pertinents sont injectés dans le prompt (recherche LIKE scopée user).
+  pertinents sont injectés dans le prompt des deux modes locaux (Recherche /
+  Réflexion) comme du mode pro (recherche LIKE scopée user).
   Re-indexation forcée : `php bin/console app:chat:summarize [--message-id=N]`.
 - **Archivage** : au-delà de 10 conversations actives par utilisateur, la
   plus ancienne est archivée automatiquement à la création d'une nouvelle
