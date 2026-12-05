@@ -4,10 +4,12 @@ namespace App\Tests\Service\Chat;
 
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
+use App\Entity\ChatUserProfile;
 use App\Entity\DashboardUser;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Repository\ChatMessageRepository;
+use App\Repository\ChatUserProfileRepository;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use Doctrine\ORM\EntityManagerInterface;
@@ -149,8 +151,101 @@ final class ChatMemoryServiceTest extends TestCase
         self::assertLessThanOrEqual(303, mb_strlen($lines[2] ?? ''), 'Ligne tronquée : 2 tirets + 300 caractères + ellipse.');
     }
 
+    public function testSummarizeStoresConsolidatedProfileOfUser(): void
+    {
+        $message = $this->assistantMessage('Réponse sur Lyon');
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['lyon'], 'profile' => 'Habite à Lyon, préfère les réponses courtes.']);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->expects(self::once())->method('storeProfile')
+            ->with($message->getConversation()->getUser(), 'Habite à Lyon, préfère les réponses courtes.')
+            ->willReturn(new ChatUserProfile($message->getConversation()->getUser()));
+        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
+
+        $service->summarize($message);
+
+        self::assertSame('Résumé.', $message->getSummary(), 'Résumé et profil persistés dans le même appel, même flush.');
+    }
+
+    public function testSummarizeWithoutProfileFieldKeepsExistingProfileUnchanged(): void
+    {
+        // Rétrocompat : ancien prompt en cache côté llama.cpp sans champ profile.
+        $message = $this->assistantMessage('Réponse');
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x']]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->expects(self::never())->method('storeProfile');
+        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
+
+        $service->summarize($message);
+
+        self::assertSame('Résumé.', $message->getSummary());
+    }
+
+    public function testSummarizeCapsStoredProfileAtMaxChars(): void
+    {
+        $message = $this->assistantMessage('Réponse');
+        $long = str_repeat('a', 1500);
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x'], 'profile' => $long]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->expects(self::once())->method('storeProfile')
+            ->with(self::anything(), mb_substr($long, 0, 1200))
+            ->willReturn(new ChatUserProfile($message->getConversation()->getUser()));
+        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
+
+        $service->summarize($message);
+    }
+
+    public function testSummarizeSendsQuestionAndCurrentProfileToLlm(): void
+    {
+        $user = new DashboardUser('input-user');
+        $conversation = (new ChatConversation())->setUser($user);
+        $question = (new ChatMessage())
+            ->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Quelle est ma chaudière ?');
+        $assistant = (new ChatMessage())
+            ->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setStatus(ChatMessageStatus::Done)
+            ->setContent('Une Frisquet.');
+
+        $messages = $this->createMock(ChatMessageRepository::class);
+        $messages->method('findLastUserMessageBefore')->willReturn($question);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn(
+            (new ChatUserProfile($user))->setProfile('Chauffage au gaz, maison des années 70.')
+        );
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x']]);
+        $response = new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]));
+        $service = new ChatMemoryService(
+            $this->createMock(EntityManagerInterface::class),
+            $messages,
+            $profiles,
+            new ChatMiddlewareClient(new MockHttpClient([$response]), 'http://127.0.0.1:8090', 'token'),
+        );
+
+        $service->summarize($assistant);
+
+        $body = json_decode($response->getRequestOptions()['body'], true);
+        $input = $body['messages'][1]['content'] ?? '';
+        self::assertStringContainsString('Quelle est ma chaudière ?', $input, 'La question d\'origine est envoyée au LLM.');
+        self::assertStringContainsString('Une Frisquet.', $input, 'La réponse de l\'assistant est envoyée au LLM.');
+        self::assertStringContainsString('Chauffage au gaz, maison des années 70.', $input, 'Le profil actuel est envoyé au LLM pour consolidation.');
+    }
+
+    public function testBuildProfileSectionReturnsEmptyWithoutProfile(): void
+    {
+        $service = $this->buildService([]);
+        self::assertSame('', $service->buildProfileSection(new DashboardUser('no-profile')));
+    }
+
+    public function testBuildProfileSectionFormatsProfile(): void
+    {
+        $user = new DashboardUser('profiled');
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon.'));
+        $service = $this->buildService([], null, $profiles);
+
+        self::assertSame("Profil utilisateur :\nHabite à Lyon.", $service->buildProfileSection($user));
+    }
+
     /** @param MockResponse[] $responses */
-    private function buildService(array $responses, ?ChatMessageRepository $repository = null): ChatMemoryService
+    private function buildService(array $responses, ?ChatMessageRepository $repository = null, ?ChatUserProfileRepository $profiles = null): ChatMemoryService
     {
         $em = $this->createMock(EntityManagerInterface::class);
         $em->method('flush');
@@ -159,6 +254,7 @@ final class ChatMemoryServiceTest extends TestCase
         return new ChatMemoryService(
             $em,
             $repository ?? $this->createMock(ChatMessageRepository::class),
+            $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
         );
     }
@@ -166,7 +262,7 @@ final class ChatMemoryServiceTest extends TestCase
     private function assistantMessage(string $content): ChatMessage
     {
         return (new ChatMessage())
-            ->setConversation(new ChatConversation())
+            ->setConversation((new ChatConversation())->setUser(new DashboardUser('memory-user')))
             ->setRole(ChatMessageRole::Assistant)
             ->setStatus(ChatMessageStatus::Done)
             ->setContent($content);

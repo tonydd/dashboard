@@ -10,6 +10,7 @@ use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
 use App\Repository\ChatMessageRepository;
+use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatMemoryService;
@@ -62,6 +63,7 @@ final class ChatResearchServiceTest extends TestCase
         $memoryService = new ChatMemoryService(
             $this->createMock(EntityManagerInterface::class),
             $memoryRepo ?? $this->createMock(ChatMessageRepository::class),
+            $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
         );
 

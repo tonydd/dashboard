@@ -104,6 +104,22 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /** Dernier message user précédant un message assistant donné (question à l'origine de la réponse). */
+    public function findLastUserMessageBefore(ChatMessage $assistantMessage): ?ChatMessage
+    {
+        return $this->createQueryBuilder('m')
+            ->andWhere('m.conversation = :conversation')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.id < :id')
+            ->setParameter('conversation', $assistantMessage->getConversation())
+            ->setParameter('role', ChatMessageRole::User)
+            ->setParameter('id', $assistantMessage->getId())
+            ->orderBy('m.id', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+    }
+
     /** Suppression en masse des messages d'une conversation (avant suppression de la conversation). */
     public function deleteAllForConversation(ChatConversation $conversation): void
     {

@@ -4,9 +4,11 @@ namespace App\Tests\Service\Chat;
 
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
+use App\Entity\ChatUserProfile;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Repository\ChatMessageRepository;
+use App\Repository\ChatUserProfileRepository;
 use App\Entity\DashboardUser;
 use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatMemoryService;
@@ -96,6 +98,72 @@ final class ChatContextBuilderTest extends TestCase
         self::assertCount(4, $prompt);
     }
 
+    public function testBuildInjectsProfileSectionBeforeMemorySection(): void
+    {
+        $user = new DashboardUser('profiled');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?'),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $memoryRepository = $this->createMock(ChatMessageRepository::class);
+        $memoryRepository->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière chauffe bien.')->setKeywords(['chaudière']),
+        ]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon, préfère les réponses courtes.'));
+
+        $prompt = (new ChatContextBuilder($repository, $this->memoryService($memoryRepository, $profiles)))->build($conversation, $user);
+
+        $system = $prompt[0]['content'];
+        self::assertStringContainsString('Profil utilisateur :', $system, 'Section profil injectée.');
+        self::assertStringContainsString('Habite à Lyon, préfère les réponses courtes.', $system);
+        self::assertStringContainsString('Mémoire (déjà connu) :', $system, 'Section mémoire toujours injectée.');
+        self::assertLessThan(
+            mb_strpos($system, 'Mémoire'),
+            mb_strpos($system, 'Profil utilisateur'),
+            'Le profil (stable) précède la mémoire (variable) dans le system prompt.',
+        );
+    }
+
+    public function testBuildWithoutProfileKeepsMemoryOnly(): void
+    {
+        $user = new DashboardUser('unprofiled');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?'),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $prompt = (new ChatContextBuilder($repository, $this->memoryService()))->build($conversation, $user);
+
+        self::assertStringNotContainsString('Profil utilisateur', $prompt[0]['content'], 'Pas de section profil sans profil extrait.');
+    }
+
+    public function testBuildSynthesisInjectsProfileSectionWithUser(): void
+    {
+        $user = new DashboardUser('synth-profile-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Question')->setStatus(ChatMessageStatus::Done),
+        ]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Préfère le français.'));
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService(null, $profiles));
+
+        $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20);
+
+        self::assertStringContainsString('Profil utilisateur :', $prompt[0]['content']);
+        self::assertStringContainsString('Préfère le français.', $prompt[0]['content']);
+    }
+
     public function testBuildWithoutUserSkipsMemory(): void
     {
         $conversation = new ChatConversation();
@@ -150,13 +218,14 @@ final class ChatContextBuilderTest extends TestCase
         self::assertNotSame($builder->build($conversation)[0]['content'], $prompt[0]['content']);
     }
 
-    private function memoryService(?ChatMessageRepository $repository = null, array $httpResponses = []): ChatMemoryService
+    private function memoryService(?ChatMessageRepository $repository = null, ?ChatUserProfileRepository $profiles = null, array $httpResponses = []): ChatMemoryService
     {
         $em = $this->createMock(EntityManagerInterface::class);
 
         return new ChatMemoryService(
             $em,
             $repository ?? $this->createMock(ChatMessageRepository::class),
+            $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient($httpResponses), 'http://127.0.0.1:8090', 'token'),
         );
     }

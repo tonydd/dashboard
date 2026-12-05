@@ -11,8 +11,9 @@ use App\Repository\ChatMessageRepository;
 /**
  * Construit le prompt OpenAI d'une conversation : un system prompt stable
  * (identique à chaque appel, pour maximiser le cache de prompt llama.cpp en
- * local), enrichi de la section « mémoire » de l'utilisateur quand il est
- * fourni, suivi des derniers messages de la conversation (fenêtre glissante).
+ * local), enrichi des sections « profil » et « mémoire » de l'utilisateur
+ * quand il est fourni, suivi des derniers messages de la conversation
+ * (fenêtre glissante).
  * buildPro() utilise le system prompt « expert » du mode pro (Mistral) et
  * buildSynthesis() le prompt de synthèse des modes locaux (Recherche/Réflexion),
  * où le dernier message user porte la question courante et les sources.
@@ -69,10 +70,7 @@ PROMPT;
         $lastUserMessage = $this->lastUserMessage($recent);
 
         $system = $systemPrompt;
-        $memory = $this->memorySection($user, $lastUserMessage);
-        if ($memory !== '') {
-            $system .= "\n\n".$memory;
-        }
+        $system .= $this->userContextSections($user, $lastUserMessage);
 
         $prompt = [['role' => 'system', 'content' => $system]];
         foreach ($recent as $message) {
@@ -100,10 +98,7 @@ PROMPT;
         // Cohérence de langue : le LLM répond dans la langue du dernier message user.
         $languageName = ChatLanguageDetector::name(ChatLanguageDetector::detect($lastUserMessage?->getContent() ?? ''));
         $system .= "\nRéponds impérativement en {$languageName}.";
-        $memory = $this->memorySection($user, $lastUserMessage);
-        if ($memory !== '') {
-            $system .= "\n\n".$memory;
-        }
+        $system .= $this->userContextSections($user, $lastUserMessage);
 
         $prompt = [['role' => 'system', 'content' => $system]];
         foreach ($recent as $message) {
@@ -141,6 +136,31 @@ PROMPT;
         }
 
         return null;
+    }
+
+    /**
+     * Sections « profil » et « mémoire » de l'utilisateur, dans cet ordre : le
+     * profil (durable, change rarement) devant pour le cache de prompt
+     * llama.cpp, la mémoire (variable à chaque prompt) derrière. Chaîne vide
+     * si aucune des deux.
+     */
+    private function userContextSections(?DashboardUser $user, ?ChatMessage $lastUserMessage): string
+    {
+        if (!$user instanceof DashboardUser) {
+            return '';
+        }
+
+        $sections = '';
+        $profile = $this->memoryService->buildProfileSection($user);
+        if ($profile !== '') {
+            $sections .= "\n\n".$profile;
+        }
+        $memory = $this->memorySection($user, $lastUserMessage);
+        if ($memory !== '') {
+            $sections .= "\n\n".$memory;
+        }
+
+        return $sections;
     }
 
     /**

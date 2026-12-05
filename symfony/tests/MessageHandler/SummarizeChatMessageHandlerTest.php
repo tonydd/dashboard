@@ -9,6 +9,7 @@ use App\Enum\ChatMessageStatus;
 use App\Message\SummarizeChatMessage;
 use App\MessageHandler\SummarizeChatMessageHandler;
 use App\Repository\ChatMessageRepository;
+use App\Repository\ChatUserProfileRepository;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use Doctrine\ORM\EntityManagerInterface;
@@ -110,6 +111,7 @@ final class SummarizeChatMessageHandlerTest extends TestCase
         return new ChatMemoryService(
             $em,
             $this->createMock(ChatMessageRepository::class),
+            $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient($httpClient ?? new MockHttpClient($responses), 'http://127.0.0.1:8090', 'token'),
         );
     }
@@ -117,7 +119,7 @@ final class SummarizeChatMessageHandlerTest extends TestCase
     private function message(ChatMessageRole $role, ChatMessageStatus $status, ?string $summary): ChatMessage
     {
         return (new ChatMessage())
-            ->setConversation(new ChatConversation())
+            ->setConversation((new ChatConversation())->setUser(new \App\Entity\DashboardUser('summarize-user')))
             ->setRole($role)
             ->setStatus($status)
             ->setContent('contenu')

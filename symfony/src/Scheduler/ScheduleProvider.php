@@ -41,7 +41,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::every(120, new TrainDeparturesMessage()),
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
             RecurringMessage::cron('0 */6 * * *', new AirQualityMessage()),
-            RecurringMessage::cron('*/10 * * * *', new ChatMemorySweepMessage()),
+            RecurringMessage::cron('* * * * *', new ChatMemorySweepMessage()),
         );
 
         if ($this->solarCloudEnabled) {
