@@ -72,13 +72,132 @@
   min-height: 0;
 }
 
+/* Bouton menu + scrim : visibles uniquement en mode mobile (ci-dessous). */
+.chat-menu-btn {
+  display: none;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chat-scrim {
+  display: none;
+}
+
+/* ---------- Mode mobile : messages pleine page + tiroir off-canvas ---------- */
+
 @media (max-width: 860px) {
+  .chat-page {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding-top: max(1rem, env(safe-area-inset-top));
+  }
+
   .chat-layout {
     grid-template-columns: 1fr;
   }
 
+  .chat-main {
+    min-height: 0;
+  }
+
+  .chat-messages {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  .chat-menu-btn {
+    display: grid;
+  }
+
+  /* Tiroir des conversations : glisse depuis la gauche, au-dessus du scrim. */
   .chat-sidebar {
-    max-height: 260px;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    width: min(85vw, 320px);
+    max-height: none;
+    padding-top: max(0.9rem, env(safe-area-inset-top));
+    padding-bottom: max(0.9rem, env(safe-area-inset-bottom));
+    border-radius: 0 16px 16px 0;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    overscroll-behavior: contain;
+  }
+
+  .chat-page.chat-sidebar-open .chat-sidebar {
+    transform: none;
+    box-shadow: 0 0 40px rgb(0 0 0 / 45%);
+  }
+
+  .chat-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgb(0 0 0 / 50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+
+  /* [hidden] doit gagner sur le display: block du tiroir fermé. */
+  .chat-scrim[hidden] {
+    display: none;
+  }
+
+  .chat-page.chat-sidebar-open .chat-scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Densité et ergonomie tactile. */
+  .chat-tagline {
+    display: none;
+  }
+
+  .chat-logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    font-size: 1.05rem;
+  }
+
+  .chat-header h1 {
+    font-size: 1.15rem;
+  }
+
+  .chat-message {
+    max-width: 92%;
+  }
+
+  .chat-tabs button {
+    padding: 0.6rem 0.5rem;
+  }
+
+  .chat-conversation-item > button {
+    padding: 0.7rem;
+  }
+
+  .chat-composer {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .chat-page button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 

@@ -4,6 +4,9 @@
 <main class="chat-page" data-chat-page>
   <header class="chat-header">
     <div class="chat-brand">
+      <button type="button" class="chat-menu-btn" data-chat-menu aria-expanded="false" aria-controls="chat-sidebar" aria-label="Conversations">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+      </button>
       <span class="chat-logo" aria-hidden="true">M</span>
       <div>
         <h1>Minichat</h1>
@@ -14,7 +17,7 @@
   </header>
 
   <div class="chat-layout">
-    <aside class="chat-sidebar">
+    <aside class="chat-sidebar" id="chat-sidebar">
       <button type="button" class="chat-new-btn" data-chat-new>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg> Nouvelle conversation
       </button>
@@ -86,6 +89,7 @@
         </div>
       </form>
     </section>
+    <div class="chat-scrim" data-chat-scrim hidden></div>
   </div>
 </main>
 {% endblock %}

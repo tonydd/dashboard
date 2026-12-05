@@ -23,6 +23,8 @@ if (chatPage) {
   const prioritySave = chatPage.querySelector('[data-chat-priority-save]');
   const priorityStatus = chatPage.querySelector('[data-chat-priority-status]');
   const similarEl = chatPage.querySelector('[data-chat-similar]');
+  const menuButton = chatPage.querySelector('[data-chat-menu]');
+  const scrimEl = chatPage.querySelector('[data-chat-scrim]');
 
   const MODE_STORAGE_KEY = 'minichat-mode';
   const SIMILAR_DEBOUNCE_MS = 400;
@@ -65,6 +67,32 @@ if (chatPage) {
   function setStatus(text) {
     statusEl.textContent = text;
   }
+
+  /* ---------- Tiroir latéral mobile (off-canvas) ---------- */
+
+  const mobileQuery = window.matchMedia('(max-width: 860px)');
+
+  /** Ouvre/ferme le tiroir des conversations (mobile uniquement). */
+  function setSidebarOpen(open) {
+    chatPage.classList.toggle('chat-sidebar-open', open);
+    menuButton.setAttribute('aria-expanded', String(open));
+    scrimEl.hidden = !open;
+  }
+
+  menuButton.addEventListener('click', () => {
+    setSidebarOpen(!chatPage.classList.contains('chat-sidebar-open'));
+  });
+
+  scrimEl.addEventListener('click', () => setSidebarOpen(false));
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && chatPage.classList.contains('chat-sidebar-open')) {
+      setSidebarOpen(false);
+    }
+  });
+
+  // Redimensionnement qui quitte le mode mobile : on referme le tiroir.
+  mobileQuery.addEventListener('change', () => setSidebarOpen(false));
 
   const SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.9 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
@@ -425,6 +453,8 @@ if (chatPage) {
     // Réanime l'apparition des bulles à chaque changement de conversation.
     animatedMessageKeys = new Set();
     activeConversation = response.data;
+    // Sélection depuis le tiroir mobile : on le referme.
+    if (mobileQuery.matches) setSidebarOpen(false);
     setStatus('');
     renderActive();
     schedulePolling();
