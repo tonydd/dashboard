@@ -57,6 +57,15 @@
     <p class="admin-flash is-error">Middleware LLM injoignable : les valeurs par défaut sont affichées et la sauvegarde des paramètres LLM échouera tant qu’il est indisponible (tunnel SSH ou service research-middleware down).</p>
   {% endif %}
 
+  {% if health %}
+  <p class="status-detail">
+    État du middleware :
+    {% if health.llm %}<span class="admin-badge is-ok">LLM en ligne</span>{% else %}<span class="admin-badge is-error">LLM hors ligne</span>{% endif %}
+    {% if health.searxng %}<span class="admin-badge is-ok">SearXNG en ligne</span>{% else %}<span class="admin-badge is-error">SearXNG hors ligne</span>{% endif %}
+    {% if health.busy %}<span class="admin-badge is-busy">Génération en cours</span>{% else %}<span class="admin-badge is-ok">Au repos</span>{% endif %}
+  </p>
+  {% endif %}
+
   <form method="post" action="{{ path('admin_chat_ia_llm') }}" class="widget chat-admin-form">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_llm') }}">
 
@@ -165,5 +174,33 @@
       <span class="status-detail">Stockés côté dashboard (KeyValue) — aucun redémarrage LLM.</span>
     </div>
   </form>
+
+  <section class="widget chat-admin-form">
+    <h2 class="status-section-title">Profils mémorisés des utilisateurs</h2>
+    <p class="status-detail">Le LLM consolide, échange après échange, un profil durable par utilisateur (faits, préférences) injecté dans chaque prompt du chat. Un profil erroné ou obsolète peut être supprimé : il sera reconstruit au prochain échange. Les conversations et les résumés mémoire ne sont pas touchés.</p>
+
+    {% if chatProfiles is empty %}
+      <p class="status-detail">Aucun profil mémorisé pour le moment.</p>
+    {% else %}
+      {% for chatProfile in chatProfiles %}
+      <article class="chat-admin-memory-profile">
+        <header>
+          <strong>{{ chatProfile.user.userIdentifier }}</strong>
+          <span class="status-detail">mis à jour le {{ chatProfile.updatedAt ? chatProfile.updatedAt|date('d/m/Y à H:i') : '—' }}</span>
+        </header>
+        {% if chatProfile.profile %}
+          <blockquote>{{ chatProfile.profile|nl2br }}</blockquote>
+        {% else %}
+          <p class="status-detail">Profil vide.</p>
+        {% endif %}
+        <form method="post" action="{{ path('admin_chat_ia_profile_reset', {id: chatProfile.id}) }}"
+              onsubmit="return confirm('Supprimer le profil mémorisé de {{ chatProfile.user.userIdentifier }} ? Il sera reconstruit au prochain échange.');">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_profile') }}">
+          <button type="submit" class="chat-admin-reset">Réinitialiser ce profil</button>
+        </form>
+      </article>
+      {% endfor %}
+    {% endif %}
+  </section>
 </main>
 {% endblock %}

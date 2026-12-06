@@ -62,6 +62,34 @@ final readonly class ChatAdminService
     }
 
     /**
+     * État des dépendances du middleware (GET /health, sans toucher au verrou
+     * de génération) : llm/searxng joignables, génération en cours. Null si le
+     * middleware est injoignable ou répond mal (affichage dégradé).
+     *
+     * @return array{llm: bool, searxng: bool, busy: bool}|null
+     */
+    public function fetchHealth(): ?array
+    {
+        try {
+            $response = $this->httpClient->request('GET', $this->url('/health'), [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'timeout' => 5,
+            ]);
+            if ($response->getStatusCode() !== 200) {
+                return null;
+            }
+            $data = $response->toArray();
+        } catch (ExceptionInterface|TransportException) {
+            return null;
+        }
+        if (!is_bool($data['llm'] ?? null) || !is_bool($data['searxng'] ?? null) || !is_bool($data['busy'] ?? null)) {
+            return null;
+        }
+
+        return ['llm' => $data['llm'], 'searxng' => $data['searxng'], 'busy' => $data['busy']];
+    }
+
+    /**
      * Sauvegarde la configuration LLM côté middleware.
      *
      * @param array<string, mixed> $profiles profils par mode (fast|standard|deep)

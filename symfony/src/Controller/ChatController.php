@@ -283,10 +283,6 @@ class ChatController extends AbstractController
         $this->em->persist($assistantMessage);
         $this->em->flush();
 
-        // Nouvel échange dans la conversation : les anciens résumés sont
-        // invalidés, le sweep les réindexera 1h après ce dernier message.
-        $this->messages->clearSummariesForConversation($conversation);
-
         $this->bus->dispatch(new GenerateChatReply($assistantMessage->getId()));
 
         return $this->json([
@@ -338,8 +334,64 @@ class ChatController extends AbstractController
         $this->em->persist($userMessage);
         $this->em->persist($assistantMessage);
         $this->em->flush();
-        $this->messages->clearSummariesForConversation($conversation);
 
+        return $this->generationStream($assistantMessage, $request);
+    }
+
+    /**
+     * Relance la génération d'un message assistant en erreur (ex. « Connexion
+     * interrompue » après un Stop, middleware indisponible) : le message est
+     * réinitialisé puis régénéré en flux SSE, comme un envoi normal. La
+     * question d'origine et le mode/niveau du message sont conservés.
+     */
+    #[Route('/conversations/{id}/messages/{messageId}/retry', name: 'api_chat_message_retry', requirements: ['id' => '\d+', 'messageId' => '\d+'], methods: ['POST'])]
+    public function retryMessageStream(int $id, int $messageId, Request $request): StreamedResponse|JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $message = $this->messages->find($messageId);
+        if (!$message instanceof ChatMessage
+            || $message->getConversation()?->getId() !== $conversation->getId()
+            || $message->getRole() !== ChatMessageRole::Assistant) {
+            return $this->json(['error' => 'Message introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        if ($message->getStatus() !== ChatMessageStatus::Error) {
+            return $this->json(['error' => 'Seul un message en erreur peut être relancé.'], Response::HTTP_CONFLICT);
+        }
+        // Le pipeline répond toujours à la dernière question de la
+        // conversation : ne relancer que le dernier message, sinon la
+        // régénération répondrait à une autre question.
+        if ($this->messages->findLastByConversation($conversation)?->getId() !== $message->getId()) {
+            return $this->json(['error' => 'Seul le dernier message de la conversation peut être relancé.'], Response::HTTP_CONFLICT);
+        }
+        if ($this->messages->hasRunningAssistantMessage($user)) {
+            return $this->json(['error' => 'Une réponse est déjà en cours de génération.'], Response::HTTP_CONFLICT);
+        }
+
+        $message->setContent('');
+        $message->setError(null);
+        $message->setSources(null);
+        $message->setStatus(ChatMessageStatus::Pending);
+        $message->setStartedAt(null);
+        $message->setFinishedAt(null);
+        $conversation->touch();
+        $this->em->flush();
+
+        return $this->generationStream($message, $request);
+    }
+
+    /**
+     * Flux SSE de génération partagé par l'envoi et le retry : génère le
+     * message inline (events created/stage/token/done/error).
+     */
+    private function generationStream(ChatMessage $assistantMessage, Request $request): StreamedResponse
+    {
         // Génération inline dans le flux SSE : pas de dispatch Messenger ici.
         // Libère le verrou de session : le flux dépasse le cycle de requête et
         // ne doit pas bloquer les autres appels API du même navigateur.

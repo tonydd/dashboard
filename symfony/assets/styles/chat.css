@@ -703,6 +703,23 @@
   color: var(--state-alert);
 }
 
+/* Bouton « Réessayer » sous une réponse en erreur */
+.chat-retry {
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid rgb(147 214 198 / 40%);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-cool);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-retry:hover {
+  background: rgb(147 214 198 / 15%);
+}
+
 .chat-sources {
   display: flex;
   flex-direction: column;

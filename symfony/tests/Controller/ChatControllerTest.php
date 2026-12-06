@@ -35,6 +35,8 @@ final class ChatControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/conversations/1/messages/stream', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
+        $client->request('POST', '/api/chat/conversations/1/messages/2/retry');
+        self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
         $client->request('DELETE', '/api/chat/conversations/1');
@@ -586,6 +588,9 @@ final class ChatControllerTest extends WebTestCase
                         ['title' => 'Doc A', 'url' => 'https://a.example', 'content' => 'extrait A'],
                     ]]));
                 }
+                if (str_contains($url, '/extract')) {
+                    return new MockResponse(json_encode(['extracts' => []]));
+                }
                 self::assertStringContainsString('/v1/chat/completions', $url);
                 $body = json_decode((string) $options['body'], true);
                 if (!($body['stream'] ?? false)) {
@@ -680,6 +685,122 @@ final class ChatControllerTest extends WebTestCase
         $em->flush();
 
         return $user;
+    }
+
+    public function testRetryMessageStreamResetsAndRegeneratesErroredLastMessage(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-retry-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Retry');
+            $userMessage = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::User)
+                ->setContent('Bonjour ?')
+                ->setMode('local')
+                ->setLevel(\App\Enum\ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Done);
+            $assistant = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('réponse partielle')
+                ->setMode('local')
+                ->setLevel(\App\Enum\ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Error)
+                ->setError('Connexion interrompue : la génération a été arrêtée.')
+                ->setStartedAt(new \DateTimeImmutable('-5 minutes'))
+                ->setFinishedAt(new \DateTimeImmutable('-4 minutes'));
+            $em->persist($conversation);
+            $em->persist($userMessage);
+            $em->persist($assistant);
+            $em->flush();
+            $conversationId = $conversation->getId();
+            $messageId = $assistant->getId();
+
+            $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                if (str_contains($url, '/search')) {
+                    return new MockResponse(json_encode(['results' => []]));
+                }
+                if (str_contains($url, '/extract')) {
+                    return new MockResponse(json_encode(['extracts' => []]));
+                }
+                $body = json_decode((string) $options['body'], true);
+                if (($body['stream'] ?? false) !== true) {
+                    return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]]));
+                }
+
+                return new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Régénéré.\"}}]}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+            });
+            static::getContainer()->set(HttpClientInterface::class, $http);
+
+            $client->loginUser($user);
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$messageId}/retry");
+
+            self::assertSame(200, $client->getResponse()->getStatusCode());
+            self::assertSame('text/event-stream; charset=utf-8', $client->getResponse()->headers->get('Content-Type'));
+
+            $em->clear();
+            $reloaded = static::getContainer()->get(ChatMessageRepository::class)->find($messageId);
+            self::assertSame(ChatMessageStatus::Done, $reloaded->getStatus(), 'Message en erreur réinitialisé puis régénéré.');
+            self::assertSame('Régénéré.', $reloaded->getContent());
+            self::assertNull($reloaded->getError());
+            self::assertNotNull($reloaded->getStartedAt(), 'Dates de suivi remises puis renseignées par la régénération.');
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testRetryMessageStreamRejectsNonErrorOrNonLastMessages(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-retry-guard-');
+        $other = $this->createUser('chat-retry-other-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Retry guards');
+            $userMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Q')->setMode('local')->setLevel(\App\Enum\ChatMessageLevel::Standard)->setStatus(ChatMessageStatus::Done);
+            $doneAssistant = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('Réponse OK')->setMode('local')->setLevel(\App\Enum\ChatMessageLevel::Standard)->setStatus(ChatMessageStatus::Done);
+            $midError = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setMode('local')->setLevel(\App\Enum\ChatMessageLevel::Standard)->setStatus(ChatMessageStatus::Error)->setError('échec');
+            $lastUserMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Q2')->setMode('local')->setLevel(\App\Enum\ChatMessageLevel::Standard)->setStatus(ChatMessageStatus::Done);
+            $em->persist($conversation);
+            $em->persist($userMessage);
+            $em->persist($doneAssistant);
+            $em->persist($midError);
+            $em->persist($lastUserMessage);
+            $em->flush();
+            $conversationId = $conversation->getId();
+            $doneId = $doneAssistant->getId();
+            $midErrorId = $midError->getId();
+
+            $client->loginUser($user);
+
+            // Message done : pas une erreur → 409.
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$doneId}/retry");
+            self::assertResponseStatusCodeSame(409);
+
+            // Message en erreur mais pas le dernier → 409.
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$midErrorId}/retry");
+            self::assertResponseStatusCodeSame(409);
+
+            // Message inexistant → 404.
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/999999/retry");
+            self::assertResponseStatusCodeSame(404);
+
+            // Conversation d'un autre utilisateur → 404.
+            $client->request('POST', "/api/chat/conversations/999999/messages/{$doneId}/retry");
+            self::assertResponseStatusCodeSame(404);
+
+            $client->loginUser($other);
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$doneId}/retry");
+            self::assertResponseStatusCodeSame(404, 'Scoping user : la conversation d\'un autre utilisateur est introuvable.');
+        } finally {
+            $this->removeUser($user);
+            $this->removeUser($other);
+        }
     }
 
     private function removeUser(DashboardUser $user): void

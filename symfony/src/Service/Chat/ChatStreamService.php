@@ -12,19 +12,21 @@ use App\Exception\MistralApiException;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Génère la réponse assistant en émettant un flux d'événements via $emit,
- * pour l'endpoint SSE du ChatController (alternative temps réel au polling
- * du transport Messenger) :
+ * Génère la réponse assistant (mode pro : Mistral, mode local : pipeline
+ * recherche du ChatResearchService) en émettant un flux d'événements via
+ * $emit :
  *   - ('created', ['messageId' => int])
  *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
  *   - ('done', ['messageId' => int, 'status' => 'done', 'content' => string, 'sources' => array])
  *   - ('error', ['messageId' => int, 'message' => string])
  *
- * Persiste le message en done (contenu + sources) ou error à la fin, comme
- * ChatAgentService. Si le client se déconnecte, la génération est arrêtée et
- * le message marqué en erreur (sinon il bloquerait indéfiniment le verrou
- * « une génération à la fois »).
+ * Unique implémentation de la génération : l'endpoint SSE du ChatController
+ * passe son émetteur, et le transport Messenger (GenerateChatReplyHandler)
+ * un émetteur no-op. Persiste le message en done (contenu + sources) ou
+ * error à la fin. Si le client se déconnecte (émetteur SSE), la génération
+ * est arrêtée et le message marqué en erreur (sinon il bloquerait
+ * indéfiniment le verrou « une génération à la fois »).
  */
 final readonly class ChatStreamService
 {

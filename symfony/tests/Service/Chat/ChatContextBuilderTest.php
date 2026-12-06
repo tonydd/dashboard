@@ -227,6 +227,7 @@ final class ChatContextBuilderTest extends TestCase
             $repository ?? $this->createMock(ChatMessageRepository::class),
             $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient($httpResponses), 'http://127.0.0.1:8090', 'token'),
+            new \Psr\Log\NullLogger(),
         );
     }
 

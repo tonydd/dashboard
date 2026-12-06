@@ -13,15 +13,16 @@ use App\Enum\KeyValueKey;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
-use App\Service\Chat\ChatAgentService;
 use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatResearchService;
+use App\Service\Chat\ChatStreamService;
 use App\Service\Chat\MistralApiClient;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -34,12 +35,16 @@ final class GenerateChatReplyHandlerTest extends TestCase
         $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
 
         // Mode local = pipeline recherche : planification, recherche prioritaire,
-        // recherche générale (dédup), synthèse.
+        // recherche générale (dédup), extraction plein texte, synthèse streamée.
         $handler = $this->buildHandler($assistantMessage, [
             new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Bonjour"]}']]]])),
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Salut !']]]])),
+            new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+            new MockResponse([
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ], ['response_headers' => ['Content-Type' => 'text/event-stream']]),
         ]);
         $handler(new GenerateChatReply(42));
 
@@ -99,10 +104,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
             [],
             $middlewareCalls,
             [
-                new MockResponse(json_encode([
-                    'choices' => [['message' => ['content' => 'Réponse experte.']]],
-                    'usage' => ['prompt_tokens' => 321, 'completion_tokens' => 87],
-                ])),
+                new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Réponse experte.\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":321,\"completion_tokens\":87}}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]),
             ],
             $mistralCalls,
             new ChatProUsageService($keyValues),
@@ -182,14 +188,14 @@ final class GenerateChatReplyHandlerTest extends TestCase
             $this->createMock(ChatMessageRepository::class),
             $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new NullLogger(),
         ));
 
         return new GenerateChatReplyHandler(
             $em,
-            new ChatAgentService(
+            new ChatStreamService(
                 $em,
                 $contextBuilder,
-                new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
                 new ChatResearchService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
                     $repository,

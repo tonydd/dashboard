@@ -14,6 +14,7 @@ use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -133,6 +134,46 @@ final class ChatMemoryServiceTest extends TestCase
         self::assertSame([], $service->findRelevantMemories(new DashboardUser('u'), 'Et ? Ou si !'));
     }
 
+    public function testFindRelevantMemoriesMatchesPluralAndAccents(): void
+    {
+        // « chaudières » (pluriel) doit retrouver le mot-clé « chaudière », et
+        // « electricite » sans accents retrouver « électricité ».
+        $user = new DashboardUser('memory-norm-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $candidate = (new ChatMessage())->setConversation($conversation)
+            ->setRole(ChatMessageRole::Assistant)->setStatus(ChatMessageStatus::Done)
+            ->setContent('x')->setSummary('résumé chaudière')->setKeywords(['chaudière', 'électricité']);
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('searchKeywords')->willReturn([$candidate]);
+        $service = $this->buildService([], $repository);
+
+        $memories = $service->findRelevantMemories($user, 'mes chaudières et mon abonnement electricite ?');
+
+        self::assertCount(1, $memories);
+        self::assertSame('résumé chaudière', $memories[0]['summary']);
+    }
+
+    public function testFindRelevantMemoriesFavorsRecentAtEqualKeywords(): void
+    {
+        $user = new DashboardUser('memory-recency-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $mk = static function (\DateTimeImmutable $finishedAt) use ($conversation): ChatMessage {
+            return (new ChatMessage())->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)->setStatus(ChatMessageStatus::Done)
+                ->setContent('x')->setSummary('résumé du '.$finishedAt->format('Y-m-d'))
+                ->setKeywords(['chaudière'])->setFinishedAt($finishedAt);
+        };
+        $candidates = [$mk(new \DateTimeImmutable('-60 days')), $mk(new \DateTimeImmutable('-1 day'))];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('searchKeywords')->willReturn($candidates);
+        $service = $this->buildService([], $repository);
+
+        $memories = $service->findRelevantMemories($user, 'la chaudière ?');
+
+        self::assertSame('résumé du '.(new \DateTimeImmutable('-1 day'))->format('Y-m-d'), $memories[0]['summary'], 'Échange récent avant ancien à mots-clés égaux.');
+        self::assertStringContainsString((new \DateTimeImmutable('-1 day'))->format('d/m/Y'), (string) $memories[0]['date'], 'Date de l\'échange renvoyée pour le prompt.');
+    }
+
     public function testFindSimilarConversationsDedupesKeepsBestScoreAndExcludesCurrentAndArchived(): void
     {
         $user = new DashboardUser('similar-user');
@@ -193,12 +234,12 @@ final class ChatMemoryServiceTest extends TestCase
 
         $long = str_repeat('a', 500);
         $section = $service->buildMemorySection([
-            ['summary' => 'Court.', 'keywords' => [], 'score' => 2],
+            ['summary' => 'Court.', 'keywords' => [], 'score' => 2, 'date' => '01/12/2025'],
             ['summary' => $long, 'keywords' => [], 'score' => 1],
         ]);
 
         self::assertStringStartsWith('Mémoire (déjà connu) :', $section);
-        self::assertStringContainsString('- Court.', $section);
+        self::assertStringContainsString('- [01/12/2025] Court.', $section, 'Date de l\'échange en préfixe de ligne.');
         self::assertStringContainsString('…', $section, 'Résumé tronqué à ~300 caractères.');
         $lines = explode("\n", $section);
         self::assertLessThanOrEqual(303, mb_strlen($lines[2] ?? ''), 'Ligne tronquée : 2 tirets + 300 caractères + ellipse.');
@@ -270,6 +311,7 @@ final class ChatMemoryServiceTest extends TestCase
             $messages,
             $profiles,
             new ChatMiddlewareClient(new MockHttpClient([$response]), 'http://127.0.0.1:8090', 'token'),
+            new NullLogger(),
         );
 
         $service->summarize($assistant);
@@ -309,6 +351,7 @@ final class ChatMemoryServiceTest extends TestCase
             $repository ?? $this->createMock(ChatMessageRepository::class),
             $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
+            new NullLogger(),
         );
     }
 

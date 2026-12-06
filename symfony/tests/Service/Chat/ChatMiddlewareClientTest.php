@@ -10,6 +10,50 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class ChatMiddlewareClientTest extends TestCase
 {
+    public function testExtractSendsUrlsAndMaxCharsAndReturnsExtracts(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                self::assertSame('POST', $method);
+                self::assertSame('http://127.0.0.1:8090/extract', $url);
+                $headers = json_encode($options['headers'] ?? []);
+                self::assertStringContainsString('Bearer secret-token', $headers);
+                $body = json_decode((string) $options['body'], true);
+                self::assertSame(['https://a.example', 'https://b.example'], $body['urls']);
+                self::assertSame(2000, $body['max_chars']);
+                self::assertEquals(60, $options['timeout']);
+
+                return new MockResponse(json_encode(['extracts' => [
+                    ['url' => 'https://a.example', 'ok' => true, 'text' => 'Texte principal.'],
+                    ['url' => 'https://b.example', 'ok' => false],
+                ]]));
+            }),
+            'http://127.0.0.1:8090',
+            'secret-token',
+        );
+
+        $extracts = $client->extract(['https://a.example', 'https://b.example']);
+        self::assertSame('https://a.example', $extracts[0]['url']);
+        self::assertTrue($extracts[0]['ok']);
+        self::assertSame('Texte principal.', $extracts[0]['text']);
+        self::assertFalse($extracts[1]['ok']);
+    }
+
+    public function testExtractHttpErrorRaisesException(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse('{"detail":"boom"}', ['http_code' => 500])),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+        try {
+            $client->extract(['https://a.example']);
+            self::fail('Une erreur HTTP doit lever ChatMiddlewareException.');
+        } catch (ChatMiddlewareException $e) {
+            self::assertStringContainsString('HTTP 500', $e->getMessage());
+        }
+    }
+
     public function testChatReturnsContentAndSendsBearerAndPayload(): void
     {
         $client = new ChatMiddlewareClient(

@@ -2,8 +2,11 @@
 
 namespace App\Controller;
 
+use App\Entity\ChatUserProfile;
+use App\Repository\ChatUserProfileRepository;
 use App\Service\Chat\ChatAdminService;
 use App\Service\Chat\ChatResearchService;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -55,6 +58,8 @@ class ChatAdminController extends AbstractController
     public function __construct(
         private readonly ChatAdminService $adminService,
         private readonly ChatResearchService $researchService,
+        private readonly ChatUserProfileRepository $chatProfiles,
+        private readonly EntityManagerInterface $em,
     ) {
     }
 
@@ -73,9 +78,32 @@ class ChatAdminController extends AbstractController
             'prompts' => $this->researchService->effectivePrompts(),
             'replyLength' => $this->researchService->replyLengthRules(),
             'middlewareUnreachable' => $middlewareUnreachable,
+            'health' => $this->adminService->fetchHealth(),
+            'chatProfiles' => $this->chatProfiles->findAll(),
             'message' => (string) $request->query->get('message', ''),
             'error' => (string) $request->query->get('error', ''),
         ]);
+    }
+
+    /**
+     * Supprime le profil mémorisé d'un utilisateur (faits durables consolidés
+     * par le LLM au fil des échanges) : il sera reconstruit au prochain
+     * summarize. Ne touche ni les conversations ni les résumés mémoire.
+     */
+    #[Route('/ornithorynque/chat-ia/profile/{id}/reset', name: 'admin_chat_ia_profile_reset', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('admin_chat_profile', tokenKey: '_csrf_token')]
+    public function resetProfile(int $id): Response
+    {
+        $profile = $this->chatProfiles->find($id);
+        if (!$profile instanceof ChatUserProfile) {
+            return $this->redirectToIndex(error: 'Profil mémorisé introuvable.');
+        }
+        $username = $profile->getUser()->getUserIdentifier();
+        $this->em->remove($profile);
+        $this->em->flush();
+
+        return $this->redirectToIndex(message: sprintf('Profil mémorisé de « %s » supprimé : il sera reconstruit au prochain échange.', $username));
     }
 
     #[Route('/ornithorynque/chat-ia/llm', name: 'admin_chat_ia_llm', methods: ['POST'])]

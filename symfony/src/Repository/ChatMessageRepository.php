@@ -163,33 +163,4 @@ class ChatMessageRepository extends ServiceEntityRepository
 
         return $qb->getQuery()->getResult();
     }
-
-    /**
-     * Invalide les résumés des messages assistant done d'une conversation
-     * (summary/keywords remis à null, finishedAt remis à maintenant) : appelé
-     * quand l'utilisateur rouvre la conversation et y ajoute un message, pour
-     * que le sweep les réindexe 1h après le dernier échange.
-     *
-     * @return int nombre de messages réindexables invalidés
-     */
-    public function clearSummariesForConversation(ChatConversation $conversation): int
-    {
-        return $this->createQueryBuilder('m')
-            ->update()
-            ->set('m.summary', ':nullSummary')
-            ->set('m.keywords', ':nullKeywords')
-            ->set('m.finishedAt', ':now')
-            ->andWhere('m.conversation = :conversation')
-            ->andWhere('m.role = :role')
-            ->andWhere('m.status = :status')
-            ->andWhere('m.summary IS NOT NULL')
-            ->setParameter('nullSummary', null)
-            ->setParameter('nullKeywords', null)
-            ->setParameter('now', new \DateTimeImmutable())
-            ->setParameter('conversation', $conversation)
-            ->setParameter('role', ChatMessageRole::Assistant)
-            ->setParameter('status', ChatMessageStatus::Done)
-            ->getQuery()
-            ->execute();
-    }
 }

@@ -143,7 +143,18 @@ génération :
   `ssh -N -L 8090:127.0.0.1:8090 anthony@192.168.1.59` ; le conteneur `php`
   de dev ne joint pas directement le réseau de l'hôte (pare-feu), les workers
   Messenger manuels tournent en `--network host`. Un seul échange local à la
-  fois (409 API par user + verrou middleware). **Questions de suivi** : la
+  fois (409 API par user + verrou middleware). **Pipeline recherche** :
+  planification des requêtes → SearXNG (dédup par URL, max 2 sources par
+  domaine, moteurs/domaines prioritaires d'abord) → **extraction plein texte**
+  des meilleures pages via `POST /extract` du middleware (trafilatura, cache
+  sqlite 7 j, repli sur l'extrait SearXNG en cas d'échec) → synthèse citée,
+  citations `[n]` hors bornes retirées du texte final. La génération (locale
+  comme pro) passe par `ChatStreamService` : l'endpoint SSE et le transport
+  Messenger partagent la même implémentation, l'un avec l'émetteur SSE,
+  l'autre avec un émetteur no-op. **Retry** :
+  `POST /api/chat/conversations/{id}/messages/{messageId}/retry` relance en
+  flux SSE le dernier message assistant en erreur (Stop, middleware
+  indisponible). **Questions de suivi** : la
   synthèse reçoit l'historique de la conversation en vrais tours
   user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
   la planification des requêtes reçoit un contexte récent borné, pour que les
@@ -163,12 +174,16 @@ génération :
   prompt système « expert » (fact-check, « je ne sais pas » plutôt
   qu'halluciner). L'usage cumulé est suivi par nos soins dans `KeyValue`
   (`ChatProUsage`) et exposé via `GET /api/chat/quota`.
-- **Mémoire (S4)** : après chaque échange, un job `SummarizeChatMessage`
-  génère résumé + mots-clés du message assistant ; un sweep cron (toutes les
-  10 min) réindexe les messages terminés depuis plus d'1h. Les mots-clés
-  pertinents sont injectés dans le prompt des deux modes locaux (Recherche /
-  Réflexion) comme du mode pro (recherche LIKE scopée user).
-  Re-indexation forcée : `php bin/console app:chat:summarize [--message-id=N]`.
+- **Mémoire (S4)** : après chaque réponse, un job `SummarizeChatMessage`
+  (sweep cron toutes les minutes, messages terminés depuis plus d'1 min)
+  génère résumé + mots-clés de l'échange et consolide le profil durable dans
+  `ChatUserProfile`. Les résumés pertinents sont injectés dans le prompt des
+  modes locaux comme du mode pro : recherche LIKE scopée user sur les
+  mots-clés, comparaison normalisée (minuscules, accents pliés, pluriel
+  naïf), score pondéré par la récence (+2 < 7 j, +1 < 30 j) et daté dans le
+  prompt. Les anciens résumés restent valides : seul le nouveau message est
+  résumé (plus de ré-indexation de toute la conversation à chaque échange).
+  Re-summarize forcé : `php bin/console app:chat:summarize [--message-id=N]`.
 - **Archivage** : au-delà de 10 conversations actives par utilisateur, la
   plus ancienne est archivée automatiquement à la création d'une nouvelle
   (jamais supprimée) ; `PATCH /api/chat/conversations/{id}/archive` pour
@@ -185,6 +200,9 @@ génération :
   et limites de longueur de réponse (première réponse courte — défaut 120
   mots, échanges suivants — défaut 300, 0 = illimité). Snapshot des profils
   en `KeyValue` (`chat_llm_profiles`) pour l'estimation de progression du flux.
+  Affiche aussi l'état du middleware (`GET /health` : LLM/SearXNG/génération
+  en cours) et les profils mémorisés des utilisateurs, réinitialisables
+  (`POST /ornithorynque/chat-ia/profile/{id}/reset`).
 
 ## Règles de sécurité transverses
 

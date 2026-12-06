@@ -27,6 +27,9 @@ final class ChatStreamServiceTest extends KernelTestCase
                     ['title' => 'Doc A', 'url' => 'https://a.example', 'content' => 'extrait A'],
                 ]]));
             }
+            if (str_contains($url, '/extract')) {
+                return new MockResponse(json_encode(['extracts' => []]));
+            }
             $body = json_decode((string) $options['body'], true);
             if (($body['stream'] ?? false) !== true) {
                 return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries":["q"]}']]]]));
@@ -71,7 +74,7 @@ final class ChatStreamServiceTest extends KernelTestCase
                 static fn ($e) => $e[1]['stage'],
                 array_filter($events, static fn ($e) => $e[0] === 'stage'),
             ));
-            self::assertSame(['planning', 'search', 'synthesis'], $stages);
+            self::assertSame(['planning', 'search', 'reading', 'synthesis'], $stages);
 
             $tokens = array_values(array_filter($events, static fn ($e) => $e[0] === 'token'));
             self::assertCount(2, $tokens);

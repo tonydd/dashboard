@@ -5,7 +5,7 @@ namespace App\MessageHandler;
 use App\Entity\ChatMessage;
 use App\Enum\ChatMessageStatus;
 use App\Message\GenerateChatReply;
-use App\Service\Chat\ChatAgentService;
+use App\Service\Chat\ChatStreamService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 
@@ -14,13 +14,17 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
  * assistant de pending à running puis délègue la génération. Ne garde aucun
  * état en mémoire ; un message déjà traité (ex. redémarrage du worker) est
  * ignoré.
+ *
+ * La génération passe par ChatStreamService (même pipeline que le flux SSE
+ * du ChatController) avec un émetteur no-op : une seule implémentation de la
+ * génération pour les deux transports.
  */
 #[AsMessageHandler]
 final readonly class GenerateChatReplyHandler
 {
     public function __construct(
         private EntityManagerInterface $em,
-        private ChatAgentService $agentService,
+        private ChatStreamService $streamService,
     ) {
     }
 
@@ -30,20 +34,19 @@ final readonly class GenerateChatReplyHandler
         if (!$chatMessage instanceof ChatMessage || $chatMessage->getStatus() !== ChatMessageStatus::Pending) {
             return;
         }
-        $chatMessage->setStatus(ChatMessageStatus::Running);
-        $chatMessage->setStartedAt(new \DateTimeImmutable());
-        $this->em->flush();
 
         // Pas de résumé ici : il est généré par le sweep de mémoire, 1 min après
         // la réponse de l'agent (voir ChatMemorySweepHandler). La commande
         // app:chat:summarize permet de forcer la génération immédiate.
         try {
-            $this->agentService->generate($chatMessage);
-        } catch (\Throwable $e) {
-            $chatMessage->setStatus(ChatMessageStatus::Error);
-            $chatMessage->setError('Erreur interne lors de la génération.');
-            $chatMessage->setFinishedAt(new \DateTimeImmutable());
-            $this->em->flush();
+            $this->streamService->generate($chatMessage, static fn (string $event, array $payload): null => null);
+        } catch (\Throwable) {
+            if ($chatMessage->getStatus() !== ChatMessageStatus::Done) {
+                $chatMessage->setStatus(ChatMessageStatus::Error);
+                $chatMessage->setError('Erreur interne lors de la génération.');
+                $chatMessage->setFinishedAt(new \DateTimeImmutable());
+                $this->em->flush();
+            }
         }
     }
 }

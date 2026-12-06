@@ -18,6 +18,7 @@ use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatResearchService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -65,6 +66,7 @@ final class ChatResearchServiceTest extends TestCase
             $memoryRepo ?? $this->createMock(ChatMessageRepository::class),
             $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new NullLogger(),
         );
 
         return new ChatContextBuilder($messagesRepo, $memoryService);
@@ -97,8 +99,14 @@ final class ChatResearchServiceTest extends TestCase
                 ['title' => 'Actu — ouate', 'url' => 'https://actu.example/ouate', 'content' => '…', 'engine' => 'google cse'],
                 ['title' => 'Wikipédia — prix', 'url' => 'https://fr.wikipedia.org/wiki/Prix', 'content' => '…', 'engine' => 'duckduckgo'],
             ]])),
-            // 3. synthèse (niveau du message)
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Synthèse citée [1][2].']]]])),
+            // 3. extraction plein texte des 3 meilleures sources (niveau standard)
+            new MockResponse(json_encode(['extracts' => [
+                ['url' => 'https://fr.wikipedia.org/wiki/Isolant', 'ok' => true, 'text' => 'TEXTE COMPLET ISOLANT'],
+                ['url' => 'https://www.reddit.com/r/bricolage/isolants', 'ok' => false],
+                ['url' => 'https://fr.wikipedia.org/wiki/Prix', 'ok' => true, 'text' => 'TEXTE COMPLET PRIX'],
+            ]])),
+            // 4. synthèse (niveau du message)
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Synthèse citée [1][2] et [7] ?']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
@@ -106,7 +114,8 @@ final class ChatResearchServiceTest extends TestCase
 
         $result = $service->run($assistantMessage);
 
-        self::assertSame('Synthèse citée [1][2].', $result['content']);
+        // Citation hors bornes ([7] avec 5 sources) retirée du texte final.
+        self::assertSame('Synthèse citée [1][2] et  ?', $result['content']);
         // Standard : 5 sources max, triées avec les domaines prioritaires d'abord
         // (wikipedia.org, reddit.com) puis le reste ; doublon d'URL ignoré.
         self::assertCount(5, $result['sources']);
@@ -158,6 +167,21 @@ final class ChatResearchServiceTest extends TestCase
             'Première réponse de la conversation => limite courte par défaut.',
         );
         self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : FRANÇAIS', $synthesisBody['messages'][1]['content']);
+
+        // Extraction plein texte : POST /extract avec les 3 meilleures URLs
+        // (niveau standard), le texte extrait remplace l'extrait du moteur,
+        // une URL en échec retombe sur l'extrait SearXNG.
+        $extracts = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/extract')));
+        self::assertCount(1, $extracts, 'Une seule requête d\'extraction plein texte.');
+        $extractBody = json_decode((string) $extracts[0]['options']['body'], true);
+        self::assertSame([
+            'https://fr.wikipedia.org/wiki/Isolant',
+            'https://www.reddit.com/r/bricolage/isolants',
+            'https://fr.wikipedia.org/wiki/Prix',
+        ], $extractBody['urls'], 'Extraction des 3 meilleures sources du niveau standard.');
+        self::assertStringContainsString('TEXTE COMPLET ISOLANT', $synthesisBody['messages'][1]['content'], 'Texte extrait injecté à la place de l\'extrait SearXNG.');
+        self::assertStringContainsString('TEXTE COMPLET PRIX', $synthesisBody['messages'][1]['content']);
+        self::assertStringContainsString('Retour d’expérience…', $synthesisBody['messages'][1]['content'], 'Extraction ratée : repli sur l\'extrait du moteur.');
     }
 
     public function testEngineNamePreferenceSendsEnginesParamAndReordersLocally(): void
@@ -187,6 +211,8 @@ final class ChatResearchServiceTest extends TestCase
                 ['title' => 'F', 'url' => 'https://f.example', 'content' => 'f', 'engine' => 'google cse'],
                 ['title' => 'G', 'url' => 'https://g.example', 'content' => 'g', 'engine' => 'bing'],
             ]])),
+            // extraction plein texte (3 meilleures sources)
+            new MockResponse(json_encode(['extracts' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
@@ -228,6 +254,7 @@ final class ChatResearchServiceTest extends TestCase
                 ['title' => 'France', 'url' => 'https://en.wikipedia.org/wiki/France', 'content' => '…', 'engine' => 'duckduckgo'],
                 ['title' => 'Capitals', 'url' => 'https://capitals.example', 'content' => '…', 'engine' => 'bing'],
             ]])),
+            new MockResponse(json_encode(['extracts' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
@@ -239,7 +266,7 @@ final class ChatResearchServiceTest extends TestCase
         $search = $requests[1];
         parse_str((string) parse_url($search['url'], PHP_URL_QUERY), $qs);
         self::assertSame('en-US', $qs['language'] ?? null, 'Question en anglais => recherche biaisée en-US.');
-        $synthesisBody = json_decode((string) $requests[2]['options']['body'], true);
+        $synthesisBody = json_decode((string) $requests[3]['options']['body'], true);
         self::assertStringContainsString('anglais', $synthesisBody['messages'][0]['content']);
         self::assertStringNotContainsString('sources françaises', $synthesisBody['messages'][0]['content']);
         self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : ANGLAIS', $synthesisBody['messages'][1]['content']);
@@ -414,6 +441,46 @@ final class ChatResearchServiceTest extends TestCase
                 'La question courante ne figure pas dans les tours intermédiaires.',
             );
         }
+    }
+
+    public function testSearchWebCapsSourcesPerDomain(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('domain-cap-user'));
+        $userMessage = $this->message($conversation, ChatMessageRole::User, 'Concurrence des Assurances ?', ChatMessageStatus::Done);
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            // Un seul moteur renvoie 5 résultats du même domaine : le cap par
+            // domaine (2) doit diversifier la sélection.
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'A1', 'url' => 'https://meme-domain.example/a1', 'content' => 'a1', 'engine' => 'duckduckgo'],
+                ['title' => 'A2', 'url' => 'https://meme-domain.example/a2', 'content' => 'a2', 'engine' => 'duckduckgo'],
+                ['title' => 'A3', 'url' => 'https://meme-domain.example/a3', 'content' => 'a3', 'engine' => 'duckduckgo'],
+                ['title' => 'B1', 'url' => 'https://autre-domain.example/b1', 'content' => 'b1', 'engine' => 'bing'],
+                ['title' => 'B2', 'url' => 'https://autre-domain.example/b2', 'content' => 'b2', 'engine' => 'bing'],
+                ['title' => 'C1', 'url' => 'https://troisieme.example/c1', 'content' => 'c1', 'engine' => 'qwant'],
+            ]])),
+            new MockResponse(json_encode(['extracts' => []])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK [1][2].']]]])),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo));
+
+        $result = $service->run($assistantMessage);
+
+        $hosts = array_map(
+            static fn (array $source): string => (string) parse_url($source['url'], PHP_URL_HOST),
+            $result['sources'],
+        );
+        self::assertSame('OK [1][2].', $result['content']);
+        self::assertCount(5, $result['sources'], 'Le 3e résultat du domaine saturé est remplacé par les suivants.');
+        self::assertSame(['meme-domain.example', 'meme-domain.example', 'autre-domain.example', 'autre-domain.example', 'troisieme.example'], $hosts);
     }
 
     public function testPlanningReceivesRecentConversationContext(): void

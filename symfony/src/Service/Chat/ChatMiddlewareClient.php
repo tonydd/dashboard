@@ -231,4 +231,44 @@ final readonly class ChatMiddlewareClient
 
         return is_array($results) ? array_slice($results, 0, $maxResults) : [];
     }
+
+    /**
+     * Extraction du texte principal de pages web via le middleware (trafilatura,
+     * cache côté serveur). Ne passe pas par le verrou de génération : aucune
+     * contention avec le LLM. Une URL ratée est renvoyée avec ok=false —
+     * l'appelant retombe sur l'extrait du moteur de recherche.
+     *
+     * @param array<int, string> $urls
+     * @return array<int, array{url: string, final_url?: string, ok: bool, text?: string}>
+     * @throws ChatMiddlewareException sur erreur HTTP ou réponse invalide
+     */
+    public function extract(array $urls, int $maxChars = 2000): array
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/extract';
+        try {
+            $response = $this->httpClient->request('POST', $url, [
+                'headers' => [
+                    'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
+                    'Content-Type' => 'application/json',
+                ],
+                'json' => ['urls' => array_values($urls), 'max_chars' => $maxChars],
+                'timeout' => 60,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status >= 400) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'L\'extraction des pages a échoué (HTTP '.$status.').');
+            }
+            $data = $response->toArray();
+        } catch (ChatMiddlewareException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse invalide du middleware LLM.', $e);
+        }
+
+        $extracts = $data['extracts'] ?? [];
+
+        return is_array($extracts) ? $extracts : [];
+    }
 }

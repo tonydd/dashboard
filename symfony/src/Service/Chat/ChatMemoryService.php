@@ -8,6 +8,7 @@ use App\Entity\DashboardUser;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Mémoire indexée par utilisateur : après chaque réponse assistant, le LLM
@@ -17,12 +18,16 @@ use Doctrine\ORM\EntityManagerInterface;
  * plus pertinents sont retrouvés par recherche LIKE sur les mots-clés et
  * injectés dans le prompt système, avec le profil complet.
  *
+ * La comparaison mots-clés ↔ prompt est normalisée (minuscules, accents
+ * pliés, pluriel naïf) des deux côtés, et pondérée par la récence : un
+ * échange récent l'emporte sur un ancien à mots-clés égaux.
+ *
  * Aucun contenu de conversation ni résumé n'est loggé ici.
  */
 final readonly class ChatMemoryService
 {
     /** Prompt de résumé stable (identique à chaque appel, pour le cache de prompt llama.cpp). */
-    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\", \"profile\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale) ; profile est le profil consolidé de l'utilisateur, en français : uniquement des faits durables et des préférences le concernant (identité, foyer, famille, habitudes, goûts, format de réponse préféré), en conservant les informations du profil fourni qui restent vraies et sans jamais y mettre le contenu éphémère de la conversation, 1200 caractères maximum.";
+    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\", \"profile\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons, couvrant le sujet de l'échange (question et réponse, pas seulement la réponse) ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale) ; profile est le profil consolidé de l'utilisateur, en français : uniquement des faits durables et des préférences le concernant (identité, foyer, famille, habitudes, goûts, format de réponse préféré), en conservant les informations du profil fourni qui restent vraies et sans jamais y mettre le contenu éphémère de la conversation, 1200 caractères maximum.";
 
     private const SUMMARIZE_MAX_TOKENS = 600;
 
@@ -34,6 +39,9 @@ final readonly class ChatMemoryService
 
     private const PROFILE_MAX_CHARS = 1200;
 
+    /** Pliage d'accents pour la comparaison mots-clés ↔ prompt (même alphabet que la regex d'extraction). */
+    private const ACCENT_MAP = ['à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ç' => 'c'];
+
     /** Stopwords FR (liste courte en dur, pas de dépendance). */
     private const STOPWORDS = [
         'alors', 'ainsi', 'après', 'avec', 'avoir', 'bien', 'cela', 'comme', 'dans', 'des', 'deux', 'dois', 'donc', 'être', 'faire', 'fait', 'il', 'elle', 'elles', 'nous', 'vous', 'pour', 'pourquoi', 'mais', 'mes', 'moins', 'mon', 'nos', 'notre', 'plus', 'pour', 'pas', 'peu', 'peut', 'que', 'qui', 'sans', 'sous', 'sur', 'tant', 'tes', 'ton', 'trop', 'très', 'tu', 'voici', 'voilà', 'leur', 'leurs', 'les', 'des', 'une', 'uns', 'aux', 'du', 'de', 'la', 'le', 'et', 'en', 'un', 'ce', 'cette', 'ces', 'se', 'sa', 'son', 'si', 'y', 'a', 'ont', 'être', 'avoir', 'est', 'sont', 'été',
@@ -44,6 +52,7 @@ final readonly class ChatMemoryService
         private ChatMessageRepository $messages,
         private ChatUserProfileRepository $profiles,
         private ChatMiddlewareClient $middlewareClient,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -75,6 +84,9 @@ final readonly class ChatMemoryService
             );
             $data = $this->parseSummaryJson($raw);
             if ($data === null) {
+                // Sans ce log, une réponse non-JSON (ex. tronquée par max_tokens)
+                // échouerait silencieusement et la mémoire ne se mettrait plus à jour.
+                $this->logger->warning('Chat : résumé LLM invalide (JSON non parsable), le sweep retentera.');
                 return;
             }
             [$summary, $keywords, $title, $profile] = $data;
@@ -91,8 +103,9 @@ final readonly class ChatMemoryService
                 $this->profiles->storeProfile($user, $profile);
             }
             $this->em->flush();
-        } catch (\Throwable) {
-            // Échec silencieux : le sweep retentera.
+        } catch (\Throwable $e) {
+            // Échec : le sweep retentera. On log le motif (jamais le contenu).
+            $this->logger->warning('Chat : summarize a échoué, le sweep retentera.', ['exception' => $e::class, 'message' => $e->getMessage()]);
         }
     }
 
@@ -115,27 +128,31 @@ final readonly class ChatMemoryService
 
     /**
      * Retourne les mémoires les plus pertinentes pour un nouveau prompt :
-     * score = nombre de mots significatifs du prompt présents dans les
-     * mots-clés des messages assistant done de l'utilisateur.
+     * score = nombre de mots significatifs (normalisés) du prompt présents
+     * dans les mots-clés des messages assistant done de l'utilisateur, avec
+     * un bonus de récence. La date de l'échange est renvoyée pour être
+     * affichée dans la section mémoire du prompt.
      *
-     * @return array<int, array{summary: string, keywords: array<int, string>, score: int}>
+     * @return array<int, array{summary: string, keywords: array<int, string>, score: int, date: string|null}>
      */
     public function findRelevantMemories(DashboardUser $user, string $newPrompt, int $max = 3): array
     {
-        $words = $this->extractSignificantWords($newPrompt);
-        if ($words === []) {
+        [$rawWords, $normWords] = $this->significantWords($newPrompt);
+        if ($rawWords === []) {
             return [];
         }
 
         $scored = [];
-        foreach ($this->messages->searchKeywords($user, $words) as $candidate) {
-            $keywords = array_map(
-                static fn ($keyword) => mb_strtolower(trim((string) $keyword)),
-                $candidate->getKeywords() ?? [],
-            );
-            $score = count(array_intersect($words, $keywords));
+        foreach ($this->messages->searchKeywords($user, $this->searchWords($rawWords, $normWords)) as $candidate) {
+            $keywords = $this->normalizeKeywords($candidate->getKeywords() ?? []);
+            $score = count(array_intersect($normWords, $keywords));
             if ($score > 0 && $candidate->getSummary() !== null) {
-                $scored[] = ['summary' => $candidate->getSummary(), 'keywords' => $keywords, 'score' => $score];
+                $scored[] = [
+                    'summary' => $candidate->getSummary(),
+                    'keywords' => $keywords,
+                    'score' => $score + $this->recencyBonus($candidate->getFinishedAt()),
+                    'date' => $candidate->getFinishedAt()?->format('d/m/Y'),
+                ];
             }
         }
 
@@ -154,13 +171,13 @@ final readonly class ChatMemoryService
      */
     public function findSimilarConversations(DashboardUser $user, string $prompt, ?int $excludeConversationId = null, int $max = 3): array
     {
-        $words = $this->extractSignificantWords($prompt);
-        if ($words === []) {
+        [$rawWords, $normWords] = $this->significantWords($prompt);
+        if ($rawWords === []) {
             return [];
         }
 
         $best = [];
-        foreach ($this->messages->searchKeywords($user, $words) as $candidate) {
+        foreach ($this->messages->searchKeywords($user, $this->searchWords($rawWords, $normWords)) as $candidate) {
             $conversation = $candidate->getConversation();
             $id = $conversation->getId();
             if ($conversation->isArchived()
@@ -168,11 +185,8 @@ final readonly class ChatMemoryService
                 || ($excludeConversationId !== null && $id === $excludeConversationId)) {
                 continue;
             }
-            $keywords = array_map(
-                static fn ($keyword) => mb_strtolower(trim((string) $keyword)),
-                $candidate->getKeywords() ?? [],
-            );
-            $score = count(array_intersect($words, $keywords));
+            $keywords = $this->normalizeKeywords($candidate->getKeywords() ?? []);
+            $score = count(array_intersect($normWords, $keywords));
             if ($score > 0 && $candidate->getSummary() !== null
                 && (!isset($best[$id]) || $score > $best[$id]['score'])) {
                 $best[$id] = [
@@ -194,7 +208,7 @@ final readonly class ChatMemoryService
      * Bloc texte injecté dans le prompt système, borné (max 3 résumés,
      * ~300 caractères chacun). Chaîne vide si aucune mémoire.
      *
-     * @param array<int, array{summary: string, keywords: array<int, string>, score: int}> $memories
+     * @param array<int, array{summary: string, keywords: array<int, string>, score: int, date: string|null}> $memories
      */
     public function buildMemorySection(array $memories): string
     {
@@ -203,7 +217,10 @@ final readonly class ChatMemoryService
         }
         $lines = [];
         foreach ($memories as $memory) {
-            $lines[] = '- '.mb_strimwidth($memory['summary'], 0, self::MEMORY_SUMMARY_MAX_CHARS, '…');
+            $prefix = is_string($memory['date'] ?? null) && $memory['date'] !== ''
+                ? '['.$memory['date'].'] '
+                : '';
+            $lines[] = '- '.$prefix.mb_strimwidth($memory['summary'], 0, self::MEMORY_SUMMARY_MAX_CHARS, '…');
         }
 
         return self::MEMORY_SECTION_HEADER."\n".implode("\n", $lines);
@@ -232,13 +249,95 @@ final readonly class ChatMemoryService
      */
     public function extractSignificantWords(string $text): array
     {
+        return $this->significantWords($text)[0];
+    }
+
+    /**
+     * Mots significatifs d'un texte, en double variante : la forme brute
+     * (pour le LIKE SQL sur les mots-clés stockés) et la forme normalisée
+     * (pour le scoring).
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>} [bruts, normalisés]
+     */
+    private function significantWords(string $text): array
+    {
         preg_match_all('/[a-zàâäéèêëîïôöùûüç]+/u', mb_strtolower($text), $matches);
         $words = array_filter(
             $matches[0],
             static fn (string $word) => mb_strlen($word) >= 4 && !in_array($word, self::STOPWORDS, true),
         );
+        $raw = array_values(array_unique($words));
+        $normalized = array_values(array_unique(array_map(
+            fn (string $word) => $this->normalizeWord($word),
+            $raw,
+        )));
 
-        return array_values(array_unique($words));
+        return [$raw, $normalized];
+    }
+
+    /**
+     * Normalisation légère pour la comparaison mots-clés ↔ prompt : minuscules,
+     * accents pliés (é→e) et pluriel naïf (dernier s/x retiré). Appliquée des
+     * deux côtés, « chaudières » et « chaudière » (ou « électricité » et
+     * « electricite ») se correspondent.
+     */
+    private function normalizeWord(string $word): string
+    {
+        $folded = strtr($word, self::ACCENT_MAP);
+        if (mb_strlen($folded) >= 5 && str_ends_with($folded, 's')) {
+            $folded = mb_substr($folded, 0, -1);
+        }
+
+        return $folded;
+    }
+
+    /**
+     * @param array<int, string> $keywords mots-clés stockés (sortie LLM, bruts)
+     * @return array<int, string> mots-clés normalisés pour le scoring
+     */
+    private function normalizeKeywords(array $keywords): array
+    {
+        $normalized = [];
+        foreach ($keywords as $keyword) {
+            // Un mot-clé stocké peut être une expression (« pompe à chaleur ») :
+            // chaque mot y est normalisé individuellement.
+            foreach (preg_split('/\s+/u', trim((string) $keyword)) ?: [] as $part) {
+                if ($part !== '') {
+                    $normalized[] = $this->normalizeWord($part);
+                }
+            }
+        }
+
+        return array_values(array_unique($normalized));
+    }
+
+    /**
+     * Mots transmis au LIKE SQL : formes brutes ET normalisées, pour ne perdre
+     * aucun candidat (le scoring normalisé départage ensuite).
+     *
+     * @param array<int, string> $rawWords
+     * @param array<int, string> $normWords
+     * @return array<int, string>
+     */
+    private function searchWords(array $rawWords, array $normWords): array
+    {
+        return array_values(array_unique([...$rawWords, ...$normWords]));
+    }
+
+    /**
+     * Bonus de récence du score mémoire : un échange de moins de 7 jours
+     * vaut +2, de moins de 30 jours +1. Rend les souvenirs récents plus
+     * susceptibles d'être pertinents que d'anciens à mots-clés égaux.
+     */
+    private function recencyBonus(?\DateTimeImmutable $finishedAt): int
+    {
+        if ($finishedAt === null) {
+            return 0;
+        }
+        $ageDays = (new \DateTimeImmutable())->getTimestamp() - $finishedAt->getTimestamp();
+        $ageDays = (int) ($ageDays / 86400);
+
+        return $ageDays < 7 ? 2 : ($ageDays < 30 ? 1 : 0);
     }
 
     /**

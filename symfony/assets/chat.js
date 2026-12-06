@@ -267,6 +267,17 @@ if (chatPage) {
         status.className = 'chat-bubble-status' + (message.error ? ' chat-error-text' : '');
         status.textContent = message.error ? `${message.statusLabel} : ${message.error}` : message.statusLabel;
         wrap.append(status);
+        // Réponse en erreur + dernier message de la conversation : bouton
+        // de relance (le serveur régénère en flux SSE, comme un envoi).
+        const isLast = activeConversation.messages[activeConversation.messages.length - 1] === raw;
+        if (isLast && !sending) {
+          const retry = document.createElement('button');
+          retry.type = 'button';
+          retry.className = 'chat-retry';
+          retry.textContent = 'Réessayer';
+          retry.addEventListener('click', () => retryMessage(message.id));
+          wrap.append(retry);
+        }
       }
       appendSourceLinks(wrap, message.role === 'assistant' ? message.sources : []);
       const meta = document.createElement('div');
@@ -574,6 +585,40 @@ if (chatPage) {
   });
 
   /**
+   * Lit un flux SSE de génération jusqu'à l'événement done (une frame error
+   * lève immédiatement). Lève aussi si le flux s'interrompt avant la fin.
+   *
+   * @param {Response} response réponse SSE du serveur
+   * @param {(frame: {event: string, data: object}) => Promise<void>|void} onFrame
+   */
+  async function consumeSse(response, onFrame) {
+    if (!response.body) throw new Error('Le navigateur ne permet pas de lire le flux SSE.');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = logic.parseSseBuffer(buffer);
+      buffer = parsed.rest;
+      for (const frame of parsed.frames) {
+        if (frame.event === 'error') {
+          throw new Error(frame.data.message || 'Erreur pendant la génération.');
+        }
+        if (frame.event === 'done') {
+          completed = true;
+        }
+        await onFrame(frame);
+      }
+    }
+    if (!completed) {
+      throw new Error("Le flux s'est interrompu avant la fin de la génération.");
+    }
+  }
+
+  /**
    * Envoie le message via l'endpoint SSE /messages/stream et met à jour la bulle
    * assistant en direct : barre de progression + ETA (events stage/token), puis
    * rechargement propre de la conversation à la fin (event done).
@@ -624,46 +669,31 @@ if (chatPage) {
       setStatus(data.error || 'Envoi impossible.');
       return;
     }
-    if (!response.body) throw new Error('Le navigateur ne permet pas de lire le flux SSE.');
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let completed = false;
     try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parsed = logic.parseSseBuffer(buffer);
-        buffer = parsed.rest;
-        for (const frame of parsed.frames) {
-          if (frame.event === 'created') {
-            liveStream.messageId = frame.data.messageId;
-            tempAssistant.id = frame.data.messageId;
-            // Le message temporaire reçoit son id : pas de seconde animation.
-            animatedMessageKeys.add(`id-${frame.data.messageId}`);
-          } else if (frame.event === 'stage') {
-            liveStream.stageMessage = frame.data.message || 'Traitement…';
-            if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-            renderActive();
-          } else if (frame.event === 'token') {
-            liveStream.text += frame.data.text || '';
-            tempAssistant.content = liveStream.text;
-            if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-            liveStream.etaSeconds = frame.data.eta_seconds ?? null;
-            if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
-            renderActive();
-          } else if (frame.event === 'done') {
-            completed = true;
-            liveStream = null;
-            await selectConversation(activeId);
-            setStatus('');
-          } else if (frame.event === 'error') {
-            throw new Error(frame.data.message || 'Erreur pendant la génération.');
-          }
+      await consumeSse(response, async (frame) => {
+        if (frame.event === 'created') {
+          liveStream.messageId = frame.data.messageId;
+          tempAssistant.id = frame.data.messageId;
+          // Le message temporaire reçoit son id : pas de seconde animation.
+          animatedMessageKeys.add(`id-${frame.data.messageId}`);
+        } else if (frame.event === 'stage') {
+          liveStream.stageMessage = frame.data.message || 'Traitement…';
+          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+          renderActive();
+        } else if (frame.event === 'token') {
+          liveStream.text += frame.data.text || '';
+          tempAssistant.content = liveStream.text;
+          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+          liveStream.etaSeconds = frame.data.eta_seconds ?? null;
+          if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+          renderActive();
+        } else if (frame.event === 'done') {
+          liveStream = null;
+          await selectConversation(activeId);
+          setStatus('');
         }
-      }
+      });
     } catch (error) {
       liveStream = null;
       // Recharge l'état réel (message en erreur ou encore en cours côté serveur :
@@ -671,10 +701,77 @@ if (chatPage) {
       if (activeId !== null) await selectConversation(activeId).catch(() => {});
       throw error;
     }
-    if (!completed) {
+  }
+
+  /**
+   * Relance la génération du dernier message assistant en erreur (bouton
+   * « Réessayer ») : même flux SSE qu'un envoi, sans recréer de messages —
+   * le message existant est réinitialisé puis régénéré côté serveur.
+   */
+  async function retryMessage(messageId) {
+    if (sending || activeId === null) return;
+    sending = true;
+    setSendMode(true);
+    const controller = new AbortController();
+    activeAbort = controller;
+    setStatus('Relance…');
+    const target = (activeConversation && activeConversation.messages || []).find((m) => m.id === messageId);
+    if (target) {
+      target.status = 'running';
+      target.content = '';
+      target.error = '';
+    }
+    liveStream = { messageId, text: '', stageMessage: 'Relance…', progress: 2, etaSeconds: null };
+    renderActive();
+    try {
+      const sessionResponse = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+      if (!sessionResponse.ok) throw new Error('Session indisponible.');
+      const session = await sessionResponse.json();
+      if (!session.authenticated) throw new Error('Reconnectez-vous pour utiliser le chat.');
+      const response = await fetch(`/api/chat/conversations/${activeId}/messages/${messageId}/retry`, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': session.csrfToken, 'Accept': 'text/event-stream' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || 'Relance impossible.');
+      }
+      await consumeSse(response, async (frame) => {
+        if (frame.event === 'stage') {
+          liveStream.stageMessage = frame.data.message || 'Traitement…';
+          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+          renderActive();
+        } else if (frame.event === 'token') {
+          liveStream.text += frame.data.text || '';
+          if (target) target.content = liveStream.text;
+          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
+          liveStream.etaSeconds = frame.data.eta_seconds ?? null;
+          if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+          renderActive();
+        } else if (frame.event === 'done') {
+          liveStream = null;
+          await selectConversation(activeId);
+          setStatus('');
+        }
+      });
+    } catch (error) {
       liveStream = null;
+      // Recharge l'état réel du message (erreur serveur ou « Connexion
+      // interrompue » après un Stop).
       if (activeId !== null) await selectConversation(activeId).catch(() => {});
-      throw new Error("Le flux s'est interrompu avant la fin de la génération.");
+      if (error && error.name === 'AbortError') {
+        setStatus('Génération arrêtée.');
+      } else {
+        setStatus(error.message);
+      }
+    } finally {
+      sending = false;
+      activeAbort = null;
+      setSendMode(false);
+      input.focus();
     }
   }
 

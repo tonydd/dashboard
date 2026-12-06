@@ -7,6 +7,7 @@ use App\Entity\ChatMessage;
 use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\KeyValueKey;
+use App\Exception\ChatMiddlewareException;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 
@@ -53,6 +54,18 @@ final readonly class ChatResearchService
      */
     private const SEARCH_POOL_PER_QUERY = 10;
     private const MAX_CHARS_PER_SOURCE = 1200;
+    /**
+     * Diversité des sources : au plus N résultats d'un même domaine (sinon un
+     * site bavard remplit la fenêtre et appauvrit la synthèse).
+     */
+    private const MAX_SOURCES_PER_DOMAIN = 2;
+    /**
+     * Enrichissement plein texte : top N sources dont la page est téléchargée
+     * et extraite (trafilatura côté middleware) au lieu du simple extrait de
+     * moteur de recherche. Les autres gardent l'extrait SearXNG.
+     */
+    private const EXTRACT_URLS_PER_LEVEL = ['standard' => 3, 'deep' => 6];
+    private const EXTRACT_MAX_CHARS = 2000;
     /** Fenêtre de l'historique transmis à la synthèse (messages, pas échanges). */
     private const HISTORY_MESSAGES = 8;
     /**
@@ -263,11 +276,14 @@ PROMPT;
         $question = $this->lastUserQuestion($conversation);
         $language = ChatLanguageDetector::detect($question);
         $queries = $this->planQueries($question, $level, $language, $conversation);
-        $sources = $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language));
+        $sources = $this->enrichWithFullText(
+            $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language)),
+            $level,
+        );
         $content = $this->synthesize($question, $queries, $sources, $conversation, $level, $language);
 
         return [
-            'content' => $content,
+            'content' => $this->cleanCitations($content, count($sources)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -303,6 +319,13 @@ PROMPT;
         $sources = $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language));
 
         $emit('stage', [
+            'stage' => 'reading',
+            'message' => 'Lecture des pages trouvées…',
+            'progress' => 25,
+        ]);
+        $sources = $this->enrichWithFullText($sources, $level);
+
+        $emit('stage', [
             'stage' => 'synthesis',
             'message' => 'Analyse des sources et génération de la réponse…',
             'progress' => ChatStreamProgress::BASE_PROGRESS,
@@ -310,7 +333,7 @@ PROMPT;
         $content = $this->synthesizeStream($question, $queries, $sources, $conversation, $level, $language, $emit);
 
         return [
-            'content' => $content,
+            'content' => $this->cleanCitations($content, count($sources)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -355,7 +378,7 @@ PROMPT;
                 ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
             ],
             300,
-            0.2,
+            0.15,
             ChatMiddlewareClient::PROFILE_INTERNAL,
         );
         try {
@@ -508,7 +531,19 @@ PROMPT;
         // après ce classement pour que [1] soit la source la plus prioritaire.
         usort($pool, static fn (array $a, array $b): int => ($isPreferred($b) ? 1 : 0) <=> ($isPreferred($a) ? 1 : 0));
         $sources = [];
-        foreach (array_slice($pool, 0, $maxSources) as $result) {
+        $perDomain = [];
+        foreach ($pool as $result) {
+            if (count($sources) >= $maxSources) {
+                break;
+            }
+            // Diversité : au plus MAX_SOURCES_PER_DOMAIN résultats d'un même hôte.
+            $host = parse_url((string) $result['url'], PHP_URL_HOST) ?: '';
+            if ($host !== '' && ($perDomain[$host] ?? 0) >= self::MAX_SOURCES_PER_DOMAIN) {
+                continue;
+            }
+            if ($host !== '') {
+                $perDomain[$host] = ($perDomain[$host] ?? 0) + 1;
+            }
             $url = (string) $result['url'];
             $sources[] = [
                 'id' => count($sources) + 1,
@@ -522,6 +557,71 @@ PROMPT;
     }
 
     /**
+     * Remplace l'extrait de moteur de recherche par le texte principal de la
+     * page (extraction trafilatura côté middleware) pour les meilleures
+     * sources. Best effort : une extraction ratée ou un middleware sans
+     * endpoint /extract laisse l'extrait SearXNG en place.
+     *
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @return array<int, array{id: int, title: string, url: string, content: string}>
+     */
+    private function enrichWithFullText(array $sources, ChatMessageLevel $level): array
+    {
+        $max = self::EXTRACT_URLS_PER_LEVEL[$level->value] ?? 0;
+        if ($max <= 0 || $sources === []) {
+            return $sources;
+        }
+        $targets = array_slice($sources, 0, $max);
+        try {
+            $extracts = $this->middlewareClient->extract(
+                array_map(static fn (array $source): string => $source['url'], $targets),
+                self::EXTRACT_MAX_CHARS,
+            );
+        } catch (ChatMiddlewareException) {
+            return $sources;
+        }
+        $byUrl = [];
+        foreach ($extracts as $extract) {
+            if (is_array($extract) && is_string($extract['url'] ?? null)) {
+                $byUrl[$extract['url']] = $extract;
+            }
+        }
+        foreach ($targets as $i => $source) {
+            $extract = $byUrl[$source['url']] ?? null;
+            if (is_array($extract)
+                && ($extract['ok'] ?? false) === true
+                && is_string($extract['text'] ?? null)
+                && trim($extract['text']) !== '') {
+                $sources[$i]['content'] = $extract['text'];
+            }
+        }
+
+        return $sources;
+    }
+
+    /**
+     * Hygiène des citations : un petit modèle peut citer une source inexistante
+     * ([7] alors qu'il n'y a que 3 sources). Les citations hors bornes sont
+     * retirées du texte ; les sources affichées sous la réponse restent exactes.
+     */
+    private function cleanCitations(string $content, int $sourceCount): string
+    {
+        if ($sourceCount <= 0) {
+            return $content;
+        }
+
+        return preg_replace_callback(
+            '/\[(\d{1,3})\]/',
+            static function (array $m) use ($sourceCount): string {
+                $n = (int) $m[1];
+
+                return $n >= 1 && $n <= $sourceCount ? $m[0] : '';
+            },
+            $content,
+        ) ?? $content;
+    }
+
+    /**
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      */
@@ -530,7 +630,7 @@ PROMPT;
         return $this->middlewareClient->chat(
             $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $language),
             2000,
-            0.3,
+            0.15,
             $level->value,
         );
     }
@@ -549,7 +649,7 @@ PROMPT;
         $maxTokens = $this->effectiveMaxTokens($level);
         $parts = [];
         $startedAt = microtime(true);
-        foreach ($this->middlewareClient->chatStream($messages, 2000, 0.3, $level->value) as $event) {
+        foreach ($this->middlewareClient->chatStream($messages, 2000, 0.15, $level->value) as $event) {
             if (($event['type'] ?? null) !== 'token') {
                 continue;
             }

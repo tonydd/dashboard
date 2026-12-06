@@ -432,3 +432,62 @@
   align-items: center;
   gap: 10px;
 }
+
+/* Badges d'état du middleware (LLM / SearXNG / génération) */
+.admin-badge.is-ok {
+  border: 1px solid var(--ok-border, #bbf7d0);
+  background: var(--ok-bg, #f0fdf4);
+  color: #166534;
+}
+
+.admin-badge.is-error {
+  border: 1px solid rgb(220 38 38 / 30%);
+  background: rgb(220 38 38 / 10%);
+  color: #b91c1c;
+}
+
+.admin-badge.is-busy {
+  border: 1px solid rgb(217 119 6 / 30%);
+  background: rgb(217 119 6 / 10%);
+  color: #b45309;
+}
+
+/* Profils mémorisés des utilisateurs */
+.chat-admin-memory-profile {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, rgb(255 255 255 / 10%));
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+
+.chat-admin-memory-profile header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.chat-admin-memory-profile blockquote {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-muted, rgb(255 255 255 / 4%));
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.chat-admin-reset {
+  justify-self: start;
+  padding: 4px 12px;
+  border: 1px solid rgb(220 38 38 / 40%);
+  border-radius: 999px;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-admin-reset:hover {
+  background: rgb(220 38 38 / 10%);
+}

@@ -128,47 +128,6 @@ final class ChatMessageRepositoryTest extends KernelTestCase
     }
 
 
-    public function testClearSummariesForConversationInvalidatesOldSummariesForReindexing(): void
-    {
-        self::bootKernel();
-        $em = self::getContainer()->get(EntityManagerInterface::class);
-        /** @var ChatMessageRepository $repository */
-        $repository = $em->getRepository(ChatMessage::class);
-
-        $user = $this->createUser($em, 'mem-reindex-');
-        $conv = (new ChatConversation())->setUser($user)->setTitle('conv');
-        $em->persist($conv);
-
-        $summarized = $this->assistantDone($conv, 'ancien résumé', ['chaudière']);
-        $summarized->setFinishedAt(new \DateTimeImmutable('-3 hours'));
-        $fresh = $this->assistantDone($conv, 'sans résumé', null);
-        $em->persist($summarized);
-        $em->persist($fresh);
-        $em->flush();
-        $summarizedId = $summarized->getId();
-
-        try {
-            $count = $repository->clearSummariesForConversation($conv);
-            self::assertSame(1, $count, 'Seul le message déjà résumé est invalidé.');
-            $em->clear();
-            $reloaded = $repository->find($summarizedId);
-            self::assertNull($reloaded->getSummary());
-            self::assertNull($reloaded->getKeywords());
-            self::assertGreaterThan(new \DateTimeImmutable('-5 minutes'), $reloaded->getFinishedAt(), 'finishedAt remis à maintenant : le délai d\'1h du sweep repart de zéro.');
-        } finally {
-            $em->clear();
-            foreach ([$summarized, $fresh] as $m) {
-                $stored = $repository->find($m->getId());
-                if ($stored instanceof ChatMessage) {
-                    $em->remove($stored);
-                }
-            }
-            $em->remove($em->find(ChatConversation::class, $conv->getId()));
-            $this->removeUser($em, $user);
-            $em->flush();
-        }
-    }
-
     private function createUser(EntityManagerInterface $em, string $prefix): DashboardUser
     {
         $user = (new DashboardUser($prefix.bin2hex(random_bytes(6))))->setPassword('unused');

@@ -113,6 +113,7 @@ final class SummarizeChatMessageHandlerTest extends TestCase
             $this->createMock(ChatMessageRepository::class),
             $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient($httpClient ?? new MockHttpClient($responses), 'http://127.0.0.1:8090', 'token'),
+            new \Psr\Log\NullLogger(),
         );
     }
 
