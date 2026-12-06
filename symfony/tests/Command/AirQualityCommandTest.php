@@ -14,7 +14,7 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class AirQualityCommandTest extends TestCase
 {
-    private const PROVIDER_RESPONSE = '{"current":{"time":"2026-12-02T18:00","pm2_5":15,"pm10":20,"ozone":30,"no2":20,"sulphur_dioxide":5,"carbon_monoxide":2,"us_aqi":45},"hourly":{"time":["2026-12-02T18:00"]}}';
+    private const PROVIDER_RESPONSE = '{"current":{"time":"2026-12-02T18:00","pm2_5":15,"pm10":20,"ozone":30,"nitrogen_dioxide":20,"sulphur_dioxide":5,"carbon_monoxide":2,"us_aqi":45},"hourly":{"time":["2026-12-02T18:00"]}}';
 
     public function testExecuteWithGetOption(): void
     {

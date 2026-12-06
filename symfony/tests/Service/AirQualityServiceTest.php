@@ -38,7 +38,7 @@ final class AirQualityServiceTest extends TestCase
     public function testRepeatedUpdatesCalculateScoreBasedOnPollutants(): void
     {
         $responses = [
-            new MockResponse('{"current":{"time":"2026-12-02T18:00","pm2_5":20,"pm10":15,"ozone":40,"no2":30,"sulphur_dioxide":10,"carbon_monoxide":3,"us_aqi":55},"hourly":{"time":["2026-12-02T18:00"]}}'),
+            new MockResponse('{"current":{"time":"2026-12-02T18:00","pm2_5":20,"pm10":15,"ozone":40,"nitrogen_dioxide":30,"sulphur_dioxide":10,"carbon_monoxide":3,"us_aqi":55},"hourly":{"time":["2026-12-02T18:00"]}}'),
         ];
 
         $repository = $this->createMock(KeyValueRepository::class);
@@ -52,7 +52,7 @@ final class AirQualityServiceTest extends TestCase
 
     public function testLowPollutantLevelsResultInGoodQuality(): void
     {
-        $response = '{"current":{"time":"2026-12-02T18:00","pm2_5":15,"pm10":20,"ozone":30,"no2":20,"sulphur_dioxide":5,"carbon_monoxide":2,"us_aqi":45},"hourly":{"time":["2026-12-02T18:00"]}}';
+        $response = '{"current":{"time":"2026-12-02T18:00","pm2_5":15,"pm10":20,"ozone":30,"nitrogen_dioxide":20,"sulphur_dioxide":5,"carbon_monoxide":2,"us_aqi":45},"hourly":{"time":["2026-12-02T18:00"]}}';
 
         $repository = $this->createMock(KeyValueRepository::class);
         $repository->expects(self::once())
@@ -64,7 +64,7 @@ final class AirQualityServiceTest extends TestCase
 
     public function testHighPollutantLevelsResultInPoorQuality(): void
     {
-        $response = '{"current":{"time":"2026-12-02T18:00","pm2_5":80,"pm10":100,"ozone":120,"no2":90,"sulphur_dioxide":50,"carbon_monoxide":12,"us_aqi":200},"hourly":{"time":["2026-12-02T18:00"]}}';
+        $response = '{"current":{"time":"2026-12-02T18:00","pm2_5":80,"pm10":100,"ozone":120,"nitrogen_dioxide":90,"sulphur_dioxide":50,"carbon_monoxide":12,"us_aqi":200},"hourly":{"time":["2026-12-02T18:00"]}}';
 
         $repository = $this->createMock(KeyValueRepository::class);
         $repository->expects(self::once())
