@@ -90,187 +90,6 @@
   display: none;
 }
 
-/* ---------- Mode mobile : messages pleine page + tiroir off-canvas ---------- */
-
-@media (max-width: 860px) {
-  .chat-page {
-    height: 100vh;
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-    padding-top: max(0.5rem, env(safe-area-inset-top));
-  }
-
-  .chat-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .chat-main {
-    min-height: 0;
-  }
-
-  .chat-messages {
-    flex: 1;
-    max-height: none;
-    min-height: 0;
-    overscroll-behavior: contain;
-  }
-
-  .chat-menu-btn {
-    display: grid;
-  }
-
-  /* Tiroir des conversations : glisse depuis la gauche, au-dessus du scrim. */
-  .chat-sidebar {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 30;
-    width: min(85vw, 320px);
-    max-height: none;
-    padding-top: max(0.9rem, env(safe-area-inset-top));
-    padding-bottom: max(0.9rem, env(safe-area-inset-bottom));
-    border-radius: 0 16px 16px 0;
-    transform: translateX(-100%);
-    transition: transform 0.25s ease;
-    overscroll-behavior: contain;
-  }
-
-  .chat-page.chat-sidebar-open .chat-sidebar {
-    transform: none;
-    box-shadow: 0 0 40px rgb(0 0 0 / 45%);
-  }
-
-  .chat-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    background: rgb(0 0 0 / 50%);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
-  }
-
-  /* [hidden] doit gagner sur le display: block du tiroir fermé. */
-  .chat-scrim[hidden] {
-    display: none;
-  }
-
-  .chat-page.chat-sidebar-open .chat-scrim {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  /* Densité et ergonomie tactile. */
-
-  /* Barre supérieure compacte : une seule rangée, logo et titre réduits. */
-  .chat-header {
-    flex-wrap: nowrap;
-    gap: 0.5rem;
-  }
-
-  .chat-tagline {
-    display: none;
-  }
-
-  .chat-logo {
-    width: 28px;
-    height: 28px;
-    border-radius: 9px;
-    font-size: 0.9rem;
-  }
-
-  .chat-header h1 {
-    margin: 0;
-    font-size: 1.05rem;
-  }
-
-  .chat-menu-btn {
-    width: 40px;
-    height: 40px;
-  }
-
-  /* Titre de conversation : rangée fine, boutons sans libellé texte. */
-  .chat-main-header {
-    padding: 0.5rem 0.75rem;
-  }
-
-  .chat-main-header h2 {
-    font-size: 0.95rem;
-  }
-
-  .chat-archive-btn,
-  .chat-delete-btn {
-    padding: 0.45rem;
-  }
-
-  .chat-archive-btn span,
-  .chat-delete-btn span {
-    display: none;
-  }
-
-  /* Sélecteur de mode : pictogrammes compacts sur une seule rangée. */
-  .chat-mode-picker {
-    flex-wrap: nowrap;
-    gap: 0.35rem;
-  }
-
-  .chat-mode-option {
-    min-width: 0;
-  }
-
-  .chat-mode-option > span {
-    justify-content: center;
-    padding: 0.4rem 0.35rem;
-  }
-
-  .chat-mode-text {
-    flex-direction: row;
-    align-items: center;
-    gap: 0.25rem;
-  }
-
-  .chat-mode-option small {
-    display: none;
-  }
-
-  .chat-mode-option strong {
-    font-size: 0.75rem;
-  }
-
-  .chat-mode-option svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .chat-message {
-    max-width: 92%;
-  }
-
-  .chat-messages {
-    padding: 0.75rem;
-  }
-
-  .chat-tabs button {
-    padding: 0.6rem 0.5rem;
-  }
-
-  .chat-conversation-item > button {
-    padding: 0.7rem;
-  }
-
-  .chat-composer {
-    padding-bottom: max(1rem, env(safe-area-inset-bottom));
-  }
-
-  .chat-page button {
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-  }
-}
-
 /* ---------- Sidebar ---------- */
 
 .chat-sidebar {
@@ -1055,5 +874,186 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Mode mobile : messages pleine page + tiroir off-canvas ---------- */
+
+@media (max-width: 860px) {
+  .chat-page {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+
+  .chat-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .chat-main {
+    min-height: 0;
+  }
+
+  .chat-messages {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  .chat-menu-btn {
+    display: grid;
+  }
+
+  /* Tiroir des conversations : glisse depuis la gauche, au-dessus du scrim. */
+  .chat-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    width: min(85vw, 320px);
+    max-height: none;
+    padding-top: max(0.9rem, env(safe-area-inset-top));
+    padding-bottom: max(0.9rem, env(safe-area-inset-bottom));
+    border-radius: 0 16px 16px 0;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    overscroll-behavior: contain;
+  }
+
+  .chat-page.chat-sidebar-open .chat-sidebar {
+    transform: none;
+    box-shadow: 0 0 40px rgb(0 0 0 / 45%);
+  }
+
+  .chat-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgb(0 0 0 / 50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+
+  /* [hidden] doit gagner sur le display: block du tiroir fermé. */
+  .chat-scrim[hidden] {
+    display: none;
+  }
+
+  .chat-page.chat-sidebar-open .chat-scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Densité et ergonomie tactile. */
+
+  /* Barre supérieure compacte : une seule rangée, logo et titre réduits. */
+  .chat-header {
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+
+  .chat-tagline {
+    display: none;
+  }
+
+  .chat-logo {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    font-size: 0.9rem;
+  }
+
+  .chat-header h1 {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  .chat-menu-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Titre de conversation : rangée fine, boutons sans libellé texte. */
+  .chat-main-header {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .chat-main-header h2 {
+    font-size: 0.95rem;
+  }
+
+  .chat-archive-btn,
+  .chat-delete-btn {
+    padding: 0.45rem;
+  }
+
+  .chat-archive-btn span,
+  .chat-delete-btn span {
+    display: none;
+  }
+
+  /* Sélecteur de mode : pictogrammes compacts sur une seule rangée. */
+  .chat-mode-picker {
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+  }
+
+  .chat-mode-option {
+    min-width: 0;
+  }
+
+  .chat-mode-option > span {
+    justify-content: center;
+    padding: 0.4rem 0.35rem;
+  }
+
+  .chat-mode-text {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .chat-mode-option small {
+    display: none;
+  }
+
+  .chat-mode-option strong {
+    font-size: 0.75rem;
+  }
+
+  .chat-mode-option svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .chat-message {
+    max-width: 92%;
+  }
+
+  .chat-messages {
+    padding: 0.75rem;
+  }
+
+  .chat-tabs button {
+    padding: 0.6rem 0.5rem;
+  }
+
+  .chat-conversation-item > button {
+    padding: 0.7rem;
+  }
+
+  .chat-composer {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .chat-page button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 }
