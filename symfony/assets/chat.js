@@ -92,7 +92,31 @@ if (chatPage) {
   });
 
   // Redimensionnement qui quitte le mode mobile : on referme le tiroir.
-  mobileQuery.addEventListener('change', () => setSidebarOpen(false));
+  mobileQuery.addEventListener('change', () => {
+    setSidebarOpen(false);
+    syncVisualViewport();
+  });
+
+  /**
+   * Clavier virtuel (iOS) : 100dvh ne suit pas le clavier. On cale la hauteur
+   * de la page sur le viewport visuel pour garder le composeur visible, et on
+   * remonte les messages quand la saisie est active. Hors mobile, la hauteur
+   * CSS reprend la main.
+   */
+  function syncVisualViewport() {
+    if (!mobileQuery.matches || !globalThis.visualViewport) {
+      chatPage.style.height = '';
+      return;
+    }
+    chatPage.style.height = `${globalThis.visualViewport.height}px`;
+    if (document.activeElement === input) {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+  }
+
+  if (globalThis.visualViewport) {
+    globalThis.visualViewport.addEventListener('resize', syncVisualViewport);
+  }
 
   const SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.9 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
@@ -308,7 +332,9 @@ if (chatPage) {
     }
     titleEl.textContent = activeConversation.title;
     archiveButton.hidden = false;
-    archiveButton.querySelector('[data-chat-archive-label]').textContent = logic.archiveToggleLabel(activeConversation.archived);
+    const archiveLabel = logic.archiveToggleLabel(activeConversation.archived);
+    archiveButton.querySelector('[data-chat-archive-label]').textContent = archiveLabel;
+    archiveButton.setAttribute('aria-label', archiveLabel);
     deleteButton.hidden = false;
     renderMessages();
     renderSidebar();

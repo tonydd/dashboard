@@ -13,7 +13,6 @@
         <p class="chat-tagline">Assistant local avec recherche web</p>
       </div>
     </div>
-    <p class="chat-quota" data-chat-quota title="Usage cumulé du mode pro (suivi par nos soins)"></p>
   </header>
 
   <div class="chat-layout">
@@ -36,17 +35,18 @@
         </div>
         <p class="chat-priority-status" data-chat-priority-status></p>
       </details>
+      <p class="chat-quota" data-chat-quota title="Usage cumulé du mode pro (suivi par nos soins)"></p>
     </aside>
 
     <section class="chat-main">
       <div class="chat-main-header">
         <h2 data-chat-title>Aucune conversation sélectionnée</h2>
         <div class="chat-header-actions">
-          <button type="button" class="chat-archive-btn" data-chat-archive hidden>
+          <button type="button" class="chat-archive-btn" data-chat-archive aria-label="Archiver" hidden>
             <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M20 6H4a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-2 4H6V8h12zm-1 8H9a1 1 0 0 1 0-2h8a1 1 0 0 1 0 2zm0-3H9a1 1 0 0 1 0-2h8a1 1 0 0 1 0 2z"/></svg>
             <span data-chat-archive-label>Archiver</span>
           </button>
-          <button type="button" class="chat-delete-btn" data-chat-delete hidden>
+          <button type="button" class="chat-delete-btn" data-chat-delete aria-label="Supprimer la conversation" hidden>
             <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 0 0 0 2h16a1 1 0 0 0 0-2h-4V4a1 1 0 0 0-1-1zm-2.1 6 .8 11a2 2 0 0 0 2 1.9h4.6a2 2 0 0 0 2-1.9l.8-11z"/></svg>
             <span>Supprimer</span>
           </button>
