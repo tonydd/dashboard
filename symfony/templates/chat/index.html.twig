@@ -56,30 +56,36 @@
       <div class="chat-similar" data-chat-similar hidden></div>
       <p class="chat-status" data-chat-status role="status" aria-live="polite"></p>
       <form class="chat-composer" data-chat-form>
-        <div class="chat-mode-picker" role="radiogroup" aria-label="Mode de génération">
-          <label class="chat-mode-option">
-            <input type="radio" name="chat-mode" value="local:standard" checked>
-            <span>
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>
-              <span class="chat-mode-text"><strong>Recherche</strong><small>3–5 sources · réponse concise</small></span>
-            </span>
-          </label>
-          <label class="chat-mode-option">
-            <input type="radio" name="chat-mode" value="local:deep">
-            <span>
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>
-              <span class="chat-mode-text"><strong>Réflexion</strong><small>Sources étendues · raisonnement approfondi</small></span>
-            </span>
-          </label>
-          <label class="chat-mode-option">
-            <input type="radio" name="chat-mode" value="pro">
-            <span>
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
-              <span class="chat-mode-text"><strong>Pro</strong><small>Mistral · payant</small></span>
-            </span>
-          </label>
-        </div>
         <div class="chat-input-row">
+          <div class="chat-mode-picker" data-chat-mode-picker aria-label="Mode de génération">
+            <button type="button" class="chat-mode-trigger" data-chat-mode-trigger aria-haspopup="menu" aria-expanded="false" aria-label="Choisir le mode de génération">
+              <span class="chat-mode-trigger-icon" data-chat-mode-icon></span>
+              <svg class="chat-mode-caret" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M7 10l5 5 5-5z"/></svg>
+            </button>
+            <div class="chat-mode-menu" role="menu" aria-label="Mode de génération" data-chat-mode-menu hidden>
+              <label class="chat-mode-item">
+                <input type="radio" name="chat-mode" value="local:standard" checked>
+                <span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>
+                  <span class="chat-mode-text"><strong>Recherche</strong><small>3–5 sources · réponse concise</small></span>
+                </span>
+              </label>
+              <label class="chat-mode-item">
+                <input type="radio" name="chat-mode" value="local:deep">
+                <span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>
+                  <span class="chat-mode-text"><strong>Réflexion</strong><small>Sources étendues · raisonnement approfondi</small></span>
+                </span>
+              </label>
+              <label class="chat-mode-item">
+                <input type="radio" name="chat-mode" value="pro">
+                <span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>
+                  <span class="chat-mode-text"><strong>Pro</strong><small>Mistral · payant</small></span>
+                </span>
+              </label>
+            </div>
+          </div>
           <textarea name="content" data-chat-input rows="1" maxlength="4000" required
                     placeholder="Écrivez votre message…"></textarea>
           <span class="chat-counter" data-chat-counter></span>

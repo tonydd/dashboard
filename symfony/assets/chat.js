@@ -25,6 +25,10 @@ if (chatPage) {
   const similarEl = chatPage.querySelector('[data-chat-similar]');
   const menuButton = chatPage.querySelector('[data-chat-menu]');
   const scrimEl = chatPage.querySelector('[data-chat-scrim]');
+  const modePicker = form.querySelector('[data-chat-mode-picker]');
+  const modeTrigger = form.querySelector('[data-chat-mode-trigger]');
+  const modeMenu = form.querySelector('[data-chat-mode-menu]');
+  const modeTriggerIcon = form.querySelector('[data-chat-mode-icon]');
 
   const MODE_STORAGE_KEY = 'minichat-mode';
   const SIMILAR_DEBOUNCE_MS = 400;
@@ -86,8 +90,9 @@ if (chatPage) {
   scrimEl.addEventListener('click', () => setSidebarOpen(false));
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && chatPage.classList.contains('chat-sidebar-open')) {
-      setSidebarOpen(false);
+    if (event.key === 'Escape') {
+      if (chatPage.classList.contains('chat-sidebar-open')) setSidebarOpen(false);
+      if (!modeMenu.hidden) setModeMenuOpen(false);
     }
   });
 
@@ -164,6 +169,36 @@ if (chatPage) {
     const radio = form.querySelector(`input[name="chat-mode"][value="${saved}"]`);
     if (radio) radio.checked = true;
   }
+
+  /* ---------- Sélecteur de mode : picto + menu déroulant ---------- */
+
+  const MODE_ICONS = {
+    'local:standard': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>',
+    'local:deep': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>',
+    pro: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>',
+  };
+
+  /** Ouvre/ferme le menu des modes (le choix lui-même passe par les radios). */
+  function setModeMenuOpen(open) {
+    modeMenu.hidden = !open;
+    modeTrigger.setAttribute('aria-expanded', String(open));
+  }
+
+  /** Synchronise le picto du bouton et surligne l'item actif du menu. */
+  function updateModeTrigger() {
+    const selection = currentModeSelection();
+    modeTriggerIcon.innerHTML = MODE_ICONS[selection] || MODE_ICONS['local:standard'];
+    for (const item of modeMenu.querySelectorAll('.chat-mode-item')) {
+      const input = item.querySelector('input');
+      item.classList.toggle('active', input.checked);
+    }
+  }
+
+  modeTrigger.addEventListener('click', () => setModeMenuOpen(modeMenu.hidden));
+
+  document.addEventListener('click', (event) => {
+    if (!modeMenu.hidden && !modePicker.contains(event.target)) setModeMenuOpen(false);
+  });
 
   function updateCounter() {
     const length = [...input.value].length;
@@ -856,8 +891,10 @@ if (chatPage) {
       input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
       scheduleSimilar();
     }
-    if (event.target && event.target.name === 'chat-mode' && globalThis.localStorage) {
-      localStorage.setItem(MODE_STORAGE_KEY, currentModeSelection());
+    if (event.target && event.target.name === 'chat-mode') {
+      if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, currentModeSelection());
+      updateModeTrigger();
+      setModeMenuOpen(false);
     }
   });
 
@@ -868,6 +905,7 @@ if (chatPage) {
   });
 
   restoreModeSelection();
+  updateModeTrigger();
   updateCounter();
   loadConversations().then(ensureInitialSelection).catch(() => {});
   loadQuota();
