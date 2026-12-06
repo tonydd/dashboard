@@ -771,6 +771,11 @@
   color: var(--muted);
 }
 
+/* [hidden] doit gagner sur le display: flex du menu. */
+.chat-mode-menu[hidden] {
+  display: none;
+}
+
 .chat-mode-menu {
   position: absolute;
   bottom: calc(100% + 10px);
