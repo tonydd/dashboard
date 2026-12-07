@@ -36,7 +36,10 @@ enum KeyValueKey: string
     case ChatPromptInvestigationAssessment = 'chat_prompt_investigation_assessment';
     case ChatPromptInvestigationSynthesis = 'chat_prompt_investigation_synthesis';
     case ChatPromptInvestigationClarify = 'chat_prompt_investigation_clarify';
+    case ChatPromptAssistantTools = 'chat_prompt_assistant_tools';
+    case ChatPromptAssistantAnswer = 'chat_prompt_assistant_answer';
     case ChatReplyLength = 'chat_reply_length';
     case ChatLlmProfiles = 'chat_llm_profiles';
     case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
+    case SolarForecast = 'solar_forecast';
 }

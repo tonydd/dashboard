@@ -70,6 +70,13 @@ services:
       MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN:-redis://valkey:6379/messages}
       RESEARCH_MIDDLEWARE_URL: http://middleware:8090
       RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+      # Prévision solaire (SolarForecastHandler du scheduler) : coordonnées et
+      # orientation partagées avec le service php (compose.yml).
+      OPENWEATHERMAP_LAT: "${OPENWEATHERMAP_LAT:-${VITE_OPENWEATHERMAP_LAT:-}}"
+      OPENWEATHERMAP_LON: "${OPENWEATHERMAP_LON:-${VITE_OPENWEATHERMAP_LON:-}}"
+      SOLAR_FORECAST_DECLINATION: ${SOLAR_FORECAST_DECLINATION:-35}
+      SOLAR_FORECAST_AZIMUT: ${SOLAR_FORECAST_AZIMUT:-0}
+      SOLAR_FORECAST_KWP: ${SOLAR_FORECAST_KWP:-}
     command: >-
       sh -c 'cd /var/www/html
       && composer install --no-interaction --prefer-dist
@@ -95,6 +102,13 @@ services:
       MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN:-redis://valkey:6379/messages}
       RESEARCH_MIDDLEWARE_URL: http://middleware:8090
       RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+      # Prévision solaire (SolarForecastHandler du scheduler) : coordonnées et
+      # orientation partagées avec le service php (compose.yml).
+      OPENWEATHERMAP_LAT: "${OPENWEATHERMAP_LAT:-${VITE_OPENWEATHERMAP_LAT:-}}"
+      OPENWEATHERMAP_LON: "${OPENWEATHERMAP_LON:-${VITE_OPENWEATHERMAP_LON:-}}"
+      SOLAR_FORECAST_DECLINATION: ${SOLAR_FORECAST_DECLINATION:-35}
+      SOLAR_FORECAST_AZIMUT: ${SOLAR_FORECAST_AZIMUT:-0}
+      SOLAR_FORECAST_KWP: ${SOLAR_FORECAST_KWP:-}
     command: >-
       sh -c 'cd /var/www/html
       && composer install --no-interaction --prefer-dist

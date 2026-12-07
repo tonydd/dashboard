@@ -16,4 +16,5 @@ enum ChatMessageLevel: string
     case Standard = 'standard';
     case Deep = 'deep';
     case Investigation = 'research';
+    case Assistant = 'assistant';
 }

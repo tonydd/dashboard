@@ -30,6 +30,15 @@ parameters:
     # Cloud Tuya polling fallback; the local collector push replaces it.
     solarCloudEnabledDefault: true
     solarCloudEnabled: '%env(bool:default:solarCloudEnabledDefault:SOLAR_CLOUD_ENABLED)%'
+    # Prévision solaire forecast.solar : inclinaison (°) et azimut (°, 0 = plein
+    # sud) de l'installation ; kWp vide = estimation depuis la production
+    # maximale relevée par le collecteur Tuya.
+    solarForecastDeclinationDefault: 35
+    solarForecastDeclination: '%env(float:default:solarForecastDeclinationDefault:SOLAR_FORECAST_DECLINATION)%'
+    solarForecastAzimuthDefault: 0
+    solarForecastAzimuth: '%env(int:default:solarForecastAzimuthDefault:SOLAR_FORECAST_AZIMUT)%'
+    solarForecastKwpDefault: ''
+    solarForecastKwp: '%env(default:solarForecastKwpDefault:SOLAR_FORECAST_KWP)%'
     atlanticTokenUrl: '%env(string:ATLANTIC_TOKEN_URL)%'
     atlanticTokenAuthorization: '%env(string:ATLANTIC_TOKEN_AUTHORIZATION)%'
     atlanticUsername: '%env(string:ATLANTIC_USERNAME)%'
@@ -94,6 +103,9 @@ services:
             $solarApiUrl: '%solarApiUrl%'
             $solarPushToken: '%solarPushToken%'
             $solarCloudEnabled: '%solarCloudEnabled%'
+            $solarForecastDeclination: '%solarForecastDeclination%'
+            $solarForecastAzimuth: '%solarForecastAzimuth%'
+            $solarForecastKwp: '%solarForecastKwp%'
             $homePushToken: '%homePushToken%'
             $atlanticTokenUrl: '%atlanticTokenUrl%'
             $atlanticTokenAuthorization: '%atlanticTokenAuthorization%'

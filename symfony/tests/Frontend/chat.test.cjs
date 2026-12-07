@@ -62,6 +62,7 @@ test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => 
   assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'standard' });
   assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'deep' });
   assert.deepEqual(logic.parseModeSelection('local:research'), { mode: 'local', level: 'research' });
+  assert.deepEqual(logic.parseModeSelection('local:assistant'), { mode: 'local', level: 'assistant' });
   assert.deepEqual(logic.parseModeSelection('pro'), { mode: 'pro', level: 'standard' });
   // Valeurs inconnues ou anciennes (« local » seul) : repli standard.
   assert.deepEqual(logic.parseModeSelection('local'), { mode: 'local', level: 'standard' });

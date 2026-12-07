@@ -31,6 +31,19 @@ Idées proposées le 2026-11-26 (session caméra / revamp-front). Ordre non enga
 
 ## Fait
 
+- **Tool-calling dans le Minichat** (mode Assistant, niveau `assistant`) —
+  implémenté : boucle d'outils bornée (`ChatToolLoopService` +
+  `ChatHomeToolsService`) qui consulte les données réelles de la maison
+  (météo, pièces, chauffe-eau, solaire + prévision, carburant, eau, air,
+  trains, poubelles, rappels) et peut créer des règles de notification
+  push. Voir `docs/ARCHITECTURE.md`.
+- **Prévision solaire** (forecast.solar) — implémentée : `SolarForecastService`
+  (scheduler, cron 25 * * * *), widget tablette, `GET /api/solar/forecast`,
+  outil du chat ; kWp estimé depuis la production max Tuya.
+- **Alerte prix du carburant** — aucun code nécessaire : la source `fuel`
+  existait déjà dans le système de règles de notification
+  (`NotificationSources`), il suffit de créer la règle dans l'UI
+  notifications (ex. Gazole < 1,75 €/L).
 - **/status** — monitoring des services : implémenté (voir `StatusController`) :
   heartbeat du consumer messenger (middleware dédié), serveur caméra,
   fraîcheur des flux (solaire, carburant, chauffe-eau, qualité de l'eau),

@@ -1898,3 +1898,10 @@ form[data-thermor-schedule] > button[type='submit']:disabled {
     transition: none;
   }
 }
+
+/* Ligne secondaire d'un widget (ex. prévision solaire sous la production). */
+.widget .widget-detail {
+  margin: 2px 0 0;
+  font-size: 14px;
+  opacity: 0.8;
+}

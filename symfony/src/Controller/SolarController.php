@@ -28,6 +28,17 @@ class SolarController extends AbstractController
     }
 
     /**
+     * Forecast of the expected PV production (forecast.solar), refreshed
+     * hourly by the scheduler (SolarForecastHandler). Same read-only
+     * firewall as the current production above.
+     */
+    #[Route('/forecast', name: 'api_solar_forecast', methods: ['GET'])]
+    public function forecast(KeyValueRepository $keyValueRepository): JsonResponse
+    {
+        return $this->json($keyValueRepository->getValue(KeyValueKey::SolarForecast) ?? []);
+    }
+
+    /**
      * Server-sent events feed for the dashboard tablet: pushes the stored
      * production value every time it changes (the local collector records it
      * every few seconds). Kept under the same firewall as the other /api

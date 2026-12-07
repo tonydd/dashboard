@@ -26,6 +26,20 @@ class SolarStatRepository extends ServiceEntityRepository
         ;
     }
 
+    /**
+     * Production maximale (W) jamais enregistrée : sert à estimer la
+     * puissance crête (kWp) de l'installation pour la prévision forecast.solar.
+     */
+    public function findMaxProduction(): float
+    {
+        $value = $this->createQueryBuilder('s')
+            ->select('MAX(s.production)')
+            ->getQuery()
+            ->getSingleScalarResult();
+
+        return is_numeric($value) ? (float) $value : 0.0;
+    }
+
     public function deleteByIds(array $ids): mixed
     {
         return $this->createQueryBuilder('s')

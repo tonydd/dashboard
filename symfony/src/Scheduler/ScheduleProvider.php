@@ -5,6 +5,7 @@ namespace App\Scheduler;
 use App\Scheduler\Message\FuelMessage;
 use App\Scheduler\Message\NotificationSweepMessage;
 use App\Scheduler\Message\ServerMetricsMessage;
+use App\Scheduler\Message\SolarForecastMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
 use App\Scheduler\Message\ThermorScheduleMessage;
@@ -42,6 +43,9 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
             RecurringMessage::cron('0 */6 * * *', new AirQualityMessage()),
             RecurringMessage::cron('* * * * *', new ChatMemorySweepMessage()),
+            // Horaire décalé (minute 25) : l'API forecast.solar est limitée en
+            // appels gratuits, et les minutes pleines concentrent les requêtes.
+            RecurringMessage::cron('25 * * * *', new SolarForecastMessage()),
         );
 
         if ($this->solarCloudEnabled) {

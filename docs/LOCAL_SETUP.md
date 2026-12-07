@@ -220,7 +220,7 @@ consommateurs manuels de la section précédente tant que la stack tourne) :
   modèle que la production (LFM3-1.7B Q4_K_M), sur CPU.
 - `middleware` : émulation locale du research-middleware
   (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
-  (Bearer token, `level` fast/fast_low/standard/deep/research, verrou 409,
+  (Bearer token, `level` fast/fast_low/standard/deep/research/assistant, verrou 409,
   `/health`, `/admin/config`). La génération est réelle ; la recherche web et
   l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
   local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le
@@ -231,7 +231,12 @@ renommage) :
 
 1. Se connecter au dashboard (`/login`), ouvrir `/chat`, envoyer un message en
    mode Recherche : la réponse arrive en SSE avec des sources.
-1b. Mode **Investigation** (sélecteur de mode) : la réponse passe par
+1b. Mode **Assistant** (sélecteur de mode) : la réponse consulte d'abord les
+   données réelles de la maison (étape « Consultation : … »), puis cite la
+   valeur réelle (ou signale une donnée indisponible au lieu d'inventer). La
+   prévision solaire du widget nécessite une exécution du scheduler
+   (`25 * * * *`, ou `/api/solar/forecast` renvoie `available: false` avant).
+1c. Mode **Investigation** (sélecteur de mode) : la réponse passe par
    plusieurs tours de recherche (étapes « Tour 1/4 », « évaluation des
    éléments collectés ») — le modèle 1,7 B produit souvent une évaluation
    hors format JSON, auquel cas le repli sûr répond après le premier tour ;

@@ -74,6 +74,18 @@ solar-collector
              (Bearer SOLAR_PUSH_TOKEN, throttlé : changement ou 60 s)
 ```
 
+**Prévision solaire** (côté serveur public, pas de collecteur) : le scheduler
+déclenche `SolarForecastHandler` (cron `25 * * * *`) → `SolarForecastService`
+appelle l'API publique `api.forecast.solar/estimate` (gratuite, sans clé) →
+résultat stocké dans `key_value 'solar_forecast'` (Wh attendus par jour, pic
+prévu). Coordonnées : `OPENWEATHERMAP_LAT/LON` si configurées, sinon celles de
+la maison (cf. AirQualityService). kWp : `SOLAR_FORECAST_KWP` si forcé, sinon
+estimé depuis la production maximale jamais relevée (table `solar_stat`,
+collecteur Tuya) ; orientation : `SOLAR_FORECAST_DECLINATION`/`AZIMUT`
+(défauts 35°/0 = plein sud). Consommateurs : widget Solaire de la tablette,
+`GET /api/solar/forecast` et l'outil `solar_forecast` du mode Assistant du
+Minichat.
+
 Aucun port du serveur home n'est exposé sur Internet ; les collecteurs sont
 les seuls à initier une connexion sortante (vers le serveur public).
 
@@ -131,13 +143,14 @@ génération :
 
 - **Entités** : `ChatConversation` (titre, flag `archived`, scoping user) et
   `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, niveau
-  `standard`/`deep`/`research`, statut `pending`/`running`/`waiting`/`done`/`error`,
+  `standard`/`deep`/`research`/`assistant`, statut `pending`/`running`/`waiting`/`done`/`error`,
   `summary`/`keywords` pour la mémoire).
 - **Mode local** : le handler Messenger `GenerateChatReplyHandler` appelle le
   middleware LLM de `192.168.1.59:8090` (`POST /v1/chat/completions`,
   `RESEARCH_MIDDLEWARE_URL`/`RESEARCH_MIDDLEWARE_TOKEN`, verrou fichier côté
-  middleware → 409). Trois modes : **Recherche** (niveau `standard`, par
-  défaut), **Réflexion** (niveau `deep`, raisonnement activé) et
+  middleware → 409). Quatre modes : **Recherche** (niveau `standard`, par
+  défaut), **Réflexion** (niveau `deep`, raisonnement activé),
+  **Assistant** (niveau `assistant`, données de la maison — voir plus bas) et
   **Investigation** (niveau `research` — voir plus bas) ; des profils internes
   « fast »/« fast_low » (`ChatMiddlewareClient::PROFILE_INTERNAL[/_REASONING]`)
   servent aux appels techniques (planification des requêtes, résumés mémoire). En dev, tunnel SSH
@@ -186,6 +199,23 @@ génération :
   user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
   la planification des requêtes reçoit un contexte récent borné, pour que les
   relances (« et pour X ? ») produisent des recherches autonomes.
+- **Mode Assistant** (niveau `assistant`) : consultation des données réelles
+  de la maison via une boucle d'outils, avant de répondre. `ChatToolLoopService`
+  (routé par `ChatStreamService` pour ce niveau) boucle jusqu'à 4 décisions :
+  le modèle (profil `assistant`, JSON strict `{"tool": …, "args": …}` ou
+  `{"answer": true}`) choisit un outil de `ChatHomeToolsService` — lecture des
+  snapshots KeyValue (météo, températures par pièce, chauffe-eau, solaire,
+  prévision solaire, carburant, eau, air, trains, poubelles, rappels) ou
+  **création d'une règle de notification** (seul outil d'écriture, validé par
+  `NotificationRuleManager::prepare`, cible tous les appareils push actifs).
+  Le résultat est réinjecté dans l'étape suivante, puis la réponse finale est
+  streamée. Tout JSON invalide, réponse vide ou outil inconnu est un repli sûr
+  sur la réponse directe (jamais de blocage) ; indisponibilité/verrou du
+  middleware → statut `waiting` comme les autres modes. Les prompts (décision
+  d'outils, réponse finale) sont éditables dans l'admin « Chat IA ». Le profil
+  `assistant` doit exister côté middleware (défaut : max_tokens 2000,
+  temperature 0.15, reasoning_effort low) — un niveau inconnu du middleware
+  est toléré (paramètres par défaut du serveur).
 - **Mode Investigation** (niveau `research`) : recherche multi-tours à haute
   fiabilité pour les questions complexes — le mode est **très lent**
   (plusieurs minutes), l'UI l'annonce explicitement et l'ETA de la génération

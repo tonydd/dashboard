@@ -205,6 +205,18 @@
       <p class="chat-admin-help">Utilisé quand l’évaluation conclut que la question dépend de précisions que seul l’utilisateur peut donner : rédige le message demandant les informations manquantes. Placeholders : {language}, {french_context}. Vide = défaut.</p>
     </div>
 
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_assistant_tools">Prompt système — Assistant : décision d’outils</label>
+      <textarea id="prompt_assistant_tools" name="prompt_assistant_tools" rows="10" spellcheck="false">{{ prompts.assistantTools }}</textarea>
+      <p class="chat-admin-help">Utilisé à chaque étape du mode Assistant : le modèle (profil « assistant ») choisit en JSON {"tool", "args"} ou {"answer": true} de consulter une donnée de la maison (températures, solaire, prix, trains, rappels, création de règle de notification). Une réponse cassant ce format arrête la boucle : la réponse finale est générée avec les données déjà collectées. Placeholder : {tools} (liste des outils) — conservez-le. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_assistant_answer">Prompt système — Assistant : réponse finale</label>
+      <textarea id="prompt_assistant_answer" name="prompt_assistant_answer" rows="8" spellcheck="false">{{ prompts.assistantAnswer }}</textarea>
+      <p class="chat-admin-help">Réponse finale du mode Assistant, streamée avec la question et les résultats d’outils réels (ne pas inventer de valeurs). Vide = défaut.</p>
+    </div>
+
     <div class="chat-admin-actions">
       <button type="submit">Enregistrer les prompts</button>
       <span class="status-detail">Stockés côté dashboard (KeyValue) — aucun redémarrage LLM.</span>

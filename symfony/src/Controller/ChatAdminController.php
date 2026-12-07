@@ -7,6 +7,7 @@ use App\Repository\ChatUserProfileRepository;
 use App\Service\Chat\ChatAdminService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatResearchService;
+use App\Service\Chat\ChatToolLoopService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -35,6 +36,7 @@ class ChatAdminController extends AbstractController
         'standard' => ['max_tokens' => 700, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'research' => ['max_tokens' => 8000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'assistant' => ['max_tokens' => 2000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
     ];
 
     /** Défauts serveur (miroir de llm_config.py). */
@@ -58,12 +60,14 @@ class ChatAdminController extends AbstractController
         'standard' => 'Recherche',
         'deep' => 'Réflexion',
         'research' => 'Investigation (multi-tours, très lent)',
+        'assistant' => 'Assistant (données de la maison, boucle d\'outils)',
     ];
 
     public function __construct(
         private readonly ChatAdminService $adminService,
         private readonly ChatResearchService $researchService,
         private readonly ChatInvestigationService $investigationService,
+        private readonly ChatToolLoopService $toolLoopService,
         private readonly ChatUserProfileRepository $chatProfiles,
         private readonly EntityManagerInterface $em,
     ) {
@@ -81,7 +85,7 @@ class ChatAdminController extends AbstractController
             'profiles' => $config['profiles'] ?? self::DEFAULT_PROFILES,
             'server' => $config['server'] ?? self::DEFAULT_SERVER,
             'profileLabels' => self::PROFILE_LABELS,
-            'prompts' => [...$this->researchService->effectivePrompts(), ...$this->investigationService->effectivePrompts()],
+            'prompts' => [...$this->researchService->effectivePrompts(), ...$this->investigationService->effectivePrompts(), ...$this->toolLoopService->effectivePrompts()],
             'replyLength' => $this->researchService->replyLengthRules(),
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
@@ -121,7 +125,7 @@ class ChatAdminController extends AbstractController
         $serverInput = $request->request->all('server');
 
         $profiles = [];
-        foreach (['fast', 'fast_low', 'standard', 'deep', 'research'] as $name) {
+        foreach (['fast', 'fast_low', 'standard', 'deep', 'research', 'assistant'] as $name) {
             $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
         }
         $error = null;
@@ -168,6 +172,10 @@ class ChatAdminController extends AbstractController
             (string) $request->request->get('prompt_investigation_assessment', ''),
             (string) $request->request->get('prompt_investigation_synthesis', ''),
             (string) $request->request->get('prompt_investigation_clarify', ''),
+        );
+        $this->toolLoopService->savePrompts(
+            (string) $request->request->get('prompt_assistant_tools', ''),
+            (string) $request->request->get('prompt_assistant_answer', ''),
         );
 
         return $this->redirectToIndex(message: 'Prompts système et longueurs de réponse enregistrés (effet au prochain échange).');

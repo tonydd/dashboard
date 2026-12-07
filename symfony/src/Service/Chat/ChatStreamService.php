@@ -14,9 +14,10 @@ use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Génère la réponse assistant (mode pro : Mistral, mode local niveau
- * Investigation : boucle multi-tours du ChatInvestigationService, autres
- * niveaux : pipeline recherche du ChatResearchService) en émettant un flux
- * d'événements via $emit :
+ * Investigation : boucle multi-tours du ChatInvestigationService, niveau
+ * Assistant : consultation des données de la maison via ChatToolLoopService,
+ * autres niveaux : pipeline recherche du ChatResearchService) en émettant un
+ * flux d'événements via $emit :
  *   - ('created', ['messageId' => int])
  *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
@@ -43,6 +44,7 @@ final readonly class ChatStreamService
         private ChatContextBuilder $contextBuilder,
         private ChatResearchService $researchService,
         private ChatInvestigationService $investigationService,
+        private ChatToolLoopService $toolLoopService,
         private MistralApiClient $mistralClient,
         private ChatProUsageService $proUsage,
         private ChatReplyTokensStats $replyTokens,
@@ -69,6 +71,11 @@ final readonly class ChatStreamService
             } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Investigation) {
                 // Mode Investigation : boucle multi-tours à haute fiabilité.
                 $result = $this->investigationService->runWithEvents($assistantMessage, $emit);
+                $content = $result['content'];
+                $assistantMessage->setSources($result['sources']);
+            } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Assistant) {
+                // Mode Assistant : consultation des données réelles de la maison.
+                $result = $this->toolLoopService->runWithEvents($assistantMessage, $emit);
                 $content = $result['content'];
                 $assistantMessage->setSources($result['sources']);
             } else {

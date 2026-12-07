@@ -61,6 +61,12 @@
       {% elseif solar.production is defined and solar.production is not null %}
         <strong>{{ solar.production }} W</strong>
       {% else %}<strong>—</strong>{% endif %}
+      {% if solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined %}
+        {% set today = 'now'|date('Y-m-d', 'Europe/Paris') %}
+        {% if solarForecast.daily[today] is defined %}
+          <p class="widget-detail">Prévision : {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }} kWh aujourd'hui</p>
+        {% endif %}
+      {% endif %}
     </article>
     <article
       class="widget"
