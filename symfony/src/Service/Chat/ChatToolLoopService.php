@@ -11,9 +11,10 @@ use App\Repository\KeyValueRepository;
 
 /**
  * Mode « Assistant » du Minichat (niveau `assistant`, UI « Assistant ») :
- * boucle bornée de consultation des données réelles de la maison avant de
- * répondre, calquée sur le mode Investigation (décision JSON stricte du
- * modèle, exécution côté PHP, repli sûr — jamais de blocage).
+ * boucle bornée de consultation des données réelles de la maison et de
+ * recherche de produits avant de répondre, calquée sur le mode Investigation
+ * (décision JSON stricte du modèle, exécution côté PHP, repli sûr — jamais de
+ * blocage).
  *
  * Boucle :
  *   1. décision (profil « assistant ») : le modèle répond en JSON strict,
@@ -45,12 +46,12 @@ final readonly class ChatToolLoopService
     private const HISTORY_MESSAGES = 8;
 
     private const DEFAULT_TOOLS_PROMPT = <<<'PROMPT'
-Tu es l'assistant domestique du tableau de bord de la maison. Tu peux consulter les données réelles de la maison via des outils.
+Tu es l'assistant domestique du tableau de bord de la maison. Tu peux consulter les données réelles de la maison via des outils, et chercher des produits sur des sites e-commerce.
 Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de l'une de ces formes :
 - {"tool": "nom_outil", "args": {"argument": "valeur"}}
 - {"answer": true, "reason": "…"}
 Règles de décision :
-- "tool" : une donnée réelle de la maison est nécessaire pour répondre avec exactitude (température, solaire, prix, horaires, rappels…). Un seul outil par décision ; une nouvelle décision suivra le résultat.
+- "tool" : une donnée réelle de la maison est nécessaire pour répondre avec exactitude (température, solaire, prix, horaires, rappels…), ou la question porte sur un produit/achat (outil "product_search" avec une requête produit précise et autonome). Un seul outil par décision ; une nouvelle décision suivra le résultat.
 - "answer" : la question est conversationnelle, générale, ou les données nécessaires figurent déjà dans les résultats fournis.
 - Ne demande jamais un outil dont le résultat figure déjà : utilise-le directement.
 - Pour créer une règle de notification, l'outil "create_notification_rule" est nécessaire ; propose-le même si la formulation est ambivalente, l'utilisateur confirmera.
@@ -62,6 +63,7 @@ PROMPT;
 Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds IMPÉRATIVEMENT en français, de façon concise et factuelle.
 - Appuie-toi uniquement sur les données réelles fournies (résultats d'outils) : n'invente jamais de valeur ni de mesure.
 - Si une donnée est indisponible ou obsolète, dis-le explicitement au lieu d'extrapoler.
+- Pour une recherche de produits, présente les produits trouvés (titre, prix, site, lien) sans en inventer ; signale les sites indisponibles et propose un suivi (veille prix, règle de notification).
 - Après la création d'une règle de notification, confirme précisément ce qui a été créé (source, condition, appareils ciblés).
 - Une question générale sans rapport avec la maison se répond directement, sans mentionner les outils.
 PROMPT;
