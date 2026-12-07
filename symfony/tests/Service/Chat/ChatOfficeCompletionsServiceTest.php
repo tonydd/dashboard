@@ -2,7 +2,9 @@
 
 namespace App\Tests\Service\Chat;
 
+use App\Enum\KeyValueKey;
 use App\Exception\ChatMiddlewareException;
+use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatOfficeCompletionsService;
 use App\Service\Chat\MistralApiClient;
@@ -12,6 +14,20 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class ChatOfficeCompletionsServiceTest extends TestCase
 {
+    /**
+     * Dépôt KeyValue stubbé : la clef OfficeAiBackend renvoie $value
+     * (null = absente, un backend stocké invalide doit être ignoré).
+     */
+    private function keyValues(mixed $value): KeyValueRepository
+    {
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getValue')->with(self::callback(
+            static fn (KeyValueKey $key): bool => $key === KeyValueKey::OfficeAiBackend,
+        ))->willReturn($value);
+
+        return $repository;
+    }
+
     public function testCompleteRelaysToMiddlewareWithMinichatIdentity(): void
     {
         $captured = [];
@@ -26,6 +42,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_LOCAL,
         );
 
@@ -77,6 +94,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient($httpClient, 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_PRO,
         );
 
@@ -102,6 +120,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_LOCAL,
         );
 
@@ -117,13 +136,53 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_LOCAL,
         );
 
         $response = $service->complete(['messages' => [['role' => 'user', 'content' => 'Bonjour']]]);
 
         self::assertStringContainsString('indisponible', $response['choices'][0]['message']['content']);
-        self::assertStringContainsString('OFFICE_AI_BACKEND=pro', $response['choices'][0]['message']['content']);
+        self::assertStringContainsString('admin « Chat IA »', $response['choices'][0]['message']['content']);
+    }
+
+    public function testBackendOverrideFromKeyValueWinsOverEnvDefault(): void
+    {
+        $captured = [];
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) use (&$captured): MockResponse {
+            $captured[] = $url;
+
+            return new MockResponse(json_encode([
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Réponse pro.']]],
+                'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1],
+            ]));
+        });
+
+        // Défaut env « local », mais la clef KeyValue dit « pro » : Mistral doit
+        // servir la requête — bascule à chaud sans redéploiement.
+        $service = new ChatOfficeCompletionsService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new MistralApiClient($httpClient, 'key', 'mistral-large-latest'),
+            $this->keyValues(ChatOfficeCompletionsService::BACKEND_PRO),
+            ChatOfficeCompletionsService::BACKEND_LOCAL,
+        );
+
+        self::assertSame(ChatOfficeCompletionsService::BACKEND_PRO, $service->resolveBackend());
+        $response = $service->complete(['messages' => [['role' => 'user', 'content' => 'Bonjour']]]);
+        self::assertSame('Réponse pro.', $response['choices'][0]['message']['content']);
+        self::assertSame('https://api.mistral.ai/v1/chat/completions', $captured[0]);
+    }
+
+    public function testBackendIgnoresInvalidStoredValue(): void
+    {
+        $service = new ChatOfficeCompletionsService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues('bogus'),
+            ChatOfficeCompletionsService::BACKEND_LOCAL,
+        );
+
+        self::assertSame(ChatOfficeCompletionsService::BACKEND_LOCAL, $service->resolveBackend());
     }
 
     public function testCompleteNormalizesUnknownRolesAndTextParts(): void
@@ -140,6 +199,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_LOCAL,
         );
 
@@ -165,6 +225,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         $service = new ChatOfficeCompletionsService(
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
             new MistralApiClient(new MockHttpClient([]), 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
             ChatOfficeCompletionsService::BACKEND_LOCAL,
         );
 

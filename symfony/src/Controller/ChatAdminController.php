@@ -3,11 +3,15 @@
 namespace App\Controller;
 
 use App\Entity\ChatUserProfile;
+use App\Enum\KeyValueKey;
 use App\Repository\ChatUserProfileRepository;
+use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatAdminService;
 use App\Service\Chat\ChatInvestigationService;
+use App\Service\Chat\ChatOfficeCompletionsService;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatToolLoopService;
+use App\Service\Chat\MistralApiClient;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -68,6 +72,9 @@ class ChatAdminController extends AbstractController
         private readonly ChatResearchService $researchService,
         private readonly ChatInvestigationService $investigationService,
         private readonly ChatToolLoopService $toolLoopService,
+        private readonly ChatOfficeCompletionsService $officeCompletions,
+        private readonly MistralApiClient $mistral,
+        private readonly KeyValueRepository $keyValues,
         private readonly ChatUserProfileRepository $chatProfiles,
         private readonly EntityManagerInterface $em,
     ) {
@@ -91,6 +98,8 @@ class ChatAdminController extends AbstractController
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
             'chatProfiles' => $this->chatProfiles->findAll(),
+            'officeAiBackend' => $this->officeCompletions->resolveBackend(),
+            'mistralConfigured' => $this->mistral->isConfigured(),
             'message' => (string) $request->query->get('message', ''),
             'error' => (string) $request->query->get('error', ''),
         ]);
@@ -115,6 +124,28 @@ class ChatAdminController extends AbstractController
         $this->em->flush();
 
         return $this->redirectToIndex(message: sprintf('Profil mémorisé de « %s » supprimé : il sera reconstruit au prochain échange.', $username));
+    }
+
+    #[Route('/ornithorynque/chat-ia/office-backend', name: 'admin_chat_ia_office_backend', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('admin_chat_office_backend', tokenKey: '_csrf_token')]
+    public function saveOfficeBackend(Request $request): Response
+    {
+        $backend = (string) $request->request->get('office_backend', '');
+        if (!in_array($backend, [ChatOfficeCompletionsService::BACKEND_LOCAL, ChatOfficeCompletionsService::BACKEND_PRO], true)) {
+            return $this->redirectToIndex(error: 'Backend des complétions bureau invalide : « local » ou « pro » attendu.');
+        }
+
+        if ($backend === ChatOfficeCompletionsService::BACKEND_PRO && !$this->mistral->isConfigured()) {
+            return $this->redirectToIndex(error: 'Mode pro indisponible : aucune clé API Mistral configurée (MISTRAL_API_KEY).');
+        }
+
+        $this->keyValues->setValue(KeyValueKey::OfficeAiBackend, $backend);
+
+        return $this->redirectToIndex(message: sprintf(
+            'Complétions bureau (Euro-Office) : backend « %s » enregistré, effet à la requête suivante.',
+            $backend,
+        ));
     }
 
     #[Route('/ornithorynque/chat-ia/llm', name: 'admin_chat_ia_llm', methods: ['POST'])]

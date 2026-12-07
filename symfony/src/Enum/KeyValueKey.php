@@ -42,5 +42,6 @@ enum KeyValueKey: string
     case ChatShoppingLevels = 'chat_shopping_levels';
     case ChatLlmProfiles = 'chat_llm_profiles';
     case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
+    case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
 }

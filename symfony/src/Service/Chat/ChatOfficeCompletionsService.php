@@ -2,8 +2,10 @@
 
 namespace App\Service\Chat;
 
+use App\Enum\KeyValueKey;
 use App\Exception\ChatMiddlewareException;
 use App\Exception\MistralApiException;
+use App\Repository\KeyValueRepository;
 
 /**
  * Complétions IA « bureau » pour le document server Euro-Office : le plugin IA
@@ -13,11 +15,11 @@ use App\Exception\MistralApiException;
  * d'appel d'outils prompt-based — passent intacts : on ajoute seulement
  * l'identité du Minichat en tête.
  *
- * Le backend est sélectionné par OFFICE_AI_BACKEND : « local » (middleware
- * LLM, paramètres de la requête transmis tels quels, par défaut) ou « pro »
- * (Mistral). Un backend occupé ou indisponible n'est jamais une erreur HTTP :
- * la réponse OpenAI porte un message lisible dans la sidebar au lieu de
- * casser le panneau.
+ * Le backend est lu à chaque requête : valeur « local » ou « pro » de la clef
+ * KeyValue OfficeAiBackend (bascule à chaud depuis l'admin « Chat IA »), à
+ * défaut OFFICE_AI_BACKEND (env, défaut « local » : middleware LLM). Un
+ * backend occupé ou indisponible n'est jamais une erreur HTTP : la réponse
+ * OpenAI porte un message lisible dans la sidebar au lieu de casser le panneau.
  */
 final readonly class ChatOfficeCompletionsService
 {
@@ -37,8 +39,23 @@ PROMPT;
     public function __construct(
         private ChatMiddlewareClient $middleware,
         private MistralApiClient $mistral,
+        private KeyValueRepository $keyValues,
         private string $officeAiBackend,
     ) {
+    }
+
+    /**
+     * Backend effectif de cette requête : la clef KeyValue prime si elle vaut
+     * « local » ou « pro » (toute autre valeur stockée est ignorée), sinon le
+     * défaut OFFICE_AI_BACKEND.
+     */
+    public function resolveBackend(): string
+    {
+        $stored = $this->keyValues->getValue(KeyValueKey::OfficeAiBackend);
+
+        return in_array($stored, [self::BACKEND_LOCAL, self::BACKEND_PRO], true)
+            ? $stored
+            : $this->officeAiBackend;
     }
 
     /**
@@ -83,7 +100,7 @@ PROMPT;
      */
     private function generate(array $messages, int $maxTokens, float $temperature): array
     {
-        if ($this->officeAiBackend === self::BACKEND_PRO) {
+        if ($this->resolveBackend() === self::BACKEND_PRO) {
             try {
                 $reply = $this->mistral->chat($messages, $maxTokens, $temperature);
 
@@ -115,7 +132,7 @@ PROMPT;
     private function unavailableMessage(string $backend, string $detail): array
     {
         $hint = $backend === self::BACKEND_LOCAL
-            ? ' (OFFICE_AI_BACKEND=pro permet de basculer sur le mode pro)'
+            ? ' (le mode pro peut être activé à chaud dans l\'admin « Chat IA »)'
             : '';
 
         return [

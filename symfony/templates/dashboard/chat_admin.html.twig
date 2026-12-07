@@ -132,6 +132,28 @@
     </div>
   </form>
 
+  <form method="post" action="{{ path('admin_chat_ia_office_backend') }}" class="widget chat-admin-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_office_backend') }}">
+
+    <h2 class="status-section-title">Complétions bureau (Euro-Office)</h2>
+    <p class="status-detail">Backend des complétions IA de l'éditeur Euro-Office (sidebar, actions de texte, agent document), partagé par tous les utilisateurs. Effet à la requête suivante, sans redémarrage.</p>
+
+    <div class="chat-admin-grid">
+      <div class="chat-admin-field">
+        <label for="office_backend">Backend</label>
+        <select id="office_backend" name="office_backend">
+          <option value="local"{% if officeAiBackend == 'local' %} selected{% endif %}>Minichat (local — middleware LLM)</option>
+          <option value="pro"{% if officeAiBackend == 'pro' %} selected{% endif %}>Mistral (pro — API hébergée)</option>
+        </select>
+        <p class="chat-admin-help">{% if mistralConfigured %}Le mode pro utilise MISTRAL_API_KEY, usage facturé par Mistral.{% else %}⚠ Aucune clé API Mistral configurée (MISTRAL_API_KEY) : le mode pro ne peut pas être sélectionné.{% endif %}</p>
+      </div>
+    </div>
+
+    <div class="chat-admin-actions">
+      <button type="submit">Enregistrer le backend</button>
+    </div>
+  </form>
+
   <form method="post" action="{{ path('admin_chat_ia_prompts') }}" class="widget chat-admin-form">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_prompts') }}">
 

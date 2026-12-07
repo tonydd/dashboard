@@ -287,10 +287,13 @@ génération :
   vérifié par le contrôleur — même modèle d'accès que les ingestions
   solaire/home). `ChatOfficeCompletionsService` relaie les messages du
   plugin intacts (contexte du document + protocole d'outils) avec
-  l'identité du Minichat en tête ; backend sélectionné par
-  `OFFICE_AI_BACKEND` : `local` (middleware LLM, défaut, paramètres de la
-  requête transmis tels quels — pas de « level », le middleware valide les
-  profils contre une liste blanche) ou `pro` (Mistral). Un backend occupé
+  l'identité du Minichat en tête. Backend relu à chaque requête : clef
+  KeyValue `office_ai_backend` (`local`/`pro`, bascule à chaud globale
+  dans l'admin « Chat IA », section « Complétions bureau » — refus si
+  `MISTRAL_API_KEY` est absente), à défaut `OFFICE_AI_BACKEND` (env,
+  défaut `local` — middleware LLM, paramètres de la requête transmis
+  tels quels — pas de « level », le middleware valide les profils
+  contre une liste blanche) ou `pro` (Mistral). Un backend occupé
   (409) ou indisponible renvoie une réponse OpenAI au message lisible au
   lieu d'une erreur HTTP qui casserait la sidebar.
 - **Mémoire (S4)** : après chaque réponse, un job `SummarizeChatMessage`

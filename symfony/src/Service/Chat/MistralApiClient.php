@@ -25,6 +25,12 @@ final readonly class MistralApiClient
     ) {
     }
 
+    /** Clé API présente : le mode pro peut être sélectionné (admin « Chat IA »). */
+    public function isConfigured(): bool
+    {
+        return trim($this->mistralApiKey) !== '';
+    }
+
     /**
      * @param array<int, array{role: string, content: string}> $messages
      * @return array{content: string, usage: array{prompt_tokens: int, completion_tokens: int}}
