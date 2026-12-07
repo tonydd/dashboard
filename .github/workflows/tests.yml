@@ -77,7 +77,13 @@ jobs:
         run: docker compose -f compose.yml -f compose.e2e.yml up --no-build -d php-e2e
 
       - name: Wait for E2E application
-        run: timeout 180 bash -c 'until curl --fail --silent http://127.0.0.1:8001/api/session >/dev/null; do sleep 2; done'
+        run: timeout 300 bash -c 'until curl --fail --silent http://127.0.0.1:8001/api/session >/dev/null; do sleep 2; done'
+
+      # Sans ce dump, un conteneur qui meurt pendant son setup ne laisse aucune
+      # trace dans le job (up -d le détache).
+      - name: Show E2E application logs
+        if: failure()
+        run: docker compose -f compose.yml -f compose.e2e.yml logs --no-color --tail 200 php-e2e
 
       - name: Run browser tests
         working-directory: e2e

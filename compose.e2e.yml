@@ -67,3 +67,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Le bus d'événements chat et la file Messenger de la pile E2E passent
+      # par ce Valkey (dépendance absente = chat impossible en CI).
+      valkey:
+        condition: service_healthy
