@@ -23,6 +23,13 @@ final readonly class ChatMiddlewareClient
      */
     public const PROFILE_INTERNAL = 'fast';
 
+    /**
+     * Profil interne de planification des relances (2e message et suivants) :
+     * mêmes paramètres que « fast » avec raisonnement léger, pour que le modèle
+     * décide correctement si une nouvelle recherche web est nécessaire.
+     */
+    public const PROFILE_INTERNAL_REASONING = 'fast_low';
+
     public function __construct(
         private HttpClientInterface $httpClient,
         private string $researchMiddlewareUrl,

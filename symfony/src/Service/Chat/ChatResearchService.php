@@ -23,7 +23,10 @@ use App\Repository\KeyValueRepository;
  *      recherche et la synthèse vers le contexte France) en citant les sources
  *      entre crochets [n]. Les questions de suivi sont traitées comme un vrai
  *      échange : historique transmis en tours user/assistant (ChatContextBuilder),
- *      contexte récent également donné à la planification. Le niveau fixe aussi
+ *      contexte récent également donné à la planification ; dès le 2e message,
+ *      la planification (profil interne « fast_low », raisonnement léger)
+ *      décide si une nouvelle recherche web est nécessaire — une liste vide de
+ *      requêtes déclenche une réponse directe sans recherche. Le niveau fixe aussi
  *      les paramètres de génération côté middleware (profils éditables dans
  *      l'admin « Chat IA »).
  *
@@ -114,6 +117,26 @@ Règles impératives :
 - Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
 PROMPT;
 
+    /**
+     * Planification des relances (2e message et suivants d'une conversation) :
+     * le modèle décide si une nouvelle recherche web est nécessaire — une
+     * liste vide signifie « répondre directement à partir de la conversation ».
+     */
+    private const DEFAULT_PLAN_PROMPT_FOLLOWUP = <<<'PROMPT'
+Tu prépares des recherches web pour répondre à la dernière question d'une conversation déjà entamée.
+Réponds UNIQUEMENT avec un objet JSON de la forme {"queries": ["requête 1", "requête 2"]}, sans texte
+autour, sans explication.
+- Si la conversation précédente suffit à répondre (relance, précision, reformulation, opinion,
+  calcul simple, question générale), réponds {"queries": []} : aucune recherche web ne sera faite.
+- Si la question exige des informations nouvelles ou vérifiables (actualité, faits, chiffres,
+  procédures), produis entre 1 et 5 requêtes courtes, précises et indépendantes (pas de doublons).
+- Dans le doute, produis des requêtes plutôt qu'une liste vide.
+Règles impératives :
+- Rédige chaque requête en {language}.
+- Chaque requête doit être compréhensible seule : reprends le sujet de la conversation.
+- Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
+PROMPT;
+
     private const DEFAULT_SYNTHESIS_PROMPT_STANDARD = <<<'PROMPT'
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
@@ -141,13 +164,42 @@ Donne une synthèse structurée, puis une courte section « Limites et points à
 PROMPT;
 
     /**
+     * Synthèse « réponse directe » (relance sans recherche web) : pas de
+     * règles de citation ni de sources prioritaires, la réponse s'appuie sur
+     * la conversation et les connaissances du modèle.
+     */
+    private const DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT = <<<'PROMPT'
+Tu es un assistant conversationnel. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
+- Réponds directement à la dernière question en t'appuyant sur la conversation précédente : aucune recherche web n'a été faite pour cette réponse.
+- Ne cite aucune source entre crochets et n'invente pas de référence.
+- Si tu ne sais pas ou si l'information est incertaine, dis-le explicitement plutôt que d'inventer.
+- Distingue faits établis, affirmations et déductions.
+{french_context}
+{length_rule}
+PROMPT;
+
+    private const DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT = <<<'PROMPT'
+Tu es un assistant conversationnel. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
+- Réponds directement à la dernière question en t'appuyant sur la conversation précédente : aucune recherche web n'a été faite pour cette réponse.
+- Ne cite aucune source entre crochets et n'invente pas de référence.
+- Si tu ne sais pas ou si l'information est incertaine, dis-le explicitement plutôt que d'inventer.
+- Distingue faits établis, affirmations et déductions.
+{french_context}
+Donne une synthèse structurée, puis une courte section « Limites et points à vérifier ». {length_rule}
+PROMPT;
+
+    /**
      * Template du prompt de planification (éditable via KeyValue), toujours
      * en français. Les requêtes doivent conserver le contexte géographique
-     * (ex. « France »).
+     * (ex. « France »). Les relances utilisent la variante « followup » qui
+     * autorise une liste vide (aucune recherche nécessaire).
      */
-    private function planSystemPrompt(): string
+    private function planSystemPrompt(bool $followup): string
     {
-        return strtr($this->promptTemplate(KeyValueKey::ChatPromptPlanning, self::DEFAULT_PLAN_PROMPT), [
+        return strtr($this->promptTemplate(
+            $followup ? KeyValueKey::ChatPromptPlanningFollowup : KeyValueKey::ChatPromptPlanning,
+            $followup ? self::DEFAULT_PLAN_PROMPT_FOLLOWUP : self::DEFAULT_PLAN_PROMPT,
+        ), [
             '{language}' => self::LANGUAGE_NAME,
         ]);
     }
@@ -160,13 +212,17 @@ PROMPT;
      * Placeholders : {language}, {french_context}, {preferred_sources},
      * {length_rule} (phrase de longueur calculée : limite de mots de la
      * première réponse ou des échanges suivants, « Pas de limite de taille. »
-     * si 0).
+     * si 0). $direct = relance sans recherche : variante sans citations ni
+     * sources, {preferred_sources} inutilisé.
      */
-    private function synthesisSystemPrompt(ChatMessageLevel $level, int $maxWords): string
+    private function synthesisSystemPrompt(ChatMessageLevel $level, int $maxWords, bool $direct = false): string
     {
-        $template = $level === ChatMessageLevel::Deep
-            ? $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP)
-            : $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandard, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD);
+        $template = match (true) {
+            $direct && $level === ChatMessageLevel::Deep => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeepDirect, self::DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT),
+            $direct => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandardDirect, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT),
+            $level === ChatMessageLevel::Deep => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP),
+            default => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandard, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD),
+        };
         $lengthRule = $maxWords > 0
             ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
             : 'Pas de limite de taille.';
@@ -209,14 +265,17 @@ PROMPT;
      * Prompts système effectifs (enregistrés en KeyValue, sinon défauts),
      * affichés dans l'admin « Chat IA ». Un prompt vide retombe sur le défaut.
      *
-     * @return array{planning: string, synthesisStandard: string, synthesisDeep: string}
+     * @return array{planning: string, planningFollowup: string, synthesisStandard: string, synthesisDeep: string, synthesisStandardDirect: string, synthesisDeepDirect: string}
      */
     public function effectivePrompts(): array
     {
         return [
             'planning' => $this->promptTemplate(KeyValueKey::ChatPromptPlanning, self::DEFAULT_PLAN_PROMPT),
+            'planningFollowup' => $this->promptTemplate(KeyValueKey::ChatPromptPlanningFollowup, self::DEFAULT_PLAN_PROMPT_FOLLOWUP),
             'synthesisStandard' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandard, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD),
             'synthesisDeep' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP),
+            'synthesisStandardDirect' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandardDirect, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT),
+            'synthesisDeepDirect' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeepDirect, self::DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT),
         ];
     }
 
@@ -224,11 +283,22 @@ PROMPT;
      * Enregistre les prompts système et les limites de longueur (admin
      * « Chat IA »). Un prompt vide signifie « revenir au défaut ».
      */
-    public function savePrompts(string $planning, string $synthesisStandard, string $synthesisDeep, int $replyLengthFirst, int $replyLengthFollowup): void
-    {
+    public function savePrompts(
+        string $planning,
+        string $planningFollowup,
+        string $synthesisStandard,
+        string $synthesisDeep,
+        string $synthesisStandardDirect,
+        string $synthesisDeepDirect,
+        int $replyLengthFirst,
+        int $replyLengthFollowup,
+    ): void {
         $this->keyValues->setValue(KeyValueKey::ChatPromptPlanning, trim($planning));
+        $this->keyValues->setValue(KeyValueKey::ChatPromptPlanningFollowup, trim($planningFollowup));
         $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisStandard, trim($synthesisStandard));
         $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeep, trim($synthesisDeep));
+        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisStandardDirect, trim($synthesisStandardDirect));
+        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeepDirect, trim($synthesisDeepDirect));
         $this->keyValues->setValue(KeyValueKey::ChatReplyLength, [
             'first' => max(0, $replyLengthFirst),
             'followup' => max(0, $replyLengthFollowup),
@@ -282,10 +352,15 @@ PROMPT;
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
         $queries = $this->planQueries($question, $level, $conversation);
-        $sources = $this->enrichWithFullText(
-            $this->searchWeb($queries, $level),
-            $level,
-        );
+        if ($queries !== []) {
+            $sources = $this->enrichWithFullText(
+                $this->searchWeb($queries, $level),
+                $level,
+            );
+        } else {
+            // Relance sans recherche : le modèle a jugé le contexte suffisant.
+            $sources = [];
+        }
         $content = $this->synthesize($question, $queries, $sources, $conversation, $level);
 
         return [
@@ -315,6 +390,21 @@ PROMPT;
             'progress' => 5,
         ]);
         $queries = $this->planQueries($question, $level, $conversation);
+
+        if ($queries === []) {
+            // Relance sans recherche : réponse directe à partir de la conversation.
+            $emit('stage', [
+                'stage' => 'synthesis',
+                'message' => 'Réponse directe à partir de la conversation…',
+                'progress' => ChatStreamProgress::BASE_PROGRESS,
+            ]);
+            $content = $this->synthesizeStream($question, [], [], $conversation, $level, $emit);
+
+            return [
+                'content' => $this->cleanCitations($content, 0),
+                'sources' => [],
+            ];
+        }
 
         $emit('stage', [
             'stage' => 'search',
@@ -370,22 +460,35 @@ PROMPT;
         return '';
     }
 
-    /** @return array<int, string> */
+    /**
+     * @return array<int, string> requêtes de recherche ; vide = relance sans
+     *                             recherche (le modèle a jugé le contexte suffisant)
+     */
     private function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
             return [];
         }
         $maxQueries = $level === ChatMessageLevel::Deep ? 5 : 3;
-        $raw = $this->middlewareClient->chat(
-            [
-                ['role' => 'system', 'content' => $this->planSystemPrompt()],
-                ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
-            ],
-            300,
-            0.15,
-            ChatMiddlewareClient::PROFILE_INTERNAL,
-        );
+        // Relance (réponse assistant antérieure) : le profil avec raisonnement
+        // léger décide si une recherche est nécessaire ; première question :
+        // recherche systématique via le profil « fast » habituel.
+        $followup = $this->hasPriorReply($conversation);
+        try {
+            $raw = $this->middlewareClient->chat(
+                [
+                    ['role' => 'system', 'content' => $this->planSystemPrompt($followup)],
+                    ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
+                ],
+                300,
+                0.15,
+                $followup ? ChatMiddlewareClient::PROFILE_INTERNAL_REASONING : ChatMiddlewareClient::PROFILE_INTERNAL,
+            );
+        } catch (ChatMiddlewareException) {
+            // Échec de la planification (ex. profil fast_low pas encore déployé
+            // côté middleware) : repli sur la question brute, la recherche a lieu.
+            return [$question];
+        }
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
@@ -399,10 +502,16 @@ PROMPT;
             array_map(static fn ($q) => is_string($q) ? trim($q) : '', $queries),
             static fn (string $q) => $q !== '',
         ));
-        // La question originale est toujours recherchée en premier (comme dans
-        // l'ancien agent) : les variantes du LLM la complètent sans jamais la
-        // remplacer (identifiants, formulations exactes).
-        $all = array_merge([$question], $clean);
+        // Relance : liste vide = décision explicite « répondre sans recherche ».
+        if ($clean === [] && $followup) {
+            return [];
+        }
+        // Première question : la question originale est toujours recherchée en
+        // premier (comme dans l'ancien agent) : les variantes du LLM la
+        // complètent sans jamais la remplacer (identifiants, formulations
+        // exactes). En relance, seules les requêtes autonomes du LLM comptent
+        // (la question « approfondir » ne doit pas être cherchée telle quelle).
+        $all = $followup ? $clean : array_merge([$question], $clean);
         $seen = [];
         $unique = [];
         foreach ($all as $q) {
@@ -611,7 +720,8 @@ PROMPT;
     private function cleanCitations(string $content, int $sourceCount): string
     {
         if ($sourceCount <= 0) {
-            return $content;
+            // Réponse directe : toute citation résiduelle [n] est retirée.
+            return preg_replace('/\[(\d{1,3})\]/', '', $content) ?? $content;
         }
 
         return preg_replace_callback(
@@ -680,14 +790,30 @@ PROMPT;
      */
     private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): array
     {
-        $sourceBlocks = [];
-        foreach ($sources as $source) {
-            $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
-        }
         // Première réponse de la conversation : limite courte et synthétique ;
         // échanges suivants : la limite configurée « approfondissement ».
         $lengthRules = $this->replyLengthRules();
         $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
+
+        if ($sources === []) {
+            // Relance sans recherche : réponse directe, sans extraits ni citations.
+            $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
+                ."QUESTION :\n".$question."\n\n"
+                ."Aucune recherche web n'a été effectuée pour cette réponse : réponds directement à partir de la conversation, sans citer de sources.";
+
+            return $this->contextBuilder->buildSynthesis(
+                $this->synthesisSystemPrompt($level, $maxWords, direct: true),
+                $conversation,
+                $conversation->getUser(),
+                $user,
+                self::HISTORY_MESSAGES,
+            );
+        }
+
+        $sourceBlocks = [];
+        foreach ($sources as $source) {
+            $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
+        }
         $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"

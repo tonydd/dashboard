@@ -28,8 +28,11 @@ enum KeyValueKey: string
     case ChatProUsage = 'chat_pro_usage';
     case ChatPriorityEngines = 'chat_priority_engines';
     case ChatPromptPlanning = 'chat_prompt_planning';
+    case ChatPromptPlanningFollowup = 'chat_prompt_planning_followup';
     case ChatPromptSynthesisStandard = 'chat_prompt_synthesis_standard';
     case ChatPromptSynthesisDeep = 'chat_prompt_synthesis_deep';
+    case ChatPromptSynthesisStandardDirect = 'chat_prompt_synthesis_standard_direct';
+    case ChatPromptSynthesisDeepDirect = 'chat_prompt_synthesis_deep_direct';
     case ChatReplyLength = 'chat_reply_length';
     case ChatLlmProfiles = 'chat_llm_profiles';
     case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';

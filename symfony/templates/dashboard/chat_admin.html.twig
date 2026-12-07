@@ -158,6 +158,12 @@
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_planning_followup">Prompt système — planification des relances (dès le 2e message)</label>
+      <textarea id="prompt_planning_followup" name="prompt_planning_followup" rows="8" spellcheck="false">{{ prompts.planningFollowup }}</textarea>
+      <p class="chat-admin-help">Utilisé à partir du 2e message : le modèle (profil interne « fast_low », raisonnement léger) décide si une nouvelle recherche web est nécessaire. Une réponse {"queries": []} déclenche une réponse directe sans recherche ; des requêtes lancent la recherche habituelle. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_synthesis_standard">Prompt système — synthèse Recherche (standard)</label>
       <textarea id="prompt_synthesis_standard" name="prompt_synthesis_standard" rows="10" spellcheck="false">{{ prompts.synthesisStandard }}</textarea>
       <p class="chat-admin-help">Prompt système de la réponse du mode Recherche. Placeholders : {language} = langue de réponse ; {french_context} = règle « sources françaises » si la question est en français, vide sinon ; {preferred_sources} = moteurs/domaines prioritaires ; {length_rule} = phrase de limite de mots calculée depuis les deux paramètres ci-dessus — conservez-la pour que les limites s’appliquent. Vide = défaut.</p>
@@ -167,6 +173,18 @@
       <label for="prompt_synthesis_deep">Prompt système — synthèse Réflexion (deep)</label>
       <textarea id="prompt_synthesis_deep" name="prompt_synthesis_deep" rows="10" spellcheck="false">{{ prompts.synthesisDeep }}</textarea>
       <p class="chat-admin-help">Prompt système de la réponse du mode Réflexion, mêmes placeholders que le mode Recherche. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_synthesis_standard_direct">Prompt système — réponse directe Recherche (relance sans recherche)</label>
+      <textarea id="prompt_synthesis_standard_direct" name="prompt_synthesis_standard_direct" rows="8" spellcheck="false">{{ prompts.synthesisStandardDirect }}</textarea>
+      <p class="chat-admin-help">Utilisé quand le planificateur a décidé de ne pas rechercher sur une relance : la réponse s’appuie sur la conversation, sans citations. Placeholders : {language}, {french_context}, {length_rule}. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_synthesis_deep_direct">Prompt système — réponse directe Réflexion (relance sans recherche)</label>
+      <textarea id="prompt_synthesis_deep_direct" name="prompt_synthesis_deep_direct" rows="8" spellcheck="false">{{ prompts.synthesisDeepDirect }}</textarea>
+      <p class="chat-admin-help">Variante Réflexion de la réponse directe, mêmes placeholders. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-actions">

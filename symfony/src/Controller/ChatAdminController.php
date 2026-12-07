@@ -30,6 +30,7 @@ class ChatAdminController extends AbstractController
     /** Défauts des profils (miroir de llm_config.py, affichés si le middleware est injoignable). */
     private const DEFAULT_PROFILES = [
         'fast' => ['max_tokens' => 350, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'fast_low' => ['max_tokens' => 800, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'standard' => ['max_tokens' => 700, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
     ];
@@ -51,6 +52,7 @@ class ChatAdminController extends AbstractController
 
     private const PROFILE_LABELS = [
         'fast' => 'Interne (planification & résumés)',
+        'fast_low' => 'Interne relances (décision de recherche, raisonnement léger)',
         'standard' => 'Recherche',
         'deep' => 'Réflexion',
     ];
@@ -115,7 +117,7 @@ class ChatAdminController extends AbstractController
         $serverInput = $request->request->all('server');
 
         $profiles = [];
-        foreach (['fast', 'standard', 'deep'] as $name) {
+        foreach (['fast', 'fast_low', 'standard', 'deep'] as $name) {
             $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
         }
         $error = null;
@@ -150,8 +152,11 @@ class ChatAdminController extends AbstractController
 
         $this->researchService->savePrompts(
             (string) $request->request->get('prompt_planning', ''),
+            (string) $request->request->get('prompt_planning_followup', ''),
             (string) $request->request->get('prompt_synthesis_standard', ''),
             (string) $request->request->get('prompt_synthesis_deep', ''),
+            (string) $request->request->get('prompt_synthesis_standard_direct', ''),
+            (string) $request->request->get('prompt_synthesis_deep_direct', ''),
             $first,
             $followup,
         );

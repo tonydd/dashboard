@@ -312,7 +312,7 @@ final class ChatResearchServiceTest extends TestCase
         );
         $requests2 = [];
         $http2 = $this->httpMock($requests2, [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["précisions sur la question initiale"]}']]]])),
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse approfondie.']]]])),
         ]);
@@ -338,7 +338,10 @@ final class ChatResearchServiceTest extends TestCase
         $requests = [];
         $http = $this->httpMock($requests, [
             new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
-            new MockResponse(json_encode(['results' => []])),
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Source', 'url' => 'https://source.example', 'content' => 'Extrait.', 'engine' => 'duckduckgo'],
+            ]])),
+            new MockResponse(json_encode(['extracts' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK']]]])),
         ]);
         $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues));
@@ -347,7 +350,7 @@ final class ChatResearchServiceTest extends TestCase
         $planBody = json_decode((string) $requests[0]['options']['body'], true);
         self::assertSame('Planifie en français, format JSON strict.', $planBody['messages'][0]['content'], 'Prompt de planification éditable, placeholder {language} remplacé.');
 
-        $synthesisBody = json_decode((string) $requests[2]['options']['body'], true);
+        $synthesisBody = json_decode((string) $requests[3]['options']['body'], true);
         self::assertStringContainsString('SYNTHÈSE PERSONNALISÉE en français', $synthesisBody['messages'][0]['content']);
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesisBody['messages'][0]['content']);
         self::assertStringContainsString('sources françaises', $synthesisBody['messages'][0]['content'], '{french_context} rempli pour une question en français.');
@@ -386,10 +389,15 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            // Planification
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
-            // Recherche : aucune source
-            new MockResponse(json_encode(['results' => []])),
+            // Planification : une requête => la recherche a lieu (le test vérifie
+            // la synthèse avec sources et historique)
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["précisions sur la question initiale"]}']]]])),
+            // Recherche : une source (liste vide = réponse directe sans sources)
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Précisions', 'url' => 'https://precisions.example', 'content' => 'Contenu utile.', 'engine' => 'duckduckgo'],
+            ]])),
+            // Extraction plein texte (best effort)
+            new MockResponse(json_encode(['extracts' => []])),
             // Synthèse
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse synthétisée.']]]])),
         ];
@@ -502,9 +510,8 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $http = $this->httpMock($requests, [
-            // Planification seule suffit pour ce test
+            // Planification seule + réponse directe (aucune recherche)
             new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
-            new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK.']]]])),
         ]);
         $service = new ChatResearchService(
@@ -517,12 +524,14 @@ final class ChatResearchServiceTest extends TestCase
 
         $service->run($history[3]);
 
-        // La première requête est la planification (POST /v1/chat/completions, level=fast)
+        // La première requête est la planification (POST /v1/chat/completions,
+        // level=fast_low sur une relance : raisonnement léger pour décider)
         $plan = $requests[0];
         self::assertSame('POST', $plan['method']);
         self::assertStringContainsString('/v1/chat/completions', $plan['url']);
         $planBody = json_decode((string) $plan['options']['body'], true);
-        self::assertSame('fast', $planBody['level']);
+        self::assertSame('fast_low', $planBody['level']);
+        self::assertStringContainsString('liste vide', $planBody['messages'][0]['content'], 'Prompt de planification des relances : une liste vide est autorisée.');
 
         // Le message user contient le contexte récent
         $planUser = $planBody['messages'][1]['content'];
@@ -570,5 +579,108 @@ final class ChatResearchServiceTest extends TestCase
         // Sans historique, le message user est la question seule
         self::assertSame('Ma question ?', $planBody2['messages'][1]['content']);
         self::assertStringNotContainsString('CONTEXTE RÉCENT', $planBody2['messages'][1]['content']);
+    }
+
+    public function testFollowupWithoutSearchAnswersDirectlyAndSkipsSearxng(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('direct-user'));
+        $history = [
+            $this->message($conversation, ChatMessageRole::User, 'Quels sont les meilleurs isolants pour des combles ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, 'La ouate de cellulose et la laine de bois…', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::User, 'Peux-tu approfondir ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running),
+        ];
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn($history);
+        $keyValues = $this->keyValues(['ChatReplyLength' => ['first' => 120, 'followup' => 300]]);
+
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            // Planification (relance) : décision explicite « pas de recherche »
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            // Réponse directe
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Voici le détail [1] complémentaire.' ]]]])),
+        ]);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+        );
+
+        $result = $service->run($history[3]);
+
+        // Aucun appel SearXNG ni extraction : planification + synthèse uniquement.
+        self::assertCount(2, $requests);
+        self::assertStringNotContainsString('/search', implode(' ', array_column($requests, 'url')));
+        self::assertStringNotContainsString('/extract', implode(' ', array_column($requests, 'url')));
+
+        // Planification de relance : profil avec raisonnement léger.
+        $planBody = json_decode((string) $requests[0]['options']['body'], true);
+        self::assertSame('fast_low', $planBody['level']);
+
+        // Synthèse directe : prompt sans citations, message sans extraits,
+        // limite « followup » et citations résiduelles retirées du contenu.
+        $synthesisBody = json_decode((string) $requests[1]['options']['body'], true);
+        self::assertSame('standard', $synthesisBody['level']);
+        self::assertStringContainsString('aucune recherche web', $synthesisBody['messages'][0]['content']);
+        self::assertStringNotContainsString('Cite les sources', $synthesisBody['messages'][0]['content'], 'Prompt direct : pas de règle de citation.');
+        self::assertStringContainsString(
+            sprintf('Réponds directement en %d mots maximum', 300),
+            $synthesisBody['messages'][0]['content'],
+            'Relance sans recherche => limite « followup ».',
+        );
+        $last = $synthesisBody['messages'][count($synthesisBody['messages']) - 1];
+        self::assertStringNotContainsString('SOURCES ET EXTRAITS', $last['content']);
+        self::assertStringContainsString('Peux-tu approfondir ?', $last['content']);
+
+        self::assertSame('Voici le détail  complémentaire.', $result['content'], 'Citations [n] retirées d’une réponse sans sources.');
+        self::assertSame([], $result['sources']);
+    }
+
+    public function testFollowupPlanningFailureFallsBackToRawQuestionSearch(): void
+    {
+        $conversation = (new ChatConversation()->setUser(new DashboardUser('fallback-user')));
+        $history = [
+            $this->message($conversation, ChatMessageRole::User, 'Question initiale ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, 'Première réponse.', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::User, 'Peux-tu approfondir ?', ChatMessageStatus::Done),
+            $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running),
+        ];
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn($history);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            // Planification en échec (ex. profil fast_low pas encore déployé)
+            new MockResponse('{"detail": "Niveau inconnu."}', ['http_code' => 400]),
+            // Recherche avec la question brute (repli)
+            new MockResponse(json_encode(['results' => []])),
+            // Synthèse
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK.']]]])),
+        ]);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+        );
+
+        $result = $service->run($history[3]);
+
+        // Repli : la recherche a lieu avec la question brute.
+        $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(1, $searches);
+        parse_str((string) parse_url($searches[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame('Peux-tu approfondir ?', $qs['q']);
+        // Aucune recherche => sources vides : la synthèse est « directe » mais
+        // la génération ne doit pas échouer.
+        self::assertSame('OK.', $result['content']);
+        self::assertSame([], $result['sources']);
     }
 }

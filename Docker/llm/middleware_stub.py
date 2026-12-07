@@ -53,12 +53,19 @@ LOCK_PATH = STUB_STATE_DIR / "research.lock"
 
 # Vraies valeurs de ~/Nextcloud/Logiciels/local-research-agent/llm_config.py,
 # pour que l'admin « Chat IA » du dashboard se comporte comme en production.
-PROFILE_NAMES = ("fast", "standard", "deep")
+PROFILE_NAMES = ("fast", "fast_low", "standard", "deep")
 REASONING_EFFORTS = {"none", "low", "medium", "high"}
 DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     "fast": {
         "max_tokens": 350, "temperature": 0.15, "top_p": 0.9,
         "reasoning_effort": "none", "top_k": None, "repeat_penalty": None, "extra": {},
+    },
+    # Planification des relances (dès le 2e message) : raisonnement léger pour
+    # décider si une nouvelle recherche web est nécessaire. max_tokens élargi :
+    # les tokens de raisonnement comptent dans le budget.
+    "fast_low": {
+        "max_tokens": 800, "temperature": 0.15, "top_p": 0.9,
+        "reasoning_effort": "low", "top_k": None, "repeat_penalty": None, "extra": {},
     },
     "standard": {
         "max_tokens": 700, "temperature": 0.15, "top_p": 0.9,
@@ -343,7 +350,7 @@ async def chat_completions(request: Request):
         if level is not None:
             params = profile_payload_params(level)
             if params is None:
-                return JSONResponse({"detail": "Niveau inconnu (fast|standard|deep)."}, status_code=400)
+                return JSONResponse({"detail": f"Niveau inconnu ({'|'.join(PROFILE_NAMES)})."}, status_code=400)
             payload.update(params)
         body = json.dumps(payload).encode()
         try:
