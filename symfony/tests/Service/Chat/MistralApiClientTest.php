@@ -62,9 +62,11 @@ final class MistralApiClientTest extends TestCase
     public function testChatSendsReasoningEffortOnlyWhenProvided(): void
     {
         $bodies = [];
+        $timeouts = [];
         $client = new MistralApiClient(
-            new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): MockResponse {
+            new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies, &$timeouts): MockResponse {
                 $bodies[] = json_decode((string) $options['body'], true);
+                $timeouts[] = $options['timeout'];
 
                 return new MockResponse(json_encode([
                     'choices' => [['message' => ['role' => 'assistant', 'content' => 'OK.']]],
@@ -79,10 +81,12 @@ final class MistralApiClientTest extends TestCase
 
         $client->chat($messages);
         self::assertArrayNotHasKey('reasoning_effort', $bodies[0]);
+        self::assertEquals(120, $timeouts[0]);
 
-        $client->chat($messages, 9500, 0.2, 'medium');
+        $client->chat($messages, 9500, 0.2, 'medium', 600);
         self::assertSame('medium', $bodies[1]['reasoning_effort']);
         self::assertSame(9500, $bodies[1]['max_tokens']);
+        self::assertEquals(600, $timeouts[1]);
     }
 
     public function testChatReturnsToolCallsWithoutTextContent(): void

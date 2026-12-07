@@ -40,6 +40,11 @@ final readonly class ChatOfficeCompletionsService
      */
     private const PRO_REASONING_ALLOWANCE = 8000;
     private const PRO_REASONING_EFFORT = 'medium';
+    /**
+     * Le raisonnement d'un modèle de raisonnement sur un document entier peut
+     * durer plusieurs minutes ; l'ai-proxy du document server tolère 10 min.
+     */
+    private const PRO_TIMEOUT_SECONDS = 600;
 
     private const DEFAULT_SYSTEM_PROMPT = <<<'PROMPT'
 Tu es le Minichat, l'assistant IA du domicile, connecté à l'éditeur de documents Euro-Office.
@@ -125,6 +130,7 @@ PROMPT;
                     $maxTokens + self::PRO_REASONING_ALLOWANCE,
                     $temperature,
                     self::PRO_REASONING_EFFORT,
+                    self::PRO_TIMEOUT_SECONDS,
                 );
 
                 return [$reply['content'], $reply['usage'], $reply['tool_calls']];

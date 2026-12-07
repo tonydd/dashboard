@@ -35,11 +35,15 @@ final readonly class MistralApiClient
      * @param array<int, array{role: string, content: string}> $messages
      * @param string|null $reasoningEffort « low », « medium » ou « high » pour
      *                                         les modèles de raisonnement ; null = défaut du modèle
+     * @param int|null $timeoutSeconds timeout HTTP ; défaut 120 s. Le raisonnement
+     *                                  sur un document entier peut durer plusieurs minutes :
+     *                                  les complétions bureau passent 600 s (aligné sur le
+     *                                  timeout 10m de l'ai-proxy du document server).
      * @return array{content: ?string, usage: array{prompt_tokens: int, completion_tokens: int}, tool_calls: ?array, finish_reason: ?string}
      *         content est null quand la réponse est un appel d'outils natif
      * @throws MistralApiException clé vide, 429 (rate-limit), réponse invalide ou injoignable
      */
-    public function chat(array $messages, int $maxTokens = 4000, float $temperature = 0.2, ?string $reasoningEffort = null): array
+    public function chat(array $messages, int $maxTokens = 4000, float $temperature = 0.2, ?string $reasoningEffort = null, ?int $timeoutSeconds = null): array
     {
         if (trim($this->mistralApiKey) === '') {
             throw new MistralApiException(
@@ -64,7 +68,7 @@ final readonly class MistralApiClient
                     'Content-Type' => 'application/json',
                 ],
                 'json' => $payload,
-                'timeout' => self::TIMEOUT_SECONDS,
+                'timeout' => $timeoutSeconds ?? self::TIMEOUT_SECONDS,
             ]);
             $status = $response->getStatusCode();
             if ($status === 429) {
