@@ -10,9 +10,8 @@ vers les deux serveurs du projet ; rôles détaillés dans
 
 **État et évolution** : `217.154.14.130` est le serveur public définitif
 (IP fixe, héberge le web Symfony) — il ne bougera pas. `192.168.1.59` est le
-nouveau serveur local ; la machine `192.168.1.58` doit disparaître et ses
-services (Nextcloud, jdownloader) basculer sur `.59` — migration en cours,
-donc re-vérifier avant de supposer où tourne un service.
+serveur local unique : la machine `192.168.1.58` a été retirée et tous ses
+services (Nextcloud, document server) ont basculé sur `.59`.
 
 - **Serveur public (production)** : `ssh anthony@217.154.14.130`
   (hostname `ubuntu`). Fait tourner le dashboard Symfony en prod
@@ -25,12 +24,14 @@ donc re-vérifier avant de supposer où tourne un service.
   le dashboard Symfony.
 - **Serveur home (domotique/collecte)** : `ssh anthony@192.168.1.59`
   (hostname `DELL-SERVER-HOME`, Debian, docker accessible sans sudo).
-  Nouveau serveur local ; héberge actuellement sous `~/docker/` :
-  `homeassistant` (:8123, intégration Wiser), `mosquitto`, `ha-collector`,
-  `solar-collector`. Recevra à terme les services de `.58`.
-- **Machine à retirer** : `192.168.1.58` (Nextcloud, jdownloader, imager) —
-  ses services basculent sur `192.168.1.59`, puis la machine disparaît.
-  Passerelle Wiser : `192.168.1.24`.
+  Serveur local ; héberge sous `~/docker/` : `homeassistant` (:8123,
+  intégration Wiser), `mosquitto`, `ha-collector`, `solar-collector`,
+  `nextcloud25` (Nextcloud 35, :8080, + redis + mariadb), `eurooffice-ds`
+  (document server Euro-Office :8082, fork d'ONLYOFFICE, connecteur NC
+  `eurooffice`, plugin IA en sidebar monté depuis `~/docker/eurooffice/
+  sdkjs-plugins/`, panneau d'admin `/admin` sur :8082), l'immager et la
+  stack LLM du Minichat (middleware :8090 + SearXNG).
+- Passerelle Wiser : `192.168.1.24`.
 - **Mots de passe sudo** : disponibles dans `~/.vibe/.env` (variables
   `SERVER_HOME_PWD` pour `.59`, `SERVER_PUBLIC_PWD_QUOTED` pour le serveur
   public). Ils peuvent être utilisés via `sudo -S` en sous-shell

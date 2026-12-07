@@ -226,6 +226,24 @@ consommateurs manuels de la section précédente tant que la stack tourne) :
   local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le
   débogage — le décaler si le tunnel SSH vers `.59` est actif.
 
+L'endpoint « bureau » du Minichat (complétions Euro-Office, format OpenAI)
+se teste avec la même stack — définir `OFFICE_AI_TOKEN` dans le `.env` racine
+puis, avec le conteneur `php` joignant le réseau de la stack LLM :
+
+```sh
+docker compose run --rm --no-deps -p 8010:80 \
+  -e OFFICE_AI_TOKEN=dev-token -e RESEARCH_MIDDLEWARE_URL=http://middleware:8090 \
+  -e RESEARCH_MIDDLEWARE_TOKEN="$RESEARCH_MIDDLEWARE_TOKEN" \
+  php php -S 0.0.0.0:80 -t /var/www/html/public
+curl -X POST http://localhost:8010/api/chat/office/chat/completions \
+  -H "Authorization: Bearer dev-token" -H "Content-Type: application/json" \
+  -d '{"model":"minichat-office","messages":[{"role":"user","content":"Complète : "}]}'
+```
+
+Sans token (`OFFICE_AI_TOKEN` vide) l'endpoint répond 503 ; backend
+occupé/indisponible → réponse OpenAI au message lisible (jamais d'erreur
+HTTP qui casserait la sidebar).
+
 Vérification rapide du pipeline complet (génération → sweep mémoire → résumé →
 renommage) :
 

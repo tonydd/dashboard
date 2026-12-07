@@ -51,8 +51,8 @@ pour le déploiement production, [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMEN
 
 ## 2. Serveur home (192.168.1.59) — collecte et domotique
 
-Machine Debian sur le LAN (Ethernet vers la box SFR), héberge trois services
-Docker indépendants, chacun dans son dossier sous `~/docker/` :
+Machine Debian sur le LAN (Ethernet vers la box SFR), héberge des services
+Docker indépendants, chacun dans son dossier (majoritairement `~/docker/`) :
 
 | Service | Dossier | Rôle |
 |---|---|---|
@@ -60,6 +60,8 @@ Docker indépendants, chacun dans son dossier sous `~/docker/` :
 | Mosquitto | `~/docker/mosquitto` | Broker MQTT LAN-only (`192.168.1.59:1883`), `allow_anonymous false`, comptes + ACL séparés (`collector` écrit, `homeassistant` lit la découverte, `symfony` lecture seule de `home/solar/#`) |
 | solar-collector | `~/docker/solar-collector` | Poll du micro-onduleur Tuya (TCP 6668, protocole 3.5, TinyTuya), publication MQTT + push HTTPS vers le serveur public |
 | ha-collector | `~/docker/ha-collector` | Poll de l'API REST Home Assistant (`/api/states`, token long-lived), push HTTPS des états filtrés vers le serveur public |
+| Nextcloud 35 | `~/nextcloud` | `nextcloud25` sur `:8080` (+ redis + mariadb), exposé via `dendrijvercloud.duckdns.org` (tunnel 8888 → Caddy du serveur public) ; recherche unifiée OCS + `fulltextsearch` (plateforme SQL native) |
+| Euro-Office DS | `~/docker/eurooffice` | `eurooffice-ds` sur `:8082` (fork d'ONLYOFFICE Document Server), connecteur Nextcloud `eurooffice`, éditeur servi sous `dendrijvercloud.duckdns.org/eurooffice/` ; plugin IA (sidebar, complétions) monté depuis `~/docker/eurooffice/sdkjs-plugins/` et relié au Minichat via `/ai-proxy` (voir Minichat, « complétions bureau ») |
 
 Flux solaire (voir [SOLAR_LOCAL_COLLECTOR.md](SOLAR_LOCAL_COLLECTOR.md)) :
 
@@ -276,6 +278,21 @@ génération :
   prompt système « expert » (fact-check, « je ne sais pas » plutôt
   qu'halluciner). L'usage cumulé est suivi par nos soins dans `KeyValue`
   (`ChatProUsage`) et exposé via `GET /api/chat/quota`.
+- **Complétions IA « bureau » (Euro-Office)** : le plugin IA du document
+  server Euro-Office (`.59`, sidebar de complétion/modification des
+  documents Nextcloud) appelle l'endpoint compatible OpenAI
+  `POST /api/chat/office/(chat/)?completions` via le `/ai-proxy` du DS
+  (provider « Minichat » déclaré dans les AI settings de son panneau
+  d'admin, JWT de session vérifié par le DS, bearer `OFFICE_AI_TOKEN`
+  vérifié par le contrôleur — même modèle d'accès que les ingestions
+  solaire/home). `ChatOfficeCompletionsService` relaie les messages du
+  plugin intacts (contexte du document + protocole d'outils) avec
+  l'identité du Minichat en tête ; backend sélectionné par
+  `OFFICE_AI_BACKEND` : `local` (middleware LLM, défaut, paramètres de la
+  requête transmis tels quels — pas de « level », le middleware valide les
+  profils contre une liste blanche) ou `pro` (Mistral). Un backend occupé
+  (409) ou indisponible renvoie une réponse OpenAI au message lisible au
+  lieu d'une erreur HTTP qui casserait la sidebar.
 - **Mémoire (S4)** : après chaque réponse, un job `SummarizeChatMessage`
   (sweep cron toutes les minutes, messages terminés depuis plus d'1 min)
   génère résumé + mots-clés de l'échange et consolide le profil durable dans
