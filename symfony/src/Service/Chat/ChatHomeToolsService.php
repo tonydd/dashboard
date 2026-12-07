@@ -2,6 +2,7 @@
 
 namespace App\Service\Chat;
 
+use App\Enum\FuelType;
 use App\Enum\KeyValueKey;
 use App\Exception\ChatMiddlewareException;
 use App\Repository\KeyValueRepository;
@@ -13,9 +14,10 @@ use Doctrine\DBAL\Connection;
 
 /**
  * Outils du mode Assistant du Minichat : lecture des données réelles de la
- * maison (snapshots KeyValue + services de collecte), recherche de produits
- * (métamoteur shopping + SearXNG) et création de règles de notification
- * (seul outil d'écriture, cible tous les appareils actifs).
+ * maison (snapshots KeyValue + services de collecte), historique des relevés
+ * enregistrés en base (tables *_stat), recherche de produits (métamoteur
+ * shopping + SearXNG) et création de règles de notification (seul outil
+ * d'écriture, cible tous les appareils actifs).
  *
  * Les outils retournent une charge utile compacte (JSON) consommable par le
  * LLM dans ChatToolLoopService : chaque exécution renvoie
@@ -45,6 +47,27 @@ final readonly class ChatHomeToolsService
 
     /** Résultats SearXNG max par requête pour les couches catégorie/site:. */
     private const SHOPPING_MAX_PER_QUERY = 4;
+
+    /**
+     * Sources d'historique interrogées par l'outil measurements_history : les
+     * noms sont ceux des outils « valeur actuelle » correspondants, pour que le
+     * modèle n'ait qu'un vocabulaire à retenir.
+     */
+    private const HISTORY_SOURCES = ['room_temperature', 'solar_production', 'water_heater', 'fuel_prices'];
+
+    /** Fenêtre par défaut (jours) et borne haute (rétention des relevés chauffage). */
+    private const HISTORY_DEFAULT_DAYS = 7;
+    private const HISTORY_MAX_DAYS = 30;
+
+    /** Conversion des paliers de puissance solaire (W × durée) en kWh. */
+    private const SECONDS_PER_HOUR = 3600;
+
+    /**
+     * Intervalle maximal intégré entre deux paliers solaires : au-delà, le
+     * collecteur s'est arrêté et étaler la puissance sur le trou inventerait
+     * des kWh.
+     */
+    private const SOLAR_MAX_STEP_SECONDS = 1800;
 
     public function __construct(
         private KeyValueRepository $keyValues,
@@ -77,6 +100,7 @@ final readonly class ChatHomeToolsService
             'next_trains' => 'Prochains départs de train : heure, destination, retard ou suppression éventuelle. Aucun argument.',
             'waste_collections' => 'Prochaines dates de collecte des poubelles (ménagères, recyclage). Aucun argument.',
             'reminders' => 'Rappels actifs : titre, message et prochaine échéance. Aucun argument.',
+            'measurements_history' => 'Historique des relevés enregistrés en base — et non la valeur actuelle : moyennes, minimums, maximums, consommations et séries par jour sur les derniers jours. Argument obligatoire "source" parmi '.implode('|', self::HISTORY_SOURCES).'. Arguments optionnels : "days" (1 à 30, défaut 7) et "room" (nom exact d\'une pièce, source room_temperature). À utiliser pour toute question sur une évolution, un cumul, une moyenne ou une valeur passée.',
             'product_search' => 'Recherche de produits sur des sites e-commerce (Amazon, Cdiscount, AliExpress, Fnac, Darty) : titres, prix quand disponibles, liens boutiques. Argument obligatoire "query" (recherche produit précise et autonome, compréhensible seule). Utile pour comparer des prix ou trouver où acheter un article.',
             'create_notification_rule' => 'Crée une règle de notification push déclenchée par une donnée de la maison (envoyée à tous les appareils actifs). Arguments obligatoires : "name" (nom court), "title", "message" (texte de la notification), "source", "operator" (lt/lte/eq/gte/gt), "threshold" (nombre). Argument optionnel "parameter" (si la source l\'exige), "repeat_interval_seconds" (répétition en secondes, 60 minimum). Sources valides : '.$this->ruleSourcesDescription(),
         ];
@@ -103,6 +127,7 @@ final readonly class ChatHomeToolsService
                 'next_trains' => $this->nextTrains(),
                 'waste_collections' => $this->wasteCollections(),
                 'reminders' => $this->reminders(),
+                'measurements_history' => $this->measurementsHistory($args),
                 'product_search' => $this->productSearch(is_string($args['query'] ?? null) ? trim($args['query']) : ''),
                 'create_notification_rule' => $this->createNotificationRule($args),
                 default => null,
@@ -336,6 +361,341 @@ final readonly class ChatHomeToolsService
         }
 
         return ['available' => $list !== [], 'reminders' => $list];
+    }
+
+    /**
+     * Historique des relevés enregistrés en base (tables *_stat), par
+     * opposition aux outils qui lisent le snapshot KeyValue de la valeur
+     * actuelle : agrégats sur une fenêtre de jours, plus une série quotidienne
+     * quand le résultat ne porte que sur une seule série.
+     *
+     * Lecture en SQL brut (comme les rappels ci-dessus) plutôt qu'en entités :
+     * ces tables enregistrent un relevé par changement (production solaire
+     * toutes les minutes), soit des dizaines de milliers de lignes pour la
+     * fenêtre maximale — les agrégats seuls sont nécessaires ici, et seules
+     * quelques colonnes sont utiles.
+     *
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function measurementsHistory(array $args): array
+    {
+        $source = is_string($args['source'] ?? null) ? mb_strtolower(trim($args['source'])) : '';
+        if (!in_array($source, self::HISTORY_SOURCES, true)) {
+            return ['available' => false, 'reason' => 'source inconnue', 'sources' => self::HISTORY_SOURCES];
+        }
+
+        $days = is_numeric($args['days'] ?? null) ? (int) $args['days'] : self::HISTORY_DEFAULT_DAYS;
+        $days = max(1, min(self::HISTORY_MAX_DAYS, $days));
+        $since = (new \DateTimeImmutable())->sub(new \DateInterval(sprintf('P%dD', $days)));
+        $room = is_string($args['room'] ?? null) ? trim($args['room']) : null;
+
+        $data = match ($source) {
+            'room_temperature' => $this->roomTemperatureHistory($since, $room),
+            'solar_production' => $this->solarHistory($since),
+            'water_heater' => $this->waterHeaterHistory($since),
+            'fuel_prices' => $this->fuelHistory($since),
+        };
+
+        return ['source' => $source, 'days' => $days] + $data;
+    }
+
+    /**
+     * Températures passées des pièces (table heating_stat) : min/max/moyenne,
+     * part des relevés en chauffe et consommation des actionneurs ; série
+     * quotidienne quand une seule pièce est concernée.
+     *
+     * @return array<string, mixed>
+     */
+    private function roomTemperatureHistory(\DateTimeImmutable $since, ?string $room): array
+    {
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT entity_id, ts, temperature, energy_kwh, hvac_action FROM heating_stat WHERE ts >= ? ORDER BY ts',
+            [$since->format('Y-m-d H:i:s')],
+        );
+        if ($rows === []) {
+            return ['available' => false, 'reason' => 'aucun relevé sur la période'];
+        }
+
+        $names = [];
+        $snapshot = $this->keyValues->getValue(KeyValueKey::Heating);
+        foreach (is_array($snapshot['rooms'] ?? null) ? $snapshot['rooms'] : [] as $entry) {
+            if (is_string($entry['entityId'] ?? null) && is_string($entry['name'] ?? null)) {
+                $names[$entry['entityId']] = $entry['name'];
+            }
+        }
+
+        $series = [];
+        foreach ($rows as $row) {
+            $entityId = (string) ($row['entity_id'] ?? '');
+            if ($entityId !== '') {
+                $series[$entityId][] = $row;
+            }
+        }
+        ksort($series);
+
+        $rooms = [];
+        foreach ($series as $entityId => $samples) {
+            $name = $names[$entityId] ?? $entityId;
+            if ($room !== null && mb_strtolower($name) !== mb_strtolower($room)) {
+                continue;
+            }
+
+            $temperatures = [];
+            $daily = [];
+            $heatingSamples = 0;
+            $previousEnergy = null;
+            $consumedKwh = 0.0;
+            foreach ($samples as $sample) {
+                if (($sample['hvac_action'] ?? null) === 'heating') {
+                    $heatingSamples++;
+                }
+                // Compteur cumulatif : la consommation est la somme des hausses.
+                $energy = $sample['energy_kwh'] === null ? null : (float) $sample['energy_kwh'];
+                if ($energy !== null) {
+                    if ($previousEnergy !== null && $energy > $previousEnergy) {
+                        $consumedKwh += $energy - $previousEnergy;
+                    }
+                    $previousEnergy = $energy;
+                }
+                if ($sample['temperature'] === null) {
+                    continue;
+                }
+                $temperature = (float) $sample['temperature'];
+                $temperatures[] = $temperature;
+                $daily[$this->dayLabel(new \DateTimeImmutable((string) $sample['ts']))][] = $temperature;
+            }
+            if ($temperatures === []) {
+                continue;
+            }
+
+            $rooms[] = [
+                'name' => $name,
+                'minTemperature' => min($temperatures),
+                'maxTemperature' => max($temperatures),
+                'avgTemperature' => round(array_sum($temperatures) / count($temperatures), 1),
+                'heatingPercent' => round(100 * $heatingSamples / count($samples), 1),
+                'consumedKwh' => round($consumedKwh, 2),
+                'readings' => count($samples),
+                'daily' => $this->dailyTemperatureAggregates($daily),
+            ];
+        }
+
+        if ($rooms === []) {
+            return [
+                'available' => false,
+                'reason' => $room !== null ? 'pièce inconnue ou sans relevé' : 'aucune pièce avec relevé',
+                'knownRooms' => array_values($names),
+            ];
+        }
+        // Plusieurs pièces : résumés seulement, la charge utile reste compacte.
+        if (count($rooms) > 1) {
+            foreach (array_keys($rooms) as $index) {
+                unset($rooms[$index]['daily']);
+            }
+        }
+
+        return ['available' => true, 'rooms' => array_values($rooms)];
+    }
+
+    /**
+     * Production solaire passée (table solar_stat) : chaque ligne porte la
+     * puissance d'un palier qui court jusqu'à son horodatage, d'où une énergie
+     * par intégration (W × durée) regroupée par jour.
+     *
+     * @return array<string, mixed>
+     */
+    private function solarHistory(\DateTimeImmutable $since): array
+    {
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT ts, production FROM solar_stat WHERE ts >= ? ORDER BY ts',
+            [$since->format('Y-m-d H:i:s')],
+        );
+        if ($rows === []) {
+            return ['available' => false, 'reason' => 'aucun relevé sur la période'];
+        }
+
+        $daily = [];
+        $totalKwh = 0.0;
+        $peakWatts = null;
+        $previousTs = null;
+        $lastTs = null;
+        $lastProduction = null;
+        foreach ($rows as $row) {
+            $production = (float) ($row['production'] ?? 0.0);
+            $peakWatts = $peakWatts === null ? $production : max($peakWatts, $production);
+
+            $ts = new \DateTimeImmutable((string) $row['ts']);
+            if ($previousTs !== null) {
+                $seconds = $ts->getTimestamp() - $previousTs;
+                if ($seconds > 0 && $seconds <= self::SOLAR_MAX_STEP_SECONDS) {
+                    $kwh = $production * $seconds / (self::SECONDS_PER_HOUR * 1000);
+                    $totalKwh += $kwh;
+                    $day = $this->dayLabel($ts);
+                    $daily[$day] = ($daily[$day] ?? 0) + $kwh;
+                }
+            }
+            $previousTs = $ts->getTimestamp();
+            $lastTs = $ts;
+            $lastProduction = $production;
+        }
+
+        $series = [];
+        foreach ($daily as $date => $kwh) {
+            $series[] = ['date' => $date, 'kwh' => round($kwh, 2)];
+        }
+
+        return [
+            'available' => true,
+            'totalKwh' => round($totalKwh, 2),
+            'peakWatts' => $peakWatts,
+            'readings' => count($rows),
+            'lastReading' => [
+                'productionWatts' => $lastProduction,
+                'ts' => $this->timestampLabel($lastTs),
+            ],
+            'daily' => $series,
+        ];
+    }
+
+    /**
+     * Chauffe-eau passé (table water_heater_stat) : températures d'eau
+     * min/max/moyenne, consommation électrique déduite du compteur cumulatif et
+     * dernier état connu.
+     *
+     * @return array<string, mixed>
+     */
+    private function waterHeaterHistory(\DateTimeImmutable $since): array
+    {
+        $sinceValue = $since->format('Y-m-d H:i:s');
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT ts, wh, available40_degrees, heating_state, water_temperature, absence_mode FROM water_heater_stat WHERE ts >= ? ORDER BY ts',
+            [$sinceValue],
+        );
+        if ($rows === []) {
+            return ['available' => false, 'reason' => 'aucun relevé sur la période'];
+        }
+        // Le dernier relevé antérieur amorce le compteur cumulatif : sans lui,
+        // une fenêtre qui ne contient qu'un relevé afficherait 0 kWh.
+        $baseline = $this->connection->fetchAssociative(
+            'SELECT wh FROM water_heater_stat WHERE ts < ? ORDER BY id DESC LIMIT 1',
+            [$sinceValue],
+        );
+
+        $temperatures = [];
+        $previousWh = is_array($baseline) && $baseline['wh'] !== null ? (int) $baseline['wh'] : null;
+        $consumedKwh = 0.0;
+        foreach ($rows as $row) {
+            if ($row['water_temperature'] !== null) {
+                $temperatures[] = (float) $row['water_temperature'];
+            }
+            // Compteur cumulatif : les baisses (remise à zéro) ne comptent pas.
+            $wh = $row['wh'] === null ? null : (int) $row['wh'];
+            if ($wh !== null) {
+                if ($previousWh !== null && $wh > $previousWh) {
+                    $consumedKwh += ($wh - $previousWh) / 1000;
+                }
+                $previousWh = $wh;
+            }
+        }
+
+        $last = $rows[count($rows) - 1];
+
+        return [
+            'available' => $temperatures !== [],
+            'minWaterTemperature' => $temperatures !== [] ? min($temperatures) : null,
+            'maxWaterTemperature' => $temperatures !== [] ? max($temperatures) : null,
+            'avgWaterTemperature' => $temperatures !== [] ? round(array_sum($temperatures) / count($temperatures), 1) : null,
+            'consumedKwh' => round($consumedKwh, 2),
+            'readings' => count($rows),
+            'lastReading' => [
+                'waterTemperature' => $last['water_temperature'] === null ? null : (float) $last['water_temperature'],
+                'available40Degrees' => $last['available40_degrees'] === null ? null : (int) $last['available40_degrees'],
+                'heating' => (bool) $last['heating_state'],
+                'absenceMode' => (bool) $last['absence_mode'],
+                'ts' => $this->timestampLabel(new \DateTimeImmutable((string) $last['ts'])),
+            ],
+        ];
+    }
+
+    /**
+     * Prix des carburants passés (table fuel_stat) : premier et dernier prix de
+     * la période, minimum et maximum par carburant.
+     *
+     * @return array<string, mixed>
+     */
+    private function fuelHistory(\DateTimeImmutable $since): array
+    {
+        $series = [];
+        foreach ($this->connection->fetchAllAssociative(
+            'SELECT ts, type, price FROM fuel_stat WHERE ts >= ? ORDER BY ts',
+            [$since->format('Y-m-d H:i:s')],
+        ) as $row) {
+            $type = $row['type'] === null ? null : (string) $row['type'];
+            if ($type === null || $row['price'] === null) {
+                continue;
+            }
+            $series[$type][] = $row;
+        }
+        if ($series === []) {
+            return ['available' => false, 'reason' => 'aucun relevé sur la période'];
+        }
+
+        $fuels = [];
+        foreach ($series as $type => $samples) {
+            $prices = array_map(static fn (array $row): float => (float) $row['price'], $samples);
+            $first = $samples[0];
+            $last = $samples[count($samples) - 1];
+            $fuels[] = [
+                'fuel' => FuelType::tryFrom((string) $type)?->name ?? (string) $type,
+                'firstPrice' => (float) $first['price'],
+                'firstAt' => $this->timestampLabel(new \DateTimeImmutable((string) $first['ts'])),
+                'lastPrice' => (float) $last['price'],
+                'lastAt' => $this->timestampLabel(new \DateTimeImmutable((string) $last['ts'])),
+                'minPrice' => min($prices),
+                'maxPrice' => max($prices),
+                'readings' => count($samples),
+            ];
+        }
+
+        return ['available' => true, 'fuels' => $fuels];
+    }
+
+    /**
+     * @param array<string, list<float>> $samples valeurs groupées par jour
+     * @return list<array{date: string, min: float, max: float, avg: float}>
+     */
+    private function dailyTemperatureAggregates(array $samples): array
+    {
+        $daily = [];
+        foreach ($samples as $date => $values) {
+            $daily[] = [
+                'date' => $date,
+                'min' => min($values),
+                'max' => max($values),
+                'avg' => round(array_sum($values) / count($values), 1),
+            ];
+        }
+
+        return $daily;
+    }
+
+    /** Jour local (Europe/Paris) d'un horodatage de relevé. */
+    private function dayLabel(\DateTimeInterface $ts): string
+    {
+        return \DateTimeImmutable::createFromInterface($ts)
+            ->setTimezone(new \DateTimeZone('Europe/Paris'))
+            ->format('d/m/Y');
+    }
+
+    /** Date et heure locales (Europe/Paris) d'un horodatage de relevé. */
+    private function timestampLabel(?\DateTimeInterface $ts): ?string
+    {
+        return $ts === null
+            ? null
+            : \DateTimeImmutable::createFromInterface($ts)
+                ->setTimezone(new \DateTimeZone('Europe/Paris'))
+                ->format('d/m/Y H:i');
     }
 
     /**

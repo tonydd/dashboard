@@ -51,7 +51,7 @@ Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de l'une de ces forme
 - {"tool": "nom_outil", "args": {"argument": "valeur"}}
 - {"answer": true, "reason": "…"}
 Règles de décision :
-- "tool" : une donnée réelle de la maison est nécessaire pour répondre avec exactitude (température, solaire, prix, horaires, rappels…), ou la question porte sur un produit/achat (outil "product_search" avec une requête produit précise et autonome). Un seul outil par décision ; une nouvelle décision suivra le résultat.
+- "tool" : une donnée réelle de la maison est nécessaire pour répondre avec exactitude (température, solaire, prix, horaires, rappels…), ou la question porte sur un produit/achat (outil "product_search" avec une requête produit précise et autonome). Pour une évolution, une moyenne, un minimum/maximum, une consommation ou une valeur passée, utilise "measurements_history" (historique des relevés en base) et non l'outil de valeur actuelle. Un seul outil par décision ; une nouvelle décision suivra le résultat.
 - "answer" : la question est conversationnelle, générale, ou les données nécessaires figurent déjà dans les résultats fournis.
 - Ne demande jamais un outil dont le résultat figure déjà : utilise-le directement.
 - Pour créer une règle de notification, l'outil "create_notification_rule" est nécessaire ; propose-le même si la formulation est ambivalente, l'utilisateur confirmera.
@@ -66,6 +66,7 @@ Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds IMPÉR
 - Pour une recherche de produits, présente les produits trouvés (titre, prix, site, lien) sans en inventer ; signale les sites indisponibles et propose un suivi (veille prix, règle de notification).
 - Après la création d'une règle de notification, confirme précisément ce qui a été créé (source, condition, appareils ciblés).
 - Une question générale sans rapport avec la maison se répond directement, sans mentionner les outils.
+- Pour un historique, précise la période couverte et distingue clairement les valeurs passées de la valeur actuelle.
 - Longueur de la réponse : {length_rule}
 PROMPT;
 
@@ -105,13 +106,19 @@ PROMPT;
             if ($tool === null) {
                 break;
             }
-            if (isset($results[$tool])) {
+            // Clé par outil + arguments : un même outil reste appelable avec
+            // d'autres arguments (ex. plusieurs sources d'historique), mais un
+            // appel identique déjà fait ne rapporte rien.
+            $key = $decision['args'] === []
+                ? $tool
+                : $tool.' '.json_encode($decision['args'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (isset($results[$key])) {
                 // Outil déjà consulté : inutile d'insister, on répond.
                 break;
             }
 
             $outcome = $this->tools->execute($tool, $decision['args']);
-            $results[$tool] = $outcome;
+            $results[$key] = $outcome;
             $emit('stage', [
                 'stage' => 'tools',
                 'message' => sprintf('Consultation : %s…', $tool),

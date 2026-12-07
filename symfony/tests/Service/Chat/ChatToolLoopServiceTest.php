@@ -235,6 +235,34 @@ final class ChatToolLoopServiceTest extends TestCase
         $this->assertCount(3, $requests);
     }
 
+    public function testSameToolWithOtherArgumentsRunsAgain(): void
+    {
+        // Deux sources d'historique dans le même tour : la clé de déduplication
+        // porte sur les arguments, le second appel n'est donc pas ignoré.
+        $responses = [
+            $this->chatResponse('{"tool": "measurements_history", "args": {"source": "solar_production"}}'),
+            $this->chatResponse('{"tool": "measurements_history", "args": {"source": "fuel_prices"}}'),
+            $this->chatResponse('{"answer": true}'),
+            $this->streamResponse(['Deux historiques consultés.']),
+        ];
+        $requests = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, &$responses): MockResponse {
+            $requests[] = $options;
+
+            return array_shift($responses);
+        });
+        [, $userMessage, $assistantMessage] = $this->conversation();
+
+        $result = $this->service($http, $this->keyValues(), [$userMessage, $assistantMessage])->runWithEvents($assistantMessage, static function (): void {});
+
+        $this->assertSame('Deux historiques consultés.', $result['content']);
+        // 3 décisions + 1 réponse streamée.
+        $this->assertCount(4, $requests);
+        $finalPrompt = json_encode(json_decode((string) $requests[3]['body'], true)['messages'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('solar_production', $finalPrompt);
+        $this->assertStringContainsString('fuel_prices', $finalPrompt);
+    }
+
     public function testLoopIsBoundedByMaxSteps(): void
     {
         // 4 décisions demandant chacune un outil différent, puis la boucle

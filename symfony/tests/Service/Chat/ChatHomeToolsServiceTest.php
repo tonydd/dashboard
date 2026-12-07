@@ -28,8 +28,36 @@ final class ChatHomeToolsServiceTest extends TestCase
         return $keyValues;
     }
 
-    private function service(KeyValueRepository $keyValues, ?Connection $connection = null, ?MockHttpClient $middlewareHttp = null): ChatHomeToolsService
+    /**
+     * Connexion mockée : chaque requête d'historique reçoit les lignes de sa
+     * table (« FROM table »), les autres requêtes (rappels) restent vides.
+     *
+     * @param array<string, list<array<string, mixed>>> $rowsByTable
+     */
+    private function connection(array $rowsByTable = []): Connection
     {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('isTransactionActive')->willReturn(true);
+        $connection->method('fetchAllAssociative')->willReturnCallback(
+            static function (string $sql) use ($rowsByTable): array {
+                foreach ($rowsByTable as $table => $rows) {
+                    if (str_contains($sql, 'FROM '.$table.' ')) {
+                        return $rows;
+                    }
+                }
+
+                return [];
+            },
+        );
+
+        return $connection;
+    }
+
+    private function service(
+        KeyValueRepository $keyValues,
+        ?Connection $connection = null,
+        ?MockHttpClient $middlewareHttp = null,
+    ): ChatHomeToolsService {
         $connection ??= $this->createMock(Connection::class);
         $connection->method('isTransactionActive')->willReturn(true);
         $transport = new LocalTransportService(new MockHttpClient([]), $keyValues);
@@ -52,6 +80,8 @@ final class ChatHomeToolsServiceTest extends TestCase
         $this->assertArrayHasKey('next_trains', $definitions);
         $this->assertArrayHasKey('waste_collections', $definitions);
         $this->assertArrayHasKey('reminders', $definitions);
+        $this->assertArrayHasKey('measurements_history', $definitions);
+        $this->assertStringContainsString('room_temperature', $definitions['measurements_history']);
         $this->assertArrayHasKey('create_notification_rule', $definitions);
         $this->assertArrayHasKey('product_search', $definitions);
         // La description de création de règle liste les sources mesurables.
@@ -265,5 +295,196 @@ final class ChatHomeToolsServiceTest extends TestCase
         $this->assertTrue($outcome['ok']);
         $this->assertFalse($outcome['data']['available']);
         $this->assertSame('requête vide', $outcome['data']['reason']);
+    }
+
+    public function testMeasurementsHistoryRejectsUnknownSource(): void
+    {
+        $outcome = $this->service($this->keyValues())->execute('measurements_history', ['source' => 'planetes']);
+
+        $this->assertTrue($outcome['ok']);
+        $this->assertFalse($outcome['data']['available']);
+        $this->assertSame('source inconnue', $outcome['data']['reason']);
+        $this->assertContains('solar_production', $outcome['data']['sources']);
+    }
+
+    public function testMeasurementsHistoryWithoutReadingsIsUnavailableNotError(): void
+    {
+        $outcome = $this->service($this->keyValues())->execute('measurements_history', ['source' => 'water_heater']);
+
+        $this->assertTrue($outcome['ok']);
+        $this->assertFalse($outcome['data']['available']);
+        $this->assertSame('aucun relevé sur la période', $outcome['data']['reason']);
+        $this->assertSame('water_heater', $outcome['data']['source']);
+        $this->assertSame(7, $outcome['data']['days']);
+    }
+
+    public function testRoomTemperatureHistoryAggregatesOneRoomAndKeepsDailySeries(): void
+    {
+        $keyValues = $this->keyValues(['Heating' => ['rooms' => [
+            ['entityId' => 'salon', 'name' => 'Salon', 'temperature' => 20.5],
+            ['entityId' => 'chambre', 'name' => 'Chambre', 'temperature' => 18.0],
+        ]]]);
+        $connection = $this->connection(['heating_stat' => [
+            ['entity_id' => 'salon', 'ts' => '2026-11-26 10:00:00', 'temperature' => 19.0, 'energy_kwh' => 10.0, 'hvac_action' => 'heating'],
+            ['entity_id' => 'salon', 'ts' => '2026-11-26 20:00:00', 'temperature' => 21.0, 'energy_kwh' => 11.5, 'hvac_action' => 'idle'],
+            ['entity_id' => 'salon', 'ts' => '2026-11-27 10:00:00', 'temperature' => 20.0, 'energy_kwh' => 11.5, 'hvac_action' => 'idle'],
+            ['entity_id' => 'chambre', 'ts' => '2026-11-27 10:00:00', 'temperature' => 17.5, 'energy_kwh' => null, 'hvac_action' => 'idle'],
+        ]]);
+
+        $outcome = $this->service($keyValues, $connection)
+            ->execute('measurements_history', ['source' => 'room_temperature', 'room' => 'salon']);
+
+        $this->assertTrue($outcome['ok']);
+        $data = $outcome['data'];
+        $this->assertTrue($data['available']);
+        $this->assertSame('room_temperature', $data['source']);
+        $this->assertCount(1, $data['rooms']);
+        $room = $data['rooms'][0];
+        $this->assertSame('Salon', $room['name']);
+        $this->assertSame(19.0, $room['minTemperature']);
+        $this->assertSame(21.0, $room['maxTemperature']);
+        $this->assertSame(20.0, $room['avgTemperature']);
+        $this->assertSame(1.5, $room['consumedKwh']);
+        $this->assertSame(33.3, $room['heatingPercent']);
+        $this->assertCount(2, $room['daily']);
+        $this->assertSame('26/11/2026', $room['daily'][0]['date']);
+        $this->assertSame(20.0, $room['daily'][0]['avg']);
+    }
+
+    public function testRoomTemperatureHistoryOmitsDailySeriesForSeveralRoomsAndReportsUnknownRoom(): void
+    {
+        $keyValues = $this->keyValues(['Heating' => ['rooms' => [
+            ['entityId' => 'salon', 'name' => 'Salon', 'temperature' => 20.5],
+            ['entityId' => 'chambre', 'name' => 'Chambre', 'temperature' => 18.0],
+        ]]]);
+        $connection = $this->connection(['heating_stat' => [
+            ['entity_id' => 'salon', 'ts' => '2026-11-27 10:00:00', 'temperature' => 20.0, 'energy_kwh' => null, 'hvac_action' => 'idle'],
+            ['entity_id' => 'chambre', 'ts' => '2026-11-27 10:00:00', 'temperature' => 17.5, 'energy_kwh' => null, 'hvac_action' => 'idle'],
+        ]]);
+        $service = $this->service($keyValues, $connection);
+
+        $data = $service->execute('measurements_history', ['source' => 'room_temperature'])['data'];
+        $this->assertTrue($data['available']);
+        $this->assertCount(2, $data['rooms']);
+        $this->assertArrayNotHasKey('daily', $data['rooms'][0]);
+
+        $data = $service->execute('measurements_history', ['source' => 'room_temperature', 'room' => 'cave'])['data'];
+        $this->assertFalse($data['available']);
+        $this->assertContains('Salon', $data['knownRooms']);
+    }
+
+    public function testSolarHistoryIntegratesPowerIntoCumulativeKwhPerDay(): void
+    {
+        $connection = $this->connection(['solar_stat' => [
+            ['ts' => '2026-11-27 09:00:00', 'production' => 1000.0],
+            ['ts' => '2026-11-27 09:20:00', 'production' => 2000.0],
+            ['ts' => '2026-11-27 09:40:00', 'production' => 0.0],
+        ]]);
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'solar_production', 'days' => 7])['data'];
+
+        $this->assertTrue($data['available']);
+        // 2 kW pendant les 20 min qui séparent les deux paliers.
+        $this->assertSame(0.67, $data['totalKwh']);
+        $this->assertSame(2000.0, $data['peakWatts']);
+        $this->assertSame([['date' => '27/11/2026', 'kwh' => 0.67]], $data['daily']);
+        $this->assertSame(0.0, $data['lastReading']['productionWatts']);
+    }
+
+    public function testWaterHeaterHistoryReportsTemperaturesAndCumulativeConsumption(): void
+    {
+        $connection = $this->connection(['water_heater_stat' => [
+            ['ts' => '2026-11-26 06:00:00', 'wh' => 1000, 'available40_degrees' => 3, 'heating_state' => 1, 'water_temperature' => 48.0, 'absence_mode' => 0],
+            ['ts' => '2026-11-27 06:00:00', 'wh' => 2500, 'available40_degrees' => 2, 'heating_state' => 0, 'water_temperature' => 62.0, 'absence_mode' => 0],
+            // Compteur remis à zéro : aucune consommation négative.
+            ['ts' => '2026-11-27 12:00:00', 'wh' => 200, 'available40_degrees' => 3, 'heating_state' => 0, 'water_temperature' => 55.5, 'absence_mode' => 1],
+        ]]);
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'water_heater'])['data'];
+
+        $this->assertTrue($data['available']);
+        $this->assertSame(48.0, $data['minWaterTemperature']);
+        $this->assertSame(62.0, $data['maxWaterTemperature']);
+        $this->assertSame(55.2, $data['avgWaterTemperature']);
+        $this->assertSame(1.5, $data['consumedKwh']);
+        $this->assertSame(3, $data['readings']);
+        $this->assertSame(55.5, $data['lastReading']['waterTemperature']);
+        $this->assertSame(3, $data['lastReading']['available40Degrees']);
+        $this->assertTrue($data['lastReading']['absenceMode']);
+    }
+
+    public function testWaterHeaterHistorySeedsConsumptionWithThePreviousReading(): void
+    {
+        // Une fenêtre qui ne contient qu'un relevé garde une consommation juste
+        // grâce au dernier relevé antérieur (compteur cumulatif).
+        $connection = $this->createMock(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturn([
+            ['ts' => '2026-12-07 08:00:00', 'wh' => 2500, 'available40_degrees' => 3, 'heating_state' => 0, 'water_temperature' => 50.0, 'absence_mode' => 0],
+        ]);
+        $connection->method('fetchAssociative')->willReturn(['wh' => 2000]);
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'water_heater'])['data'];
+
+        $this->assertTrue($data['available']);
+        $this->assertSame(0.5, $data['consumedKwh']);
+    }
+
+    public function testSolarHistoryIgnoresCollectorGaps(): void
+    {
+        // Une semaine sans relevé ne doit pas être comptée comme de la production.
+        $connection = $this->connection(['solar_stat' => [
+            ['ts' => '2026-11-20 10:00:00', 'production' => 1500.0],
+            ['ts' => '2026-11-27 10:00:00', 'production' => 1500.0],
+        ]]);
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'solar_production', 'days' => 30])['data'];
+
+        $this->assertTrue($data['available']);
+        $this->assertSame(0.0, $data['totalKwh']);
+        $this->assertSame(1500.0, $data['peakWatts']);
+    }
+
+    public function testFuelHistoryReportsFirstLastAndRangePerFuel(): void
+    {
+        $connection = $this->connection(['fuel_stat' => [
+            ['ts' => '2026-11-26 08:00:00', 'type' => 'B7', 'price' => 1.75],
+            ['ts' => '2026-11-27 08:00:00', 'type' => 'B7', 'price' => 1.68],
+            ['ts' => '2026-11-27 08:00:00', 'type' => 'E10', 'price' => 1.79],
+        ]]);
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'fuel_prices'])['data'];
+
+        $this->assertTrue($data['available']);
+        $this->assertSame('Gazole', $data['fuels'][0]['fuel']);
+        $this->assertSame(1.75, $data['fuels'][0]['firstPrice']);
+        $this->assertSame(1.68, $data['fuels'][0]['lastPrice']);
+        $this->assertSame(1.68, $data['fuels'][0]['minPrice']);
+        $this->assertSame(1.75, $data['fuels'][0]['maxPrice']);
+        $this->assertSame('SP95E10', $data['fuels'][1]['fuel']);
+    }
+
+    public function testMeasurementsHistoryClampsTheWindowToThirtyDays(): void
+    {
+        $since = null;
+        $connection = $this->createMock(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturnCallback(
+            static function (string $sql, array $params = []) use (&$since): array {
+                $since = $params[0] ?? null;
+
+                return [];
+            },
+        );
+
+        $data = $this->service($this->keyValues(), $connection)
+            ->execute('measurements_history', ['source' => 'solar_production', 'days' => 999])['data'];
+
+        $this->assertSame(30, $data['days']);
+        $this->assertIsString($since);
+        $this->assertGreaterThanOrEqual(29, (int) (new \DateTimeImmutable())->diff(new \DateTimeImmutable($since))->format('%a'));
     }
 }

@@ -208,13 +208,19 @@ génération :
   `{"answer": true}`) choisit un outil de `ChatHomeToolsService` — lecture des
   snapshots KeyValue (météo, températures par pièce, chauffe-eau, solaire,
   prévision solaire, carburant, eau, air, trains, poubelles, rappels),
+  **historique des relevés en base** (`measurements_history` : tables
+  `heating_stat`, `solar_stat`, `water_heater_stat`, `fuel_stat`, fenêtre de 1
+  à 30 jours — moyennes, min/max, consommations et séries par jour, là où les
+  outils ci-dessus ne renvoient que la valeur actuelle),
   **recherche de produits** (`product_search` — pipeline shopping,
   voir plus bas) ou **création d'une règle de notification** (seul outil
   d'écriture, validé par
   `NotificationRuleManager::prepare`, cible tous les appareils push actifs).
-  Le résultat est réinjecté dans l'étape suivante, puis la réponse finale est
-  streamée. Tout JSON invalide, réponse vide ou outil inconnu est un repli sûr
-  sur la réponse directe (jamais de blocage) ; indisponibilité/verrou du
+  Le résultat est réinjecté dans l'étape suivante (la déduplication porte sur
+  l'outil **et** ses arguments : un même outil peut être consulté pour
+  plusieurs pièces ou plusieurs sources d'historique), puis la réponse finale
+  est streamée. Tout JSON invalide, réponse vide ou outil inconnu est un repli
+  sûr sur la réponse directe (jamais de blocage) ; indisponibilité/verrou du
   middleware → statut `waiting` comme les autres modes. Les prompts (décision
   d'outils, réponse finale) sont éditables dans l'admin « Chat IA ». Le profil
   `assistant` doit exister côté middleware (défaut : max_tokens 2000,
