@@ -158,6 +158,7 @@ PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_STANDARD = <<<'PROMPT'
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
+- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule, ne fais pas de liste des sources avant la réponse.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
@@ -171,6 +172,7 @@ PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_DEEP = <<<'PROMPT'
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
+- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule, ne fais pas de liste des sources avant la réponse.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
