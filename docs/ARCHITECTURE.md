@@ -205,8 +205,10 @@ génération :
   le modèle (profil `assistant`, JSON strict `{"tool": …, "args": …}` ou
   `{"answer": true}`) choisit un outil de `ChatHomeToolsService` — lecture des
   snapshots KeyValue (météo, températures par pièce, chauffe-eau, solaire,
-  prévision solaire, carburant, eau, air, trains, poubelles, rappels) ou
-  **création d'une règle de notification** (seul outil d'écriture, validé par
+  prévision solaire, carburant, eau, air, trains, poubelles, rappels),
+  **recherche de produits** (`product_search` — pipeline shopping,
+  voir plus bas) ou **création d'une règle de notification** (seul outil
+  d'écriture, validé par
   `NotificationRuleManager::prepare`, cible tous les appareils push actifs).
   Le résultat est réinjecté dans l'étape suivante, puis la réponse finale est
   streamée. Tout JSON invalide, réponse vide ou outil inconnu est un repli sûr
@@ -216,6 +218,23 @@ génération :
   `assistant` doit exister côté middleware (défaut : max_tokens 2000,
   temperature 0.15, reasoning_effort low) — un niveau inconnu du middleware
   est toléré (paramètres par défaut du serveur).
+- **Pipeline shopping** (outil `product_search` du mode Assistant) : trois
+  couches sur le serveur home, combinées par `ChatHomeToolsService` (chaque
+  couche est best effort — un échec est listé dans `siteErrors`, l'outil ne
+  plante jamais) : ① **métamoteur Node + Chromium headless** (conteneur
+  `local-research-shopping` sur `127.0.0.1:8092`, source dans
+  `/opt/local-research-agent/shopping` backupé dans
+  `~/Nextcloud/Logiciels/local-research-agent/shopping/`) : rend les pages
+  avec un vrai navigateur et passe les anti-bots simples — Amazon (prix
+  structurés) et Cdiscount (intermittent : DataDome) ; adaptateurs par site
+  (`adapters.js`), file séquentielle, cache 1 h, cooldown 20 s par site
+  (hygiène anti-ban de l'IP maison). Le middleware l'expose derrière son
+  token via `GET /shopping` (timeout 120 s). ② **catégorie SearXNG
+  `shopping`** : moteur XPath custom `aliexpress` + `geizhals` réactivé
+  (`settings.yml` du conteneur SearXNG, backup `settings.yml.bak-shopping`).
+  ③ **restriction `site:` sur les moteurs généraux** pour Fnac et Darty
+  (titres et liens, sans prix — l'anti-bot direct est infranchissable sans
+  navigateur ; la piste DataDome en mode headed/Xvfb reste ouverte).
 - **Mode Investigation** (niveau `research`) : recherche multi-tours à haute
   fiabilité pour les questions complexes — le mode est **très lent**
   (plusieurs minutes), l'UI l'annonce explicitement et l'ETA de la génération

@@ -31,6 +31,11 @@ donc re-vérifier avant de supposer où tourne un service.
 - **Machine à retirer** : `192.168.1.58` (Nextcloud, jdownloader, imager) —
   ses services basculent sur `192.168.1.59`, puis la machine disparaît.
   Passerelle Wiser : `192.168.1.24`.
+- **Mots de passe sudo** : disponibles dans `~/.vibe/.env` (variables
+  `SERVER_HOME_PWD` pour `.59`, `SERVER_PUBLIC_PWD_QUOTED` pour le serveur
+  public). Ils peuvent être utilisés via `sudo -S` en sous-shell
+  (ex. `source ~/.vibe/.env && echo "$SERVER_HOME_PWD" | sudo -S …`), mais ne
+  doivent jamais être affichés ni commités.
 
 ## Architecture conventions
 

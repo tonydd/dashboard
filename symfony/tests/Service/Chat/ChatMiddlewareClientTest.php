@@ -198,6 +198,78 @@ final class ChatMiddlewareClientTest extends TestCase
         self::assertArrayNotHasKey('language', $seen[2], 'Sans langue explicite, le param est omis.');
     }
 
+    public function testSearchSendsCategoriesParamWhenProvided(): void
+    {
+        $seen = [];
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static function (string $method, string $url, array $options) use (&$seen): MockResponse {
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $qs);
+                $seen[] = $qs;
+
+                return new MockResponse(json_encode(['results' => []]));
+            }),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+
+        $client->search('perceuse', 5, null, 'fr-FR', 'shopping');
+        $client->search('perceuse', 5);
+
+        self::assertSame('shopping', $seen[0]['categories'] ?? null);
+        self::assertArrayNotHasKey('categories', $seen[1], 'Sans catégorie explicite, le param est omis.');
+    }
+
+    public function testShoppingSendsQuerySitesMaxAndReturnsPayload(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+                self::assertSame('GET', $method);
+                self::assertStringStartsWith('http://127.0.0.1:8090/shopping', $url);
+                self::assertStringContainsString('Bearer secret', json_encode($options['headers'] ?? []));
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $qs);
+                self::assertSame('perceuse visseuse', $qs['q']);
+                self::assertSame('amazon.fr,cdiscount.com', $qs['sites']);
+                self::assertSame('6', $qs['max']);
+                self::assertEquals(130, $options['timeout']);
+
+                return new MockResponse(json_encode([
+                    'query' => 'perceuse visseuse',
+                    'results' => [
+                        ['site' => 'amazon.fr', 'title' => 'Perceuse', 'price' => 46.79, 'priceText' => '46,79 €', 'url' => 'https://www.amazon.fr/dp/B1'],
+                    ],
+                    'sites' => [
+                        ['site' => 'amazon.fr', 'ok' => true, 'count' => 1],
+                        ['site' => 'cdiscount.com', 'ok' => false, 'count' => 0, 'error' => 'bloqué'],
+                    ],
+                    'cached' => false,
+                    'tookMs' => 1234,
+                ]));
+            }),
+            'http://127.0.0.1:8090',
+            'secret',
+        );
+
+        $payload = $client->shopping('perceuse visseuse', ['amazon.fr', 'cdiscount.com'], 6);
+        self::assertSame('https://www.amazon.fr/dp/B1', $payload['results'][0]['url']);
+        self::assertTrue($payload['sites'][0]['ok']);
+        self::assertFalse($payload['sites'][1]['ok']);
+    }
+
+    public function testShoppingHttpErrorRaisesException(): void
+    {
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse('{"detail":"boom"}', ['http_code' => 500])),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+        try {
+            $client->shopping('perceuse', ['amazon.fr']);
+            self::fail('Une erreur HTTP doit lever ChatMiddlewareException.');
+        } catch (ChatMiddlewareException $e) {
+            self::assertStringContainsString('HTTP 500', $e->getMessage());
+        }
+    }
+
     public function testSearchWithoutEnginesOmitsParamAndHttpErrorRaises(): void
     {
         $seen = [];

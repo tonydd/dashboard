@@ -16,6 +16,8 @@ les dépendances host de la vraie pile (~/Nextcloud/Logiciels/local-research-age
 Contrats exposés (tous derrière `Authorization: Bearer <MIDDLEWARE_TOKEN>`) :
 - GET  /health                 -> {"status", "llm", "searxng", "busy"}
 - GET  /search                 -> résultats SearXNG en dur
+- GET  /shopping               -> produits en dur (émulation du métamoteur
+                                  Node + Chromium headless du serveur home)
 - POST /extract                -> extraits en dur ({"urls", "max_chars"})
 - POST /v1/chat/completions    -> proxy llama-server, verrou fichier (409),
                                   champ "level" (fast|fast_low|standard|deep|research)
@@ -283,6 +285,43 @@ async def search(request: Request):
         for result in CANNED_SEARCH_RESULTS
     ]
     return {"query": query, "results": results}
+
+
+@app.get("/shopping")
+async def shopping(request: Request):
+    """Métamoteur shopping en dur (émulation : pas de Chromium en local).
+
+    Contrat du vrai service (Node + Chromium headless du serveur home) :
+    {query, results: [{site, title, price, priceText, url}], sites:
+    [{site, ok, count, error?}], cached, tookMs} — cdiscount échoue
+    volontairement pour tester le repli par site côté pipeline.
+    """
+    query = request.query_params.get("q", "")
+    return {
+        "query": query,
+        "results": [
+            {
+                "site": "amazon.fr",
+                "title": "Perceuse-visseuse sans fil 18 V (émulation)",
+                "price": 59.99,
+                "priceText": "59,99 €",
+                "url": "https://www.amazon.fr/dp/STUB0001",
+            },
+            {
+                "site": "amazon.fr",
+                "title": "Perceuse à percussion 750 W (émulation)",
+                "price": 89.9,
+                "priceText": "89,90 €",
+                "url": "https://www.amazon.fr/dp/STUB0002",
+            },
+        ],
+        "sites": [
+            {"site": "amazon.fr", "ok": True, "count": 2},
+            {"site": "cdiscount.com", "ok": False, "count": 0, "error": "bloqué (anti-bot) — émulation"},
+        ],
+        "cached": False,
+        "tookMs": 1200,
+    }
 
 
 @app.post("/extract")

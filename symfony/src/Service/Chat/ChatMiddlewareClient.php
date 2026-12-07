@@ -202,10 +202,12 @@ final readonly class ChatMiddlewareClient
      * @param string|null $engines liste de moteurs SearXNG prioritaires (ex. "wikipedia,reddit"), null = recherche générale
      * @param string|null $language code de langue SearXNG (ex. "fr-FR") transmis tel quel au proxy /search
      *                              pour biaiser les résultats vers cette langue/pays
+     * @param string|null $categories catégorie SearXNG (ex. "shopping" : moteurs produits du serveur),
+     *                                 null = catégorie par défaut (recherche générale)
      * @return array<int, array<string, mixed>> entrées du champ "results" de SearXNG
      * @throws ChatMiddlewareException sur erreur HTTP ou réponse invalide
      */
-    public function search(string $query, int $maxResults = 10, ?string $engines = null, ?string $language = null): array
+    public function search(string $query, int $maxResults = 10, ?string $engines = null, ?string $language = null, ?string $categories = null): array
     {
         $url = rtrim($this->researchMiddlewareUrl, '/').'/search';
         $queryParams = ['q' => $query, 'format' => 'json'];
@@ -214,6 +216,9 @@ final readonly class ChatMiddlewareClient
         }
         if ($language !== null && $language !== '') {
             $queryParams['language'] = $language;
+        }
+        if ($categories !== null && $categories !== '') {
+            $queryParams['categories'] = $categories;
         }
         try {
             $response = $this->httpClient->request('GET', $url, [
@@ -237,6 +242,50 @@ final readonly class ChatMiddlewareClient
         $results = $data['results'] ?? [];
 
         return is_array($results) ? array_slice($results, 0, $maxResults) : [];
+    }
+
+    /**
+     * Recherche produits via le métamoteur shopping du middleware (GET /shopping,
+     * proxy du service Node + Chromium headless du serveur home). Timeout large :
+     * le rendu séquentiel de plusieurs sites peut prendre plusieurs dizaines de
+     * secondes ; un site bloqué (anti-bot) est renvoyé en échec dans "sites"
+     * sans faire échouer la requête.
+     *
+     * @param array<int, string> $sites sites à interroger (ex. ["amazon.fr", "cdiscount.com"])
+     * @return array{query: string, results: array<int, array<string, mixed>>, sites: array<int, array<string, mixed>>, cached: bool, tookMs: int}
+     * @throws ChatMiddlewareException sur erreur HTTP ou réponse invalide
+     */
+    public function shopping(string $query, array $sites, int $max = 8): array
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/shopping';
+        try {
+            $response = $this->httpClient->request('GET', $url, [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'query' => [
+                    'q' => $query,
+                    'sites' => implode(',', $sites),
+                    'max' => $max,
+                ],
+                'timeout' => 130,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status >= 400) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'La recherche shopping a échoué (HTTP '.$status.').');
+            }
+            $data = $response->toArray();
+        } catch (ChatMiddlewareException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse invalide du métamoteur shopping.', $e);
+        }
+        $results = $data['results'] ?? [];
+        $data['results'] = is_array($results) ? $results : [];
+        $siteStatuses = $data['sites'] ?? [];
+        $data['sites'] = is_array($siteStatuses) ? $siteStatuses : [];
+
+        return $data;
     }
 
     /**

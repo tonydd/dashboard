@@ -57,7 +57,7 @@ final class ChatToolLoopServiceTest extends TestCase
         $waste = new WasteCollectionService($keyValues, new NullLogger());
         $sources = new NotificationSources($keyValues, $transport, $waste);
 
-        return new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection);
+        return new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'));
     }
 
     private function contextBuilder(ChatMessageRepository $messagesRepo): ChatContextBuilder

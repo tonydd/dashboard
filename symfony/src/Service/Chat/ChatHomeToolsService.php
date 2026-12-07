@@ -3,6 +3,7 @@
 namespace App\Service\Chat;
 
 use App\Enum\KeyValueKey;
+use App\Exception\ChatMiddlewareException;
 use App\Repository\KeyValueRepository;
 use App\Service\LocalTransportService;
 use App\Service\NotificationRuleManager;
@@ -12,8 +13,9 @@ use Doctrine\DBAL\Connection;
 
 /**
  * Outils du mode Assistant du Minichat : lecture des données réelles de la
- * maison (snapshots KeyValue + services de collecte) et création de règles de
- * notification (seul outil d'écriture, cible tous les appareils actifs).
+ * maison (snapshots KeyValue + services de collecte), recherche de produits
+ * (métamoteur shopping + SearXNG) et création de règles de notification
+ * (seul outil d'écriture, cible tous les appareils actifs).
  *
  * Les outils retournent une charge utile compacte (JSON) consommable par le
  * LLM dans ChatToolLoopService : chaque exécution renvoie
@@ -22,6 +24,28 @@ use Doctrine\DBAL\Connection;
  */
 final readonly class ChatHomeToolsService
 {
+    /**
+     * Sites du métamoteur shopping du middleware (service Node + Chromium
+     * headless du serveur home, cf. docs/ARCHITECTURE.md) : prix structurés.
+     */
+    private const SHOPPING_METASEARCH_SITES = ['amazon.fr', 'cdiscount.com'];
+
+    /**
+     * Sites couverts par la couche SearXNG (catégorie « shopping » : moteurs
+     * XPath produits) — prix parfois présents dans l'extrait du résultat.
+     */
+    private const SHOPPING_CATEGORY = 'shopping';
+
+    /**
+     * Sites restants de la liste supportée, couverts par une restriction
+     * `site:` sur les moteurs généraux : titres et liens, sans prix structuré
+     * (anti-bot direct infranchissable — cf. plan shopping).
+     */
+    private const SHOPPING_FALLBACK_SITES = ['fnac.com', 'darty.com'];
+
+    /** Résultats SearXNG max par requête pour les couches catégorie/site:. */
+    private const SHOPPING_MAX_PER_QUERY = 4;
+
     public function __construct(
         private KeyValueRepository $keyValues,
         private LocalTransportService $transport,
@@ -29,6 +53,7 @@ final readonly class ChatHomeToolsService
         private NotificationSources $notificationSources,
         private NotificationRuleManager $ruleManager,
         private Connection $connection,
+        private ChatMiddlewareClient $middleware,
     ) {
     }
 
@@ -52,6 +77,7 @@ final readonly class ChatHomeToolsService
             'next_trains' => 'Prochains départs de train : heure, destination, retard ou suppression éventuelle. Aucun argument.',
             'waste_collections' => 'Prochaines dates de collecte des poubelles (ménagères, recyclage). Aucun argument.',
             'reminders' => 'Rappels actifs : titre, message et prochaine échéance. Aucun argument.',
+            'product_search' => 'Recherche de produits sur des sites e-commerce (Amazon, Cdiscount, AliExpress, Fnac, Darty) : titres, prix quand disponibles, liens boutiques. Argument obligatoire "query" (recherche produit précise et autonome, compréhensible seule). Utile pour comparer des prix ou trouver où acheter un article.',
             'create_notification_rule' => 'Crée une règle de notification push déclenchée par une donnée de la maison (envoyée à tous les appareils actifs). Arguments obligatoires : "name" (nom court), "title", "message" (texte de la notification), "source", "operator" (lt/lte/eq/gte/gt), "threshold" (nombre). Argument optionnel "parameter" (si la source l\'exige), "repeat_interval_seconds" (répétition en secondes, 60 minimum). Sources valides : '.$this->ruleSourcesDescription(),
         ];
     }
@@ -77,6 +103,7 @@ final readonly class ChatHomeToolsService
                 'next_trains' => $this->nextTrains(),
                 'waste_collections' => $this->wasteCollections(),
                 'reminders' => $this->reminders(),
+                'product_search' => $this->productSearch(is_string($args['query'] ?? null) ? trim($args['query']) : ''),
                 'create_notification_rule' => $this->createNotificationRule($args),
                 default => null,
             };
@@ -309,6 +336,116 @@ final readonly class ChatHomeToolsService
         }
 
         return ['available' => $list !== [], 'reminders' => $list];
+    }
+
+    /**
+     * Recherche de produits : combine trois couches du serveur home (cf.
+     * docs/ARCHITECTURE.md § pipeline shopping) — métamoteur Node/Chromium
+     * (prix structurés), catégorie SearXNG « shopping » (AliExpress, Geizhals)
+     * et restriction `site:` sur moteurs généraux (Fnac, Darty). Chaque couche
+     * est best effort : une couche indisponible est listée dans "siteErrors"
+     * sans faire échouer l'outil.
+     *
+     * @return array<string, mixed>
+     */
+    private function productSearch(string $query): array
+    {
+        if ($query === '') {
+            return ['available' => false, 'reason' => 'requête vide'];
+        }
+        $products = [];
+        $seenUrls = [];
+        $siteErrors = [];
+        $collect = function (array $product) use (&$products, &$seenUrls): void {
+            $url = (string) ($product['url'] ?? '');
+            if ($url === '' || mb_strlen($url) < 15 || isset($seenUrls[$url])) {
+                return;
+            }
+            $seenUrls[$url] = true;
+            $products[] = $product;
+        };
+
+        // 1. Métamoteur shopping (Node + Chromium headless) : prix structurés.
+        try {
+            $shopping = $this->middleware->shopping($query, self::SHOPPING_METASEARCH_SITES, 6);
+            foreach ($shopping['results'] as $result) {
+                if (!is_array($result)) {
+                    continue;
+                }
+                $collect([
+                    'site' => (string) ($result['site'] ?? ''),
+                    'title' => mb_substr((string) ($result['title'] ?? ''), 0, 120),
+                    'price' => $result['priceText'] ?? ($result['price'] ?? null),
+                    'url' => (string) ($result['url'] ?? ''),
+                ]);
+            }
+            foreach ($shopping['sites'] as $site) {
+                if (is_array($site) && ($site['ok'] ?? false) === false) {
+                    $siteErrors[] = ($site['site'] ?? '?').' indisponible';
+                }
+            }
+        } catch (ChatMiddlewareException) {
+            $siteErrors[] = 'métamoteur shopping indisponible';
+        }
+
+        // 2. Catégorie « shopping » SearXNG (AliExpress, Geizhals).
+        try {
+            foreach ($this->middleware->search($query, self::SHOPPING_MAX_PER_QUERY, null, 'fr-FR', self::SHOPPING_CATEGORY) as $result) {
+                if (!is_array($result) || !is_string($result['url'] ?? null)) {
+                    continue;
+                }
+                $collect([
+                    'site' => parse_url($result['url'], PHP_URL_HOST) ?: '',
+                    'title' => mb_substr((string) ($result['title'] ?? ''), 0, 120),
+                    'price' => $this->priceFromSnippet((string) ($result['content'] ?? '')),
+                    'url' => $result['url'],
+                ]);
+            }
+        } catch (ChatMiddlewareException) {
+            $siteErrors[] = 'catégorie shopping SearXNG indisponible';
+        }
+
+        // 3. Restriction `site:` sur moteurs généraux : titres et liens.
+        foreach (self::SHOPPING_FALLBACK_SITES as $domain) {
+            try {
+                foreach ($this->middleware->search($query.' site:'.$domain, self::SHOPPING_MAX_PER_QUERY, null, 'fr-FR') as $result) {
+                    if (!is_array($result) || !is_string($result['url'] ?? null)) {
+                        continue;
+                    }
+                    $collect([
+                        'site' => $domain,
+                        'title' => mb_substr((string) ($result['title'] ?? ''), 0, 120),
+                        'price' => $this->priceFromSnippet((string) ($result['content'] ?? '')),
+                        'url' => $result['url'],
+                    ]);
+                }
+            } catch (ChatMiddlewareException) {
+                $siteErrors[] = $domain.' indisponible';
+            }
+        }
+
+        if ($products === []) {
+            return [
+                'available' => false,
+                'reason' => 'aucun produit trouvé',
+                'siteErrors' => $siteErrors !== [] ? $siteErrors : null,
+            ];
+        }
+
+        // Produits avec prix d'abord (comparaison utile), puis les autres.
+        usort($products, static fn (array $a, array $b): int => ($b['price'] !== null ? 1 : 0) <=> ($a['price'] !== null ? 1 : 0));
+
+        return [
+            'available' => true,
+            'products' => array_slice($products, 0, 14),
+            'siteErrors' => $siteErrors !== [] ? $siteErrors : null,
+        ];
+    }
+
+    /** Extrait un prix texte (ex. « 42,45€ ») d'un extrait de résultat SearXNG. */
+    private function priceFromSnippet(string $snippet): ?string
+    {
+        return preg_match('/(\d{1,3}(?:[ \s]?\d{3})*,\d{2}\s?€)/u', $snippet, $m) === 1 ? $m[1] : null;
     }
 
     /**

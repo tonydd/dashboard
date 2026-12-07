@@ -5,6 +5,7 @@ namespace App\Tests\Service\Chat;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatHomeToolsService;
+use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\LocalTransportService;
 use App\Service\NotificationRuleManager;
 use App\Service\NotificationSources;
@@ -13,6 +14,7 @@ use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class ChatHomeToolsServiceTest extends TestCase
 {
@@ -26,15 +28,16 @@ final class ChatHomeToolsServiceTest extends TestCase
         return $keyValues;
     }
 
-    private function service(KeyValueRepository $keyValues, ?Connection $connection = null): ChatHomeToolsService
+    private function service(KeyValueRepository $keyValues, ?Connection $connection = null, ?MockHttpClient $middlewareHttp = null): ChatHomeToolsService
     {
         $connection ??= $this->createMock(Connection::class);
         $connection->method('isTransactionActive')->willReturn(true);
         $transport = new LocalTransportService(new MockHttpClient([]), $keyValues);
         $waste = new WasteCollectionService($keyValues, new NullLogger());
         $sources = new NotificationSources($keyValues, $transport, $waste);
+        $middleware = new ChatMiddlewareClient($middlewareHttp ?? new MockHttpClient([]), 'http://127.0.0.1:8090', 'token');
 
-        return new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection);
+        return new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, $middleware);
     }
 
     public function testDefinitionsExposeEveryToolIncludingRuleCreation(): void
@@ -50,6 +53,7 @@ final class ChatHomeToolsServiceTest extends TestCase
         $this->assertArrayHasKey('waste_collections', $definitions);
         $this->assertArrayHasKey('reminders', $definitions);
         $this->assertArrayHasKey('create_notification_rule', $definitions);
+        $this->assertArrayHasKey('product_search', $definitions);
         // La description de création de règle liste les sources mesurables.
         $this->assertStringContainsString('fuel', $definitions['create_notification_rule']);
         $this->assertStringContainsString('parameter requis parmi', $definitions['create_notification_rule']);
@@ -188,5 +192,78 @@ final class ChatHomeToolsServiceTest extends TestCase
 
         $this->assertTrue($outcome['ok']);
         $this->assertFalse($outcome['data']['available']);
+    }
+
+    /**
+     * product_search : les quatre appels middleware (métamoteur shopping,
+     * catégorie SearXNG, site:fnac.com, site:darty.com) sont mockés ; les
+     * produits sont fusionnés, dédupliqués par URL, ceux avec prix en tête.
+     */
+    public function testProductSearchCombinesLayersSortsPricesFirstAndReportsSiteErrors(): void
+    {
+        $requests = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests): MockResponse {
+            $requests[] = $url;
+            if (str_contains($url, '/shopping?')) {
+                return new MockResponse(json_encode([
+                    'query' => 'perceuse',
+                    'results' => [
+                        ['site' => 'amazon.fr', 'title' => 'Perceuse Bosch', 'price' => 84.9, 'priceText' => '84,90 €', 'url' => 'https://www.amazon.fr/dp/B1'],
+                        ['site' => 'amazon.fr', 'title' => 'Doublon', 'price' => 84.9, 'priceText' => '84,90 €', 'url' => 'https://www.amazon.fr/dp/B1'],
+                    ],
+                    'sites' => [
+                        ['site' => 'amazon.fr', 'ok' => true, 'count' => 2],
+                        ['site' => 'cdiscount.com', 'ok' => false, 'count' => 0, 'error' => 'anti-bot'],
+                    ],
+                ]));
+            }
+            if (str_contains($url, 'categories=shopping')) {
+                return new MockResponse(json_encode(['results' => [
+                    ['title' => 'Perceuse AliExpress', 'url' => 'https://fr.aliexpress.com/item/1.html', 'content' => '42,45€42,45€'],
+                ]]));
+            }
+            if (str_contains($url, 'site%3Afnac.com') || str_contains($url, 'site:fnac.com')) {
+                return new MockResponse(json_encode(['results' => [
+                    ['title' => 'Perceuse Fnac', 'url' => 'https://www.fnac.com/p1', 'content' => 'Sans prix structuré'],
+                ]]));
+            }
+
+            return new MockResponse(json_encode(['results' => [
+                ['title' => 'Perceuse Darty', 'url' => 'https://www.darty.com/p1', 'content' => 'Extrait'],
+            ]]));
+        });
+
+        $outcome = $this->service($this->keyValues(), middlewareHttp: $http)->execute('product_search', ['query' => 'perceuse']);
+
+        $this->assertTrue($outcome['ok']);
+        $this->assertTrue($outcome['data']['available']);
+        $urls = array_column($outcome['data']['products'], 'url');
+        $this->assertSame(['https://www.amazon.fr/dp/B1', 'https://fr.aliexpress.com/item/1.html', 'https://www.fnac.com/p1', 'https://www.darty.com/p1'], $urls, 'Produits avec prix d\'abord, doublon dédupliqué.');
+        $this->assertSame('84,90 €', $outcome['data']['products'][0]['price']);
+        $this->assertStringContainsString('42,45', $outcome['data']['products'][1]['price']);
+        $this->assertNull($outcome['data']['products'][2]['price']);
+        $this->assertContains('cdiscount.com indisponible', $outcome['data']['siteErrors']);
+        // Quatre couches interrogées : métamoteur, catégorie shopping, fnac, darty.
+        $this->assertCount(4, $requests);
+    }
+
+    public function testProductSearchAllLayersDownReportsUnavailable(): void
+    {
+        $http = new MockHttpClient(static fn (): MockResponse => new MockResponse('{"detail":"boom"}', ['http_code' => 500]));
+
+        $outcome = $this->service($this->keyValues(), middlewareHttp: $http)->execute('product_search', ['query' => 'perceuse']);
+
+        $this->assertTrue($outcome['ok'], 'L\'outil ne doit jamais échouer : indisponibilité ≠ erreur.');
+        $this->assertFalse($outcome['data']['available']);
+        $this->assertNotEmpty($outcome['data']['siteErrors']);
+    }
+
+    public function testProductSearchEmptyQueryIsUnavailableNotError(): void
+    {
+        $outcome = $this->service($this->keyValues())->execute('product_search', ['query' => '  ']);
+
+        $this->assertTrue($outcome['ok']);
+        $this->assertFalse($outcome['data']['available']);
+        $this->assertSame('requête vide', $outcome['data']['reason']);
     }
 }

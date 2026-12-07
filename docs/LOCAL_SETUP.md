@@ -221,8 +221,8 @@ consommateurs manuels de la section précédente tant que la stack tourne) :
 - `middleware` : émulation locale du research-middleware
   (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
   (Bearer token, `level` fast/fast_low/standard/deep/research/assistant, verrou 409,
-  `/health`, `/admin/config`). La génération est réelle ; la recherche web et
-  l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
+  `/health`, `/admin/config`, `/shopping`). La génération est réelle ; la recherche web
+  et l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
   local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le
   débogage — le décaler si le tunnel SSH vers `.59` est actif.
 
