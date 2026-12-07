@@ -145,6 +145,12 @@ services:
         arguments:
             $redis: '@app.valkey'
 
+    App\Service\Chat\ChatEventBus: '@App\Service\Chat\ValkeyChatEventBus'
+
+    App\Service\Chat\ValkeyChatEventBus:
+        arguments:
+            $redis: '@app.valkey'
+
     app.valkey:
         class: Redis
         factory: ['Symfony\Component\Cache\Adapter\RedisAdapter', 'createConnection']
@@ -159,6 +165,15 @@ services:
 # lifetimes so the functional tests complete after a single event.
 when@test:
     services:
+        # Pas de Valkey en CI : le bus d'événements chat est en mémoire.
+        App\Service\Chat\ChatEventBus: '@App\Service\Chat\InMemoryChatEventBus'
+        # Le relais SSE boucle en test : les timings sont réduits à rien.
+        App\Service\Chat\ChatStreamRelay:
+            autowire: true
+            arguments:
+                $pollSeconds: 0
+                $heartbeatSeconds: 1
+                $stateCheckSeconds: 0
         App\Service\SolarStream:
             autowire: true
             arguments:

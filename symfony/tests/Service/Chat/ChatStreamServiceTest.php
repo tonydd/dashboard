@@ -103,7 +103,7 @@ final class ChatStreamServiceTest extends KernelTestCase
         }
     }
 
-    public function testGenerateEmitsErrorEventWhenMiddlewareIsUnavailable(): void
+    public function testGenerateWaitsWhenMiddlewareIsUnavailable(): void
     {
         self::bootKernel();
         $em = self::getContainer()->get(EntityManagerInterface::class);
@@ -117,9 +117,9 @@ final class ChatStreamServiceTest extends KernelTestCase
         });
         self::getContainer()->set(HttpClientInterface::class, $http);
 
-        $user = $this->createUser($em, 'stream-err-');
+        $user = $this->createUser($em, 'stream-wait-');
         try {
-            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream err');
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream wait');
             $userMessage = (new ChatMessage())
                 ->setConversation($conversation)
                 ->setRole(ChatMessageRole::User)
@@ -141,17 +141,64 @@ final class ChatStreamServiceTest extends KernelTestCase
             $emit = static function (string $event, array $payload) use (&$events): void {
                 $events[] = [$event, $payload];
             };
-            $service->generate($assistant, $emit);
+            $status = $service->generate($assistant, $emit, true);
 
+            self::assertSame(ChatMessageStatus::Waiting, $status);
             $last = end($events);
-            self::assertSame('error', $last[0]);
-            self::assertStringContainsString('indisponible', $last[1]['message']);
+            self::assertSame('waiting', $last[0]);
+            self::assertSame(ChatStreamService::WAITING_MESSAGE, $last[1]['message']);
             self::assertSame($assistant->getId(), $last[1]['messageId']);
 
             $em->clear();
             $stored = $em->find(ChatMessage::class, $assistant->getId());
+            self::assertSame(ChatMessageStatus::Waiting, $stored->getStatus());
+            self::assertSame(ChatStreamService::WAITING_MESSAGE, $stored->getError());
+            // Pas de fin : la génération sera relancée automatiquement.
+            self::assertNull($stored->getFinishedAt());
+        } finally {
+            $this->removeUser($em, $user);
+        }
+    }
+
+    public function testGenerateFailsDefinitivelyWhenRetryBudgetIsExhausted(): void
+    {
+        self::bootKernel();
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+
+        $http = new MockHttpClient(static function (string $method, string $url): MockResponse {
+            return new MockResponse('{"detail":"indisponible"}', ['http_code' => 503]);
+        });
+        self::getContainer()->set(HttpClientInterface::class, $http);
+
+        $user = $this->createUser($em, 'stream-budget-');
+        try {
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream budget');
+            $assistant = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setMode('local')
+                ->setStatus(ChatMessageStatus::Pending);
+            $em->persist($conversation);
+            $em->persist($assistant);
+            $em->flush();
+
+            $service = self::getContainer()->get(ChatStreamService::class);
+            $events = [];
+            $emit = static function (string $event, array $payload) use (&$events): void {
+                $events[] = [$event, $payload];
+            };
+            $status = $service->generate($assistant, $emit, false);
+
+            self::assertSame(ChatMessageStatus::Error, $status);
+            $last = end($events);
+            self::assertSame('error', $last[0]);
+            self::assertStringContainsString('plusieurs tentatives', $last[1]['message']);
+
+            $em->clear();
+            $stored = $em->find(ChatMessage::class, $assistant->getId());
             self::assertSame(ChatMessageStatus::Error, $stored->getStatus());
-            self::assertNotNull($stored->getError());
+            self::assertNotNull($stored->getFinishedAt());
         } finally {
             $this->removeUser($em, $user);
         }

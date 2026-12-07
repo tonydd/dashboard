@@ -53,6 +53,21 @@ if (chatPage) {
   let similarTimer = null;
   let similarSeq = 0;
 
+  /**
+   * Identité push locale (dashboard.push.identity, partagée avec la page
+   * notifications) pour signaler au serveur quel appareil envoie la
+   * requête : il recevra la notification de fin de génération. Null si
+   * l'appareil n'est pas identifié.
+   */
+  function pushInstallation() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('dashboard.push.identity') || 'null');
+      return parsed && /^[a-f0-9]{64}$/.test(parsed.installation) ? parsed.installation : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function api(url, method = 'GET', body = null) {
     const headers = {};
     if (method !== 'GET') {
@@ -702,13 +717,16 @@ if (chatPage) {
 
     let response;
     try {
+      const headers = {
+        'X-CSRF-Token': session.csrfToken,
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+      };
+      const installation = pushInstallation();
+      if (installation) headers['X-Push-Installation'] = installation;
       response = await fetch(`/api/chat/conversations/${activeId}/messages/stream`, {
         method: 'POST',
-        headers: {
-          'X-CSRF-Token': session.csrfToken,
-          'Content-Type': 'application/json',
-          'Accept': 'text/event-stream',
-        },
+        headers,
         credentials: 'same-origin',
         cache: 'no-store',
         body: JSON.stringify(payload),
@@ -748,6 +766,10 @@ if (chatPage) {
           if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
           liveStream.etaSeconds = frame.data.eta_seconds ?? null;
           if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+          renderActive();
+        } else if (frame.event === 'waiting') {
+          liveStream.stageMessage = frame.data.message || 'Modèle indisponible, requête en attente…';
+          liveStream.progress = 2;
           renderActive();
         } else if (frame.event === 'done') {
           liveStream = null;
@@ -789,9 +811,12 @@ if (chatPage) {
       if (!sessionResponse.ok) throw new Error('Session indisponible.');
       const session = await sessionResponse.json();
       if (!session.authenticated) throw new Error('Reconnectez-vous pour utiliser le chat.');
+      const retryHeaders = { 'X-CSRF-Token': session.csrfToken, 'Accept': 'text/event-stream' };
+      const installation = pushInstallation();
+      if (installation) retryHeaders['X-Push-Installation'] = installation;
       const response = await fetch(`/api/chat/conversations/${activeId}/messages/${messageId}/retry`, {
         method: 'POST',
-        headers: { 'X-CSRF-Token': session.csrfToken, 'Accept': 'text/event-stream' },
+        headers: retryHeaders,
         credentials: 'same-origin',
         cache: 'no-store',
         signal: controller.signal,
@@ -812,6 +837,10 @@ if (chatPage) {
           liveStream.etaSeconds = frame.data.eta_seconds ?? null;
           if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
           renderActive();
+        } else if (frame.event === 'waiting') {
+          liveStream.stageMessage = frame.data.message || 'Modèle indisponible, requête en attente…';
+          liveStream.progress = 2;
+          renderActive();
         } else if (frame.event === 'done') {
           liveStream = null;
           await selectConversation(activeId);
@@ -820,11 +849,11 @@ if (chatPage) {
       });
     } catch (error) {
       liveStream = null;
-      // Recharge l'état réel du message (erreur serveur ou « Connexion
-      // interrompue » après un Stop).
+      // Recharge l'état réel du message : après un Stop le message reste en
+      // cours côté serveur (génération asynchrone), le polling prend le relais.
       if (activeId !== null) await selectConversation(activeId).catch(() => {});
       if (error && error.name === 'AbortError') {
-        setStatus('Génération arrêtée.');
+        setStatus('Génération détachée : elle continue en arrière-plan.');
       } else {
         setStatus(error.message);
       }
@@ -838,9 +867,9 @@ if (chatPage) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    // Génération en cours : le bouton Envoyer est devenu Stop → on interrompt
-    // le flux SSE ; le serveur détecte la déconnexion au prochain événement et
-    // marque le message en erreur (verrou « une génération à la fois » libéré).
+    // Génération en cours : le bouton Envoyer est devenu Stop → on détache le
+    // flux SSE. La génération est asynchrone (worker Messenger) : elle
+    // continue en arrière-plan, le polling suit la progression.
     if (sending) {
       if (activeAbort !== null) activeAbort.abort();
       return;
@@ -872,7 +901,7 @@ if (chatPage) {
       if (globalThis.localStorage) localStorage.setItem(MODE_STORAGE_KEY, selection);
     } catch (error) {
       if (error && error.name === 'AbortError') {
-        setStatus('Génération arrêtée.');
+        setStatus('Génération détachée : elle continue en arrière-plan.');
       } else {
         setStatus(error.message);
       }

@@ -6,7 +6,6 @@ use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
 use App\Enum\ChatMessageStatus;
-use App\Exception\ChatClientDisconnectedException;
 use App\Exception\ChatMiddlewareException;
 use App\Exception\MistralApiException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -18,19 +17,23 @@ use Doctrine\ORM\EntityManagerInterface;
  *   - ('created', ['messageId' => int])
  *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
+ *   - ('waiting', ['messageId' => int, 'message' => string])
  *   - ('done', ['messageId' => int, 'status' => 'done', 'content' => string, 'sources' => array])
  *   - ('error', ['messageId' => int, 'message' => string])
  *
- * Unique implémentation de la génération : l'endpoint SSE du ChatController
- * passe son émetteur, et le transport Messenger (GenerateChatReplyHandler)
- * un émetteur no-op. Persiste le message en done (contenu + sources) ou
- * error à la fin. Si le client se déconnecte (émetteur SSE), la génération
- * est arrêtée et le message marqué en erreur (sinon il bloquerait
- * indéfiniment le verrou « une génération à la fois »).
+ * Unique implémentation de la génération, appelée dans le worker Messenger
+ * (GenerateChatReplyHandler) : l'émetteur publie sur le ChatEventBus, que le
+ * navigateur écoute ou non — la génération ne dépend plus de la connexion.
+ *
+ * Si le modèle local est indisponible (middleware injoignable ou déjà en
+ * génération) et que $canRetry est vrai, le message passe en Waiting : le
+ * handler le redispatche avec délai pour une nouvelle tentative automatique.
  */
 final readonly class ChatStreamService
 {
     private const PRO_MAX_TOKENS = 4000;
+
+    public const WAITING_MESSAGE = 'Modèle indisponible, requête en attente, traitement automatique';
 
     public function __construct(
         private EntityManagerInterface $em,
@@ -42,10 +45,12 @@ final readonly class ChatStreamService
     }
 
     /**
-     * @param callable(string, array<string, mixed>): void $emit émetteur SSE (lève
-     *        ChatClientDisconnectedException si le navigateur est parti)
+     * @param callable(string, array<string, mixed>): void $emit émetteur d'événements
+     * @param bool $canRetry vrai s'il reste un budget de tentatives (attente
+     *        possible si le modèle local est indisponible)
+     * @return ChatMessageStatus statut final du message (Done, Waiting ou Error)
      */
-    public function generate(ChatMessage $assistantMessage, callable $emit): void
+    public function generate(ChatMessage $assistantMessage, callable $emit, bool $canRetry = true): ChatMessageStatus
     {
         $assistantMessage->setStatus(ChatMessageStatus::Running);
         $assistantMessage->setStartedAt(new \DateTimeImmutable());
@@ -66,6 +71,7 @@ final readonly class ChatStreamService
             }
             $assistantMessage->setContent($content);
             $assistantMessage->setStatus(ChatMessageStatus::Done);
+            $assistantMessage->setError(null);
             $this->em->flush();
             $emit('done', [
                 'messageId' => $assistantMessage->getId(),
@@ -73,25 +79,48 @@ final readonly class ChatStreamService
                 'content' => $content,
                 'sources' => $assistantMessage->getSources() ?? [],
             ]);
-        } catch (ChatClientDisconnectedException) {
-            $assistantMessage->setStatus(ChatMessageStatus::Error);
-            $assistantMessage->setError('Connexion interrompue : la génération a été arrêtée.');
-            $this->em->flush();
-            // Pas d'event 'error' : le client est déjà parti.
-        } catch (ChatMiddlewareException | MistralApiException $e) {
-            $assistantMessage->setStatus(ChatMessageStatus::Error);
-            $assistantMessage->setError($e->getMessage());
-            $this->em->flush();
-            $emit('error', ['messageId' => $assistantMessage->getId(), 'message' => $e->getMessage()]);
+
+            return ChatMessageStatus::Done;
+        } catch (ChatMiddlewareException $e) {
+            if ($canRetry && in_array($e->reason, [ChatMiddlewareException::REASON_BUSY, ChatMiddlewareException::REASON_UNAVAILABLE], true)) {
+                $assistantMessage->setStatus(ChatMessageStatus::Waiting);
+                $assistantMessage->setError(self::WAITING_MESSAGE);
+                $this->em->flush();
+                $emit('waiting', ['messageId' => $assistantMessage->getId(), 'message' => self::WAITING_MESSAGE]);
+
+                return ChatMessageStatus::Waiting;
+            }
+            $error = $canRetry
+                ? $e->getMessage()
+                : 'Modèle local indisponible après plusieurs tentatives, la requête a été abandonnée.';
+            $this->fail($assistantMessage, $emit, $error);
+
+            return ChatMessageStatus::Error;
+        } catch (MistralApiException $e) {
+            $this->fail($assistantMessage, $emit, $e->getMessage());
+
+            return ChatMessageStatus::Error;
         } catch (\Throwable) {
-            $assistantMessage->setStatus(ChatMessageStatus::Error);
-            $assistantMessage->setError('Erreur interne lors de la génération.');
-            $this->em->flush();
-            $emit('error', ['messageId' => $assistantMessage->getId(), 'message' => 'Erreur interne lors de la génération.']);
+            $this->fail($assistantMessage, $emit, 'Erreur interne lors de la génération.');
+
+            return ChatMessageStatus::Error;
         } finally {
-            $assistantMessage->setFinishedAt(new \DateTimeImmutable());
-            $this->em->flush();
+            if ($assistantMessage->getStatus() !== ChatMessageStatus::Waiting) {
+                $assistantMessage->setFinishedAt(new \DateTimeImmutable());
+                $this->em->flush();
+            }
         }
+    }
+
+    /**
+     * @param callable(string, array<string, mixed>): void $emit
+     */
+    private function fail(ChatMessage $assistantMessage, callable $emit, string $error): void
+    {
+        $assistantMessage->setStatus(ChatMessageStatus::Error);
+        $assistantMessage->setError($error);
+        $this->em->flush();
+        $emit('error', ['messageId' => $assistantMessage->getId(), 'message' => $error]);
     }
 
     /**

@@ -61,6 +61,13 @@ donc re-vérifier avant de supposer où tourne un service.
   once, then `docker compose -f compose.yml -f compose.llm.yml up -d` (adds a
   llama.cpp LFM3-1.7B container, a middleware emulation and the
   messenger/scheduler workers — see docs/LOCAL_SETUP.md "Chat IA : stack LLM de
-  test locale"). Verify: a chat reply streams with sources, then the
+  test locale"). Verify: a chat reply streams with sources (generation is
+  async: POST /messages/stream dispatches to the Messenger worker and relays
+  its events over Valkey — `chat:stream:{id}` lists; the Stop button only
+  detaches the stream), then the
   conversation gets renamed within ~2 min (or force with
-  `php bin/console app:chat:summarize`). Tear the stack down afterwards.
+  `php bin/console app:chat:summarize`). To test the "model unavailable"
+  path, stop the middleware container mid-session: the message shows
+  « Modèle indisponible, requête en attente, traitement automatique »
+  (status `waiting`) and completes by itself once the stub is back.
+  Tear the stack down afterwards.

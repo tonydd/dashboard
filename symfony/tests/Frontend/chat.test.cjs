@@ -7,10 +7,12 @@ const logic = require(path.join(__dirname, '..', '..', 'assets', 'chatLogic.js')
 test('nextPollDelay et shouldStopPolling selon le statut', () => {
   assert.equal(logic.nextPollDelay('pending'), 3000);
   assert.equal(logic.nextPollDelay('running'), 3000);
+  assert.equal(logic.nextPollDelay('waiting'), 3000, 'une requête en attente du modèle reste suivie par polling');
   assert.equal(logic.nextPollDelay('done'), 0);
   assert.equal(logic.nextPollDelay('error'), 0);
   assert.equal(logic.shouldStopPolling('pending'), false);
   assert.equal(logic.shouldStopPolling('running'), false);
+  assert.equal(logic.shouldStopPolling('waiting'), false);
   assert.equal(logic.shouldStopPolling('done'), true);
   assert.equal(logic.shouldStopPolling('error'), true);
 });
@@ -19,6 +21,7 @@ test('hasPendingAssistant détecte un message assistant en cours', () => {
   assert.equal(logic.hasPendingAssistant({ messages: [{ role: 'user', status: 'done' }] }), false);
   assert.equal(logic.hasPendingAssistant({ messages: [{ role: 'assistant', status: 'pending' }] }), true);
   assert.equal(logic.hasPendingAssistant({ messages: [{ role: 'assistant', status: 'running' }] }), true);
+  assert.equal(logic.hasPendingAssistant({ messages: [{ role: 'assistant', status: 'waiting' }] }), true);
   assert.equal(logic.hasPendingAssistant({ messages: [{ role: 'assistant', status: 'done' }] }), false);
   assert.equal(logic.hasPendingAssistant(null), false);
   assert.equal(logic.hasPendingAssistant({}), false);
@@ -36,6 +39,9 @@ test('formatMessage normalise sans jamais produire de HTML', () => {
   assert.equal(done.statusLabel, '');
   const err = logic.formatMessage({ id: 9, role: 'assistant', content: '', status: 'error', error: 'panne' });
   assert.equal(err.error, 'panne');
+  const waiting = logic.formatMessage({ id: 10, role: 'assistant', content: '', status: 'waiting', error: 'Modèle indisponible, requête en attente, traitement automatique' });
+  assert.equal(waiting.statusLabel, 'modèle indisponible, en attente…');
+  assert.equal(waiting.error, 'Modèle indisponible, requête en attente, traitement automatique');
 });
 
 test('sortConversations trie par updatedAt décroissant sans muter l’entrée', () => {

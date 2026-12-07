@@ -19,12 +19,17 @@ use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatStreamService;
+use App\Service\Chat\InMemoryChatEventBus;
 use App\Service\Chat\MistralApiClient;
+use App\Service\NotificationQueue;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 final class GenerateChatReplyHandlerTest extends TestCase
 {
@@ -56,19 +61,147 @@ final class GenerateChatReplyHandlerTest extends TestCase
         self::assertNull($assistantMessage->getError());
     }
 
-    public function testMiddlewareErrorBecomesMessageErrorWithoutThrowing(): void
+    public function testMiddlewareUnavailableBecomesWaitingAndRedispatchesWithDelay(): void
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('gen-user'));
         $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
 
+        $dispatched = [];
+        $bus = $this->createMock(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static function (object $message, array $stamps = []) use (&$dispatched): Envelope {
+            $envelope = new Envelope($message, $stamps);
+            $dispatched[] = $envelope;
+
+            return $envelope;
+        });
+
         $handler = $this->buildHandler($assistantMessage, [
             new MockResponse('unavailable', ['http_code' => 503]),
-        ]);
-        $handler(new GenerateChatReply(42));
+        ], $middlewareCalls, [], $mistralCalls, null, $bus);
+        $handler(new GenerateChatReply(42, 7));
+
+        self::assertSame(ChatMessageStatus::Waiting, $assistantMessage->getStatus());
+        self::assertSame(ChatStreamService::WAITING_MESSAGE, $assistantMessage->getError());
+        self::assertNull($assistantMessage->getFinishedAt(), 'Une requête en attente n\'est pas terminée.');
+
+        self::assertCount(1, $dispatched, 'Le message doit être redispatché pour une nouvelle tentative.');
+        $redelivery = $dispatched[0]->getMessage();
+        self::assertInstanceOf(GenerateChatReply::class, $redelivery);
+        self::assertSame(42, $redelivery->chatMessageId);
+        self::assertSame(7, $redelivery->pushDeviceId, 'L\'appareil push est conservé entre les tentatives.');
+        self::assertSame(1, $redelivery->attempt);
+        self::assertSame(30000, $dispatched[0]->last(DelayStamp::class)?->getDelay());
+    }
+
+    public function testWaitingGivesUpAfterMaxAttempts(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('gen-user'));
+        $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Waiting);
+
+        $bus = $this->createMock(MessageBusInterface::class);
+        $bus->expects(self::never())->method('dispatch');
+
+        $handler = $this->buildHandler($assistantMessage, [
+            new MockResponse('unavailable', ['http_code' => 503]),
+        ], $middlewareCalls, [], $mistralCalls, null, $bus);
+        $handler(new GenerateChatReply(42, null, 30));
 
         self::assertSame(ChatMessageStatus::Error, $assistantMessage->getStatus());
-        self::assertNotNull($assistantMessage->getError());
+        self::assertStringContainsString('plusieurs tentatives', (string) $assistantMessage->getError());
         self::assertNotNull($assistantMessage->getFinishedAt());
+    }
+
+    public function testWaitingMessageIsAcceptedForGeneration(): void
+    {
+        // Un message Waiting redispatché doit être régénéré, pas ignoré.
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('gen-wait-'))->setTitle('Test');
+        $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Waiting);
+
+        $handler = $this->buildHandler($assistantMessage, [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Bonjour"]}']]]])),
+            new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+            new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+            new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+            new MockResponse([
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
+                "data: [DONE]\n\n",
+            ], ['response_headers' => ['Content-Type' => 'text/event-stream']]),
+        ]);
+        $handler(new GenerateChatReply(42, null, 1));
+
+        self::assertSame(ChatMessageStatus::Done, $assistantMessage->getStatus());
+        self::assertSame('Salut !', $assistantMessage->getContent());
+    }
+
+    public function testDoneEnqueuesPushToRequestingDeviceOnly(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('gen-push-'))->setTitle('Test');
+        $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
+
+        $queue = $this->createMock(NotificationQueue::class);
+        $queue->expects(self::once())->method('enqueue')->with(
+            self::callback(static fn (string $key): bool => preg_match('/^[a-f0-9]{64}$/', $key) === 1),
+            'chat',
+            'Minichat',
+            'Réponse prête.',
+            [12],
+            '/chat',
+        );
+
+        $handler = $this->buildHandler(
+            $assistantMessage,
+            [
+                new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Bonjour"]}']]]])),
+                new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+                new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+                new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+                new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]),
+            ],
+            $middlewareCalls,
+            [],
+            $mistralCalls,
+            null,
+            null,
+            $queue,
+        );
+        $handler(new GenerateChatReply(42, 12));
+
+        self::assertSame(ChatMessageStatus::Done, $assistantMessage->getStatus());
+    }
+
+    public function testNoPushEnqueuedWithoutRequestingDevice(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('gen-nopush-'))->setTitle('Test');
+        $assistantMessage = (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)->setContent('')->setStatus(ChatMessageStatus::Pending);
+
+        $queue = $this->createMock(NotificationQueue::class);
+        $queue->expects(self::never())->method('enqueue');
+
+        $handler = $this->buildHandler(
+            $assistantMessage,
+            [
+                new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Bonjour"]}']]]])),
+                new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+                new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
+                new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+                new MockResponse([
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
+                    "data: [DONE]\n\n",
+                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]),
+            ],
+            $middlewareCalls,
+            [],
+            $mistralCalls,
+            null,
+            null,
+            $queue,
+        );
+        $handler(new GenerateChatReply(42));
+
+        self::assertSame(ChatMessageStatus::Done, $assistantMessage->getStatus());
     }
 
     public function testAlreadyDoneMessageIsIgnored(): void
@@ -149,6 +282,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
     /**
      * @param MockResponse[] $middlewareResponses Réponses du middleware local
      * @param MockResponse[] $mistralResponses Réponses de l'API Mistral
+     * @param list<Envelope> $dispatched Messages redispatchés par le handler
      */
     private function buildHandler(
         ChatMessage $assistantMessage,
@@ -157,6 +291,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
         array $mistralResponses = [],
         ?int &$mistralCalls = null,
         ?ChatProUsageService $proUsage = null,
+        ?MessageBusInterface $bus = null,
+        ?NotificationQueue $queue = null,
     ): GenerateChatReplyHandler {
         $em = $this->createMock(EntityManagerInterface::class);
         $em->method('find')->willReturn($assistantMessage);
@@ -205,6 +341,9 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
             ),
+            new InMemoryChatEventBus(),
+            $bus ?? $this->createMock(MessageBusInterface::class),
+            $queue ?? $this->createMock(NotificationQueue::class),
         );
     }
 }

@@ -14,11 +14,8 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
-use Symfony\Component\HttpClient\MockHttpClient;
-use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 final class ChatControllerTest extends WebTestCase
 {
@@ -570,73 +567,141 @@ final class ChatControllerTest extends WebTestCase
         }
     }
 
-    public function testStreamEndpointEmitsSseEventsAndPersistsDone(): void
+    public function testStreamEndpointDispatchesAsyncAndRelaysEvents(): void
     {
         $client = static::createClient();
         $user = $this->createUser('chat-stream-ok-');
+        // Installation unique par exécution : la clé push_device est unique et
+        // un run interrompu ne doit pas faire échouer le suivant.
+        $installation = bin2hex(random_bytes(32));
         try {
             $em = $this->manager();
             $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream ok');
+            // Appareil push actif : identifié par le header X-Push-Installation.
+            $device = (new \App\Entity\PushDevice())
+                ->setInstallationId($installation)
+                ->setCredentialHash(hash('sha256', 'credential'))
+                ->setName('Test')
+                ->setEndpoint('https://push.example/'.$installation)
+                ->setPublicKey('key')
+                ->setAuthToken('auth')
+                ->setActive(true)
+                ->setCreatedAt(new \DateTimeImmutable())
+                ->setUpdatedAt(new \DateTimeImmutable());
             $em->persist($conversation);
+            $em->persist($device);
             $em->flush();
             $id = $conversation->getId();
 
-            // Middleware LLM mocké : planification puis synthèse en SSE, /search renvoie une source.
-            $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
-                if (str_contains($url, '/search')) {
-                    return new MockResponse(json_encode(['results' => [
-                        ['title' => 'Doc A', 'url' => 'https://a.example', 'content' => 'extrait A'],
-                    ]]));
-                }
-                if (str_contains($url, '/extract')) {
-                    return new MockResponse(json_encode(['extracts' => []]));
-                }
-                self::assertStringContainsString('/v1/chat/completions', $url);
-                $body = json_decode((string) $options['body'], true);
-                if (!($body['stream'] ?? false)) {
-                    // Appel de planification : requêtes de recherche en JSON.
-                    return new MockResponse(json_encode(['choices' => [
-                        ['message' => ['content' => '{"queries": ["requête test"]}']],
-                    ]]));
-                }
-                self::assertTrue($body['stream'], 'Le flux SSE doit demander stream:true au middleware.');
+            $dispatched = [];
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturnCallback(static function (object $message) use (&$dispatched): Envelope {
+                $dispatched[] = $message;
 
-                return new MockResponse([
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Bonjour\"}}]}\n\n",
-                    "data: {\"choices\":[{\"delta\":{\"content\":\" le monde\"}}]}\n\ndata: [DONE]\n\n",
-                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+                return new Envelope($message);
             });
-            static::getContainer()->set(HttpClientInterface::class, $http);
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            // Bus d'événements scripté : simule le worker (events created+done).
+            $eventBus = new class implements \App\Service\Chat\ChatEventBus {
+                public function publish(int $messageId, string $event, array $payload): void
+                {
+                }
+
+                public function fetch(int $messageId, int $cursor): array
+                {
+                    return $cursor === 0 ? [
+                        ['event' => 'created', 'payload' => ['messageId' => $messageId]],
+                        ['event' => 'done', 'payload' => ['messageId' => $messageId, 'status' => 'done', 'content' => 'Réponse du worker.', 'sources' => []]],
+                    ] : [];
+                }
+            };
+            static::getContainer()->set(\App\Service\Chat\ChatEventBus::class, $eventBus);
 
             $client->loginUser($user);
             $client->request(
                 'POST',
                 "/api/chat/conversations/{$id}/messages/stream",
-                server: ['CONTENT_TYPE' => 'application/json'],
+                server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_PUSH_INSTALLATION' => $installation],
                 content: json_encode(['content' => 'Salut', 'mode' => 'local', 'level' => 'standard']),
             );
             $response = $client->getResponse();
             self::assertSame(200, $response->getStatusCode());
             self::assertSame('text/event-stream; charset=utf-8', $response->headers->get('Content-Type'));
-            self::assertStringContainsString('no-cache', (string) $response->headers->get('Cache-Control'));
-            self::assertSame('no', $response->headers->get('X-Accel-Buffering'));
-            // Le contenu SSE (events created/stage/token/done) est couvert par
-            // ChatStreamServiceTest ; ici on vérifie la persistance en base.
+            // BrowserKit ne capture pas la sortie du StreamedResponse : le
+            // contenu du relais est couvert par ChatStreamRelayTest.
+
+            // La génération part au worker : le message reste pending ici, et
+            // l'appareil push à l'origine est passé dans le message.
+            self::assertCount(1, $dispatched);
+            self::assertInstanceOf(GenerateChatReply::class, $dispatched[0]);
+            self::assertSame($device->getId(), $dispatched[0]->pushDeviceId);
 
             $em->clear();
             $stored = $em->find(ChatConversation::class, $id);
             $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($stored);
             self::assertCount(2, $messages);
             self::assertSame(ChatMessageRole::Assistant, $messages[1]->getRole());
-            self::assertSame(ChatMessageStatus::Done, $messages[1]->getStatus());
-            self::assertSame('Bonjour le monde', $messages[1]->getContent());
-            self::assertEquals([['id' => 1, 'title' => 'Doc A', 'url' => 'https://a.example']], $messages[1]->getSources());
+            self::assertSame(ChatMessageStatus::Pending, $messages[1]->getStatus(), 'La génération est asynchrone : elle vit dans le worker.');
+        } finally {
+            $this->removeDevice($installation);
+            $this->removeUser($user);
+        }
+    }
+
+    public function testStreamEndpointWithoutPushIdentityDispatchesWithoutDevice(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-stream-nodev-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream nodev');
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $dispatched = [];
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturnCallback(static function (object $message) use (&$dispatched): Envelope {
+                $dispatched[] = $message;
+
+                return new Envelope($message);
+            });
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $eventBus = new class implements \App\Service\Chat\ChatEventBus {
+                public function publish(int $messageId, string $event, array $payload): void
+                {
+                }
+
+                public function fetch(int $messageId, int $cursor): array
+                {
+                    return $cursor === 0 ? [
+                        ['event' => 'created', 'payload' => ['messageId' => $messageId]],
+                        ['event' => 'done', 'payload' => ['messageId' => $messageId, 'status' => 'done', 'content' => 'Ok.', 'sources' => []]],
+                    ] : [];
+                }
+            };
+            static::getContainer()->set(\App\Service\Chat\ChatEventBus::class, $eventBus);
+
+            $client->loginUser($user);
+            $client->request(
+                'POST',
+                "/api/chat/conversations/{$id}/messages/stream",
+                server: ['CONTENT_TYPE' => 'application/json'],
+                content: json_encode(['content' => 'Salut']),
+            );
+            self::assertSame(200, $client->getResponse()->getStatusCode());
+
+            self::assertCount(1, $dispatched);
+            self::assertInstanceOf(GenerateChatReply::class, $dispatched[0]);
+            self::assertNull($dispatched[0]->pushDeviceId, 'Sans identité push (ou appareil inconnu), aucune notification ne sera envoyée.');
         } finally {
             $this->removeUser($user);
         }
     }
 
-    public function testStreamEndpointEmitsErrorEventWhenMiddlewareIsDown(): void
+    public function testStreamEndpointRelaysErrorEventFromWorker(): void
     {
         $client = static::createClient();
         $user = $this->createUser('chat-stream-err-');
@@ -647,14 +712,24 @@ final class ChatControllerTest extends WebTestCase
             $em->flush();
             $id = $conversation->getId();
 
-            $http = new MockHttpClient(static function (string $method, string $url): MockResponse {
-                if (str_contains($url, '/search')) {
-                    return new MockResponse(json_encode(['results' => []]));
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturnCallback(static fn (object $message): Envelope => new Envelope($message));
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $eventBus = new class implements \App\Service\Chat\ChatEventBus {
+                public function publish(int $messageId, string $event, array $payload): void
+                {
                 }
 
-                return new MockResponse('{"detail":"indisponible"}', ['http_code' => 503]);
-            });
-            static::getContainer()->set(HttpClientInterface::class, $http);
+                public function fetch(int $messageId, int $cursor): array
+                {
+                    return $cursor === 0 ? [
+                        ['event' => 'created', 'payload' => ['messageId' => $messageId]],
+                        ['event' => 'error', 'payload' => ['messageId' => $messageId, 'message' => 'Le backend LLM local est indisponible.']],
+                    ] : [];
+                }
+            };
+            static::getContainer()->set(\App\Service\Chat\ChatEventBus::class, $eventBus);
 
             $client->loginUser($user);
             $client->request(
@@ -666,14 +741,20 @@ final class ChatControllerTest extends WebTestCase
             $response = $client->getResponse();
             self::assertSame(200, $response->getStatusCode());
             self::assertSame('text/event-stream; charset=utf-8', $response->headers->get('Content-Type'));
-
-            $em->clear();
-            $stored = $em->find(ChatConversation::class, $id);
-            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($stored);
-            self::assertSame(ChatMessageStatus::Error, $messages[1]->getStatus());
-            self::assertNotNull($messages[1]->getError());
+            // BrowserKit ne capture pas la sortie du StreamedResponse : le
+            // contenu du relais est couvert par ChatStreamRelayTest.
         } finally {
             $this->removeUser($user);
+        }
+    }
+
+    private function removeDevice(string $installation): void
+    {
+        $em = $this->manager();
+        $device = $em->getRepository(\App\Entity\PushDevice::class)->findOneBy(['installationId' => $installation]);
+        if ($device !== null) {
+            $em->remove($device);
+            $em->flush();
         }
     }
 
@@ -687,7 +768,7 @@ final class ChatControllerTest extends WebTestCase
         return $user;
     }
 
-    public function testRetryMessageStreamResetsAndRegeneratesErroredLastMessage(): void
+    public function testRetryMessageStreamResetsAndDispatchesGeneration(): void
     {
         $client = static::createClient();
         $user = $this->createUser('chat-retry-');
@@ -708,7 +789,7 @@ final class ChatControllerTest extends WebTestCase
                 ->setMode('local')
                 ->setLevel(\App\Enum\ChatMessageLevel::Standard)
                 ->setStatus(ChatMessageStatus::Error)
-                ->setError('Connexion interrompue : la génération a été arrêtée.')
+                ->setError('Le backend LLM local est indisponible.')
                 ->setStartedAt(new \DateTimeImmutable('-5 minutes'))
                 ->setFinishedAt(new \DateTimeImmutable('-4 minutes'));
             $em->persist($conversation);
@@ -718,37 +799,47 @@ final class ChatControllerTest extends WebTestCase
             $conversationId = $conversation->getId();
             $messageId = $assistant->getId();
 
-            $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
-                if (str_contains($url, '/search')) {
-                    return new MockResponse(json_encode(['results' => []]));
-                }
-                if (str_contains($url, '/extract')) {
-                    return new MockResponse(json_encode(['extracts' => []]));
-                }
-                $body = json_decode((string) $options['body'], true);
-                if (($body['stream'] ?? false) !== true) {
-                    return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]]));
+            $dispatched = [];
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturnCallback(static function (object $message) use (&$dispatched): Envelope {
+                $dispatched[] = $message;
+
+                return new Envelope($message);
+            });
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $eventBus = new class implements \App\Service\Chat\ChatEventBus {
+                public function publish(int $messageId, string $event, array $payload): void
+                {
                 }
 
-                return new MockResponse([
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Régénéré.\"}}]}\n\n",
-                    "data: [DONE]\n\n",
-                ], ['response_headers' => ['Content-Type' => 'text/event-stream']]);
-            });
-            static::getContainer()->set(HttpClientInterface::class, $http);
+                public function fetch(int $messageId, int $cursor): array
+                {
+                    return $cursor === 0 ? [
+                        ['event' => 'created', 'payload' => ['messageId' => $messageId]],
+                        ['event' => 'done', 'payload' => ['messageId' => $messageId, 'status' => 'done', 'content' => 'Régénéré.', 'sources' => []]],
+                    ] : [];
+                }
+            };
+            static::getContainer()->set(\App\Service\Chat\ChatEventBus::class, $eventBus);
 
             $client->loginUser($user);
             $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$messageId}/retry");
 
             self::assertSame(200, $client->getResponse()->getStatusCode());
             self::assertSame('text/event-stream; charset=utf-8', $client->getResponse()->headers->get('Content-Type'));
+            // BrowserKit ne capture pas la sortie du StreamedResponse : le
+            // contenu du relais est couvert par ChatStreamRelayTest.
+
+            self::assertCount(1, $dispatched);
+            self::assertInstanceOf(GenerateChatReply::class, $dispatched[0]);
+            self::assertSame($messageId, $dispatched[0]->chatMessageId);
 
             $em->clear();
             $reloaded = static::getContainer()->get(ChatMessageRepository::class)->find($messageId);
-            self::assertSame(ChatMessageStatus::Done, $reloaded->getStatus(), 'Message en erreur réinitialisé puis régénéré.');
-            self::assertSame('Régénéré.', $reloaded->getContent());
+            self::assertSame(ChatMessageStatus::Pending, $reloaded->getStatus(), 'Message en erreur réinitialisé et redispatché (génération async).');
             self::assertNull($reloaded->getError());
-            self::assertNotNull($reloaded->getStartedAt(), 'Dates de suivi remises puis renseignées par la régénération.');
+            self::assertNull($reloaded->getFinishedAt(), 'Dates de suivi remises à zéro pour la relance.');
         } finally {
             $this->removeUser($user);
         }

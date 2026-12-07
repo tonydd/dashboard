@@ -131,7 +131,7 @@ génération :
 
 - **Entités** : `ChatConversation` (titre, flag `archived`, scoping user) et
   `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, niveau
-  `standard`/`deep`, statut `pending`/`running`/`done`/`error`,
+  `standard`/`deep`, statut `pending`/`running`/`waiting`/`done`/`error`,
   `summary`/`keywords` pour la mémoire).
 - **Mode local** : le handler Messenger `GenerateChatReplyHandler` appelle le
   middleware LLM de `192.168.1.59:8090` (`POST /v1/chat/completions`,
@@ -152,12 +152,28 @@ génération :
   des meilleures pages via `POST /extract` du middleware (trafilatura, cache
   sqlite 7 j, repli sur l'extrait SearXNG en cas d'échec) → synthèse citée,
   citations `[n]` hors bornes retirées du texte final. La génération (locale
-  comme pro) passe par `ChatStreamService` : l'endpoint SSE et le transport
-  Messenger partagent la même implémentation, l'un avec l'émetteur SSE,
-  l'autre avec un émetteur no-op. **Retry** :
-  `POST /api/chat/conversations/{id}/messages/{messageId}/retry` relance en
-  flux SSE le dernier message assistant en erreur (Stop, middleware
-  indisponible). **Questions de suivi** : la
+  comme pro) est **100 % asynchrone** : tous les endpoints d'envoi
+  (`POST .../messages` 202 et `POST .../messages/stream` SSE) dispatchent un
+  message `GenerateChatReply` au worker Messenger ; `ChatStreamService`
+  (appelé uniquement par `GenerateChatReplyHandler`) publie ses événements
+  (`created`/`stage`/`token`/`waiting`/`done`/`error`) sur un bus Valkey
+  (`ChatEventBus`, liste `chat:stream:{id}` avec TTL 10 min), que le relais
+  SSE du `ChatController` (`ChatStreamRelay`) retransmet au navigateur en
+  direct. Fermer la page n'interrompt rien : seul le relais s'arrête, la
+  génération continue dans le worker (repli : si les événements ont disparu,
+  l'état terminal est relu en base). **Modèle local indisponible** (503 ou
+  409 middleware) : le message passe en statut `waiting` avec le message
+  « Modèle indisponible, requête en attente, traitement automatique » et le
+  handler le redispatche toutes les 30 s (30 tentatives max ≈ 15 min, puis
+  erreur définitive) ; le statut `waiting` garde le verrou 409. **Push de
+  fin** : l'appareil push identifié par le header `X-Push-Installation`
+  (identité locale `dashboard.push.identity`, partagée avec la page
+  notifications) reçoit une notification « Minichat » à l'état terminal via
+  la `NotificationQueue` (source `chat`, URL `/chat`) ; sans appareil
+  identifié, aucune notification. **Retry** :
+  `POST /api/chat/conversations/{id}/messages/{messageId}/retry` réinitialise
+  et redispatche le dernier message assistant en erreur (middleware
+  indisponible, etc.), même flux SSE que l'envoi. **Questions de suivi** : la
   synthèse reçoit l'historique de la conversation en vrais tours
   user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
   la planification des requêtes reçoit un contexte récent borné, pour que les
@@ -193,13 +209,16 @@ génération :
   (dés)archiver depuis l'UI (onglets Actives/Archivées).
 - **UI** : page `/chat` (twig + `assets/chat.js`, logique pure testable dans
   `assets/chatLogic.cjs`), sélecteur de mode Recherche/Réflexion/Pro, polling
-  3 s tant qu'un message assistant est `pending`/`running`, contenu LLM rendu
+  3 s tant qu'un message assistant est `pending`/`running`/`waiting`
+  (le bouton Stop détache seulement le flux : la génération continue en
+  arrière-plan), contenu LLM rendu
   en `textContent` uniquement.
 - **Réglages (admin)** : page `/ornithorynque/chat-ia` (`ROLE_ADMIN` + CSRF)
   pilotant tous les paramètres LLM via `ChatAdminService`, avec un paragraphe
   d'aide par paramètre : profils par mode (effet immédiat), paramètres serveur
   (redémarrage auto), prompts système éditables (`KeyValue`, placeholders
-  `{language}`, `{french_context}`, `{preferred_sources}`, `{length_rule}`)
+  `{language}` — toujours « français », le Minichat étant exclusivement
+  francophone —, `{french_context}`, `{preferred_sources}`, `{length_rule}`)
   et limites de longueur de réponse (première réponse courte — défaut 120
   mots, échanges suivants — défaut 300, 0 = illimité). Snapshot des profils
   en `KeyValue` (`chat_llm_profiles`) pour l'estimation de progression du flux.

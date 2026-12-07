@@ -238,6 +238,21 @@ renommage) :
 4. La page admin `/ornithorynque/chat-ia` affiche l'état du middleware
    (`llm` et `searxng` vrais, génération en cours).
 
+La génération est asynchrone (worker `messenger`) : quitter la page ou cliquer
+Stop n'interrompt rien, le polling de la page reprend le relais au retour. Deux
+chemins faciles à tester sur cette stack :
+
+- **Attente modèle indisponible** : `docker compose -f compose.yml -f
+  compose.llm.yml stop middleware`, envoyer un message → la bulle affiche
+  « Modèle indisponible, requête en attente, traitement automatique »
+  (statut `waiting`, relance automatique toutes les 30 s) ; redémarrer le
+  conteneur → la réponse se complète toute seule.
+- **Survie à la fermeture de la page** : envoyer un message puis fermer
+  l'onglet pendant la génération ; le message est `done` en base quelques
+  instants plus tard. Un push « Réponse prête. » part vers l'appareil
+  (enregistrez-le d'abord via la page notifications, et vérifiez la ligne
+  `source_type = 'chat'` dans `notification_occurrence`).
+
 Le fichier du modèle vit dans `Docker/llm/models/` (ignoré par Git). Variables
 optionnelles dans `.env` : `LLM_MODEL_FILE`, `LLM_THREADS` (défaut 6),
 `LLM_CTX`, `MIDDLEWARE_BIND_PORT`, `RESEARCH_MIDDLEWARE_TOKEN` (défaut

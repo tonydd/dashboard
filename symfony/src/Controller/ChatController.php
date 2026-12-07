@@ -14,10 +14,11 @@ use App\Message\GenerateChatReply;
 use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
+use App\Repository\PushDeviceRepository;
 use App\Service\Chat\ChatConversationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatProUsageService;
-use App\Service\Chat\ChatStreamService;
+use App\Service\Chat\ChatStreamRelay;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -40,7 +41,8 @@ class ChatController extends AbstractController
         private readonly ChatProUsageService $proUsage,
         private readonly ChatConversationService $conversationService,
         private readonly KeyValueRepository $keyValues,
-        private readonly ChatStreamService $streamService,
+        private readonly ChatStreamRelay $streamRelay,
+        private readonly PushDeviceRepository $pushDevices,
         private readonly ChatMemoryService $memoryService,
     ) {
     }
@@ -292,9 +294,12 @@ class ChatController extends AbstractController
     }
 
     /**
-     * Variante streamée de postMessage : la génération a lieu dans la requête et
-     * progresse en direct vers le navigateur via SSE (events created/stage/token/
-     * done/error), au lieu du couple 202 + polling. Mêmes contrôles d'entrée.
+     * Variante streamée de postMessage : la génération part immédiatement au
+     * worker Messenger (asynchrone, indépendante du navigateur) et le flux
+     * SSE relaie ses événements en direct (created/stage/token/waiting/done/
+     * error), au lieu du couple 202 + polling. Quitter la page n'interrompt
+     * pas la génération ; l'appareil push à l'origine (header
+     * X-Push-Installation) est notifié à la fin.
      */
     #[Route('/conversations/{id}/messages/stream', name: 'api_chat_message_stream', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function postMessageStream(int $id, Request $request): StreamedResponse|JsonResponse
@@ -335,14 +340,17 @@ class ChatController extends AbstractController
         $this->em->persist($assistantMessage);
         $this->em->flush();
 
-        return $this->generationStream($assistantMessage, $request);
+        $pushDeviceId = $this->resolvePushDevice($request);
+        $this->bus->dispatch(new GenerateChatReply($assistantMessage->getId(), $pushDeviceId));
+
+        return $this->relayStream((int) $assistantMessage->getId(), $request);
     }
 
     /**
-     * Relance la génération d'un message assistant en erreur (ex. « Connexion
-     * interrompue » après un Stop, middleware indisponible) : le message est
-     * réinitialisé puis régénéré en flux SSE, comme un envoi normal. La
-     * question d'origine et le mode/niveau du message sont conservés.
+     * Relance la génération d'un message assistant en erreur (ex. middleware
+     * indisponible) : le message est réinitialisé puis redispatché au worker
+     * Messenger, comme un envoi normal. La question d'origine et le
+     * mode/niveau du message sont conservés.
      */
     #[Route('/conversations/{id}/messages/{messageId}/retry', name: 'api_chat_message_retry', requirements: ['id' => '\d+', 'messageId' => '\d+'], methods: ['POST'])]
     public function retryMessageStream(int $id, int $messageId, Request $request): StreamedResponse|JsonResponse
@@ -383,25 +391,25 @@ class ChatController extends AbstractController
         $conversation->touch();
         $this->em->flush();
 
-        return $this->generationStream($message, $request);
+        $this->bus->dispatch(new GenerateChatReply($message->getId(), $this->resolvePushDevice($request)));
+
+        return $this->relayStream((int) $message->getId(), $request);
     }
 
     /**
-     * Flux SSE de génération partagé par l'envoi et le retry : génère le
-     * message inline (events created/stage/token/done/error).
+     * Flux SSE de relais : retransmet au navigateur les événements publiés
+     * par le worker Messenger (ChatStreamRelay). La génération elle-même ne
+     * vit plus dans la requête : le navigateur peut partir à tout moment.
      */
-    private function generationStream(ChatMessage $assistantMessage, Request $request): StreamedResponse
+    private function relayStream(int $messageId, Request $request): StreamedResponse
     {
-        // Génération inline dans le flux SSE : pas de dispatch Messenger ici.
         // Libère le verrou de session : le flux dépasse le cycle de requête et
         // ne doit pas bloquer les autres appels API du même navigateur.
         $request->getSession()->save();
 
-        $em = $this->em;
-        $streamService = $this->streamService;
-        $assistantId = $assistantMessage->getId();
+        $relay = $this->streamRelay;
 
-        return new StreamedResponse(static function () use ($em, $streamService, $assistantId): void {
+        return new StreamedResponse(static function () use ($relay, $messageId): void {
             set_time_limit(0);
             if (function_exists('apache_setenv')) {
                 @apache_setenv('no-gzip', '1');
@@ -417,15 +425,40 @@ class ChatController extends AbstractController
                 }
                 flush();
             };
-            $message = $em->find(ChatMessage::class, $assistantId);
-            if ($message instanceof ChatMessage) {
-                $streamService->generate($message, $emit);
-            }
+            $heartbeat = static function (): void {
+                if (connection_aborted()) {
+                    throw new ChatClientDisconnectedException();
+                }
+                // Commentaire SSE : maintient la connexion ouverte sans
+                // perturber le client.
+                echo ": keep-alive\n\n";
+                if (ob_get_level() > 0) {
+                    @ob_flush();
+                }
+                flush();
+            };
+            $relay->relay($messageId, $emit, $heartbeat);
         }, Response::HTTP_OK, [
             'Content-Type' => 'text/event-stream; charset=utf-8',
             'Cache-Control' => 'no-cache, no-transform',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    /**
+     * Appareil push à l'origine de la requête (header X-Push-Installation,
+     * même identité que la page notifications). Null si absent, inconnu ou
+     * désactivé : aucune notification ne sera envoyée.
+     */
+    private function resolvePushDevice(Request $request): ?int
+    {
+        $installation = (string) $request->headers->get('X-Push-Installation', '');
+        if (!preg_match('/\A[a-f0-9]{64}\z/', $installation)) {
+            return null;
+        }
+        $device = $this->pushDevices->findOneBy(['installationId' => $installation, 'active' => true]);
+
+        return $device?->getId();
     }
 
     /**

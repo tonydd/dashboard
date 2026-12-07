@@ -41,7 +41,7 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->getOneOrNullResult();
     }
 
-    /** Vrai si un message assistant est en attente ou en cours pour cet utilisateur (verrou 409). */
+    /** Vrai si un message assistant est en attente ou en cours pour cet utilisateur (verrou 409) — waiting inclus : une requête en attente du modèle garde le verrou. */
     public function hasRunningAssistantMessage(DashboardUser $user): bool
     {
         $count = $this->createQueryBuilder('m')
@@ -52,7 +52,7 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->andWhere('m.status IN (:statuses)')
             ->setParameter('user', $user)
             ->setParameter('role', ChatMessageRole::Assistant)
-            ->setParameter('statuses', [ChatMessageStatus::Pending, ChatMessageStatus::Running])
+            ->setParameter('statuses', [ChatMessageStatus::Pending, ChatMessageStatus::Running, ChatMessageStatus::Waiting])
             ->getQuery()
             ->getSingleScalarResult();
 

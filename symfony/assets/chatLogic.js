@@ -16,7 +16,7 @@
   const MODES = ['local', 'pro'];
   const LEVELS = ['standard', 'deep'];
   const LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', pro: 'Pro' };
-  const STATUTS_EN_COURS = ['pending', 'running'];
+  const STATUTS_EN_COURS = ['pending', 'running', 'waiting'];
 
   /** Délai avant le prochain polling selon le statut du dernier message assistant. */
   function nextPollDelay(status) {
@@ -41,6 +41,7 @@
     const labels = {
       pending: 'en attente…',
       running: 'génération en cours…',
+      waiting: 'modèle indisponible, en attente…',
       done: '',
       error: 'erreur',
     };
