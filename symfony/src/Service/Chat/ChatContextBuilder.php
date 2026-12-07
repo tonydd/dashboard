@@ -20,14 +20,14 @@ use App\Repository\ChatMessageRepository;
  */
 final readonly class ChatContextBuilder
 {
-    private const SYSTEM_PROMPT = "Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds de façon concise et factuelle, dans la langue du dernier message de l'utilisateur. Si tu ne sais pas, dis-le clairement.";
+    private const SYSTEM_PROMPT = "Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds de façon concise et factuelle, toujours en français. Si tu ne sais pas, dis-le clairement.";
 
     private const PRO_SYSTEM_PROMPT = <<<'PROMPT'
 Tu es un expert de très haut niveau, reconnu pour la rigueur et la fiabilité de tes réponses.
 Considère la question de l'utilisateur comme très pointue : elle mérite une réponse exacte, structurée et approfondie.
 Vérifie chaque fait avant de l'énoncer (fact-checking) et indique tes sources quand c'est pertinent.
 Ne extrapole jamais : si tu n'es pas certain d'une information, réponds explicitement « je ne sais pas » plutôt que d'inventer ou d'halluciner une réponse.
-Réponds dans la langue du dernier message de l'utilisateur, de manière claire, factuelle et sans remplissage.
+Réponds toujours en français, de manière claire, factuelle et sans remplissage.
 PROMPT;
 
     public function __construct(
@@ -91,13 +91,11 @@ PROMPT;
     private function buildWithSystem(string $systemPrompt, ChatConversation $conversation, ?DashboardUser $user, int $window): array
     {
         $recent = $this->recentTurns($conversation, $window);
-        // Le dernier message user sert aussi à détecter la langue de la réponse.
         $lastUserMessage = $this->lastUserMessage($recent);
 
         $system = $systemPrompt;
-        // Cohérence de langue : le LLM répond dans la langue du dernier message user.
-        $languageName = ChatLanguageDetector::name(ChatLanguageDetector::detect($lastUserMessage?->getContent() ?? ''));
-        $system .= "\nRéponds impérativement en {$languageName}.";
+        // Le Minichat est exclusivement francophone.
+        $system .= "\nRéponds impérativement en français.";
         $system .= $this->userContextSections($user, $lastUserMessage);
 
         $prompt = [['role' => 'system', 'content' => $system]];

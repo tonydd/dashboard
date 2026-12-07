@@ -18,7 +18,7 @@ use App\Repository\KeyValueRepository;
  *      (appel interne via le profil « fast » du middleware) ;
  *   2. recherche : GET /search du middleware (proxy SearXNG) pour chaque
  *      requête, sources dédupliquées par URL et bornées selon le niveau ;
- *   3. synthèse : le LLM rédige une réponse dans la langue de la question
+ *   3. synthèse : le LLM rédige une réponse en français
  *      (détectée, français par défaut ; une question en français oriente la
  *      recherche et la synthèse vers le contexte France) en citant les sources
  *      entre crochets [n]. Les questions de suivi sont traitées comme un vrai
@@ -34,9 +34,9 @@ use App\Repository\KeyValueRepository;
  *
  * Les prompts système (planification, synthèse par mode) sont éditables via
  * KeyValue (admin « Chat IA ») ; à défaut, les constantes ci-dessous
- * s'appliquent. Placeholders : {language} (nom de la langue détectée),
- * {french_context} (règle « sources françaises » si la question est en
- * français, vide sinon), {preferred_sources} (moteurs/domaines prioritaires),
+ * s'appliquent. Placeholders : {language} (toujours « français » : le
+ * Minichat est exclusivement francophone), {french_context} (règle « sources
+ * françaises »), {preferred_sources} (moteurs/domaines prioritaires),
  * {length_rule} (limite de mots : première réponse vs échanges suivants,
  * paramètres ChatReplyLength).
  *
@@ -99,17 +99,23 @@ final readonly class ChatResearchService
     /** Limite de mots par défaut des réponses des échanges suivants. */
     public const DEFAULT_MAX_WORDS_FOLLOWUP = 300;
 
+    /** Le Minichat est exclusivement francophone : réponse et recherche toujours en français. */
+    private const LANGUAGE_NAME = 'français';
+
+    /** Code de langue SearXNG pour biaiser les résultats de recherche. */
+    private const SEARXNG_LANGUAGE = 'fr-FR';
+
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
 de la forme {"queries": ["requête 1", "requête 2"]}, contenant entre 1 et 5 requêtes courtes, précises
 et indépendantes (pas de doublons). Sans texte autour, sans explication.
 Règles impératives :
-- Rédige chaque requête dans la langue de la question (ici : {language}).
+- Rédige chaque requête en {language}.
 - Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
 PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_STANDARD = <<<'PROMPT'
-Tu es un assistant de recherche web. Tu réponds IMPÉRativement dans la langue de la question de l'utilisateur (ici : {language}), sans jamais changer de langue.
+Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
@@ -122,7 +128,7 @@ Tu es un assistant de recherche web. Tu réponds IMPÉRativement dans la langue 
 PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_DEEP = <<<'PROMPT'
-Tu es un assistant de recherche web. Tu réponds IMPÉRativement dans la langue de la question de l'utilisateur (ici : {language}), sans jamais changer de langue.
+Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
 - Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
@@ -135,20 +141,20 @@ Donne une synthèse structurée, puis une courte section « Limites et points à
 PROMPT;
 
     /**
-     * Template du prompt de planification (éditable via KeyValue) avec la
-     * langue détectée injectée. Les requêtes doivent rester dans la langue de
-     * la question et conserver le contexte géographique (ex. « France »).
+     * Template du prompt de planification (éditable via KeyValue), toujours
+     * en français. Les requêtes doivent conserver le contexte géographique
+     * (ex. « France »).
      */
-    private function planSystemPrompt(string $languageName): string
+    private function planSystemPrompt(): string
     {
         return strtr($this->promptTemplate(KeyValueKey::ChatPromptPlanning, self::DEFAULT_PLAN_PROMPT), [
-            '{language}' => $languageName,
+            '{language}' => self::LANGUAGE_NAME,
         ]);
     }
 
     /**
-     * Prompt système de synthèse du mode (éditable via KeyValue), avec la
-     * langue, la règle « sources françaises » (si question en français), les
+     * Prompt système de synthèse du mode (éditable via KeyValue), toujours
+     * en français, avec la règle « sources françaises », les
      * moteurs/domaines prioritaires et la règle de longueur injectés.
      *
      * Placeholders : {language}, {french_context}, {preferred_sources},
@@ -156,7 +162,7 @@ PROMPT;
      * première réponse ou des échanges suivants, « Pas de limite de taille. »
      * si 0).
      */
-    private function synthesisSystemPrompt(string $language, ChatMessageLevel $level, int $maxWords): string
+    private function synthesisSystemPrompt(ChatMessageLevel $level, int $maxWords): string
     {
         $template = $level === ChatMessageLevel::Deep
             ? $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP)
@@ -166,8 +172,8 @@ PROMPT;
             : 'Pas de limite de taille.';
 
         return strtr($template, [
-            '{language}' => ChatLanguageDetector::name($language),
-            '{french_context}' => $language === 'fr' ? self::FRENCH_CONTEXT_RULE : '',
+            '{language}' => self::LANGUAGE_NAME,
+            '{french_context}' => self::FRENCH_CONTEXT_RULE,
             '{preferred_sources}' => implode(', ', $this->priorityEngines()),
             '{length_rule}' => $lengthRule,
         ]);
@@ -274,13 +280,12 @@ PROMPT;
         $conversation = $assistantMessage->getConversation();
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
-        $language = ChatLanguageDetector::detect($question);
-        $queries = $this->planQueries($question, $level, $language, $conversation);
+        $queries = $this->planQueries($question, $level, $conversation);
         $sources = $this->enrichWithFullText(
-            $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language)),
+            $this->searchWeb($queries, $level),
             $level,
         );
-        $content = $this->synthesize($question, $queries, $sources, $conversation, $level, $language);
+        $content = $this->synthesize($question, $queries, $sources, $conversation, $level);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
@@ -302,21 +307,20 @@ PROMPT;
         $conversation = $assistantMessage->getConversation();
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
-        $language = ChatLanguageDetector::detect($question);
 
         $emit('stage', [
             'stage' => 'planning',
             'message' => 'Planification des requêtes de recherche…',
             'progress' => 5,
         ]);
-        $queries = $this->planQueries($question, $level, $language, $conversation);
+        $queries = $this->planQueries($question, $level, $conversation);
 
         $emit('stage', [
             'stage' => 'search',
             'message' => sprintf('Recherche web (%d requête(s))…', max(1, count($queries))),
             'progress' => 18,
         ]);
-        $sources = $this->searchWeb($queries, $level, ChatLanguageDetector::searxng($language));
+        $sources = $this->searchWeb($queries, $level);
 
         $emit('stage', [
             'stage' => 'reading',
@@ -330,7 +334,7 @@ PROMPT;
             'message' => 'Analyse des sources et génération de la réponse…',
             'progress' => ChatStreamProgress::BASE_PROGRESS,
         ]);
-        $content = $this->synthesizeStream($question, $queries, $sources, $conversation, $level, $language, $emit);
+        $content = $this->synthesizeStream($question, $queries, $sources, $conversation, $level, $emit);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
@@ -366,7 +370,7 @@ PROMPT;
     }
 
     /** @return array<int, string> */
-    private function planQueries(string $question, ChatMessageLevel $level, string $language, ChatConversation $conversation): array
+    private function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
             return [];
@@ -374,7 +378,7 @@ PROMPT;
         $maxQueries = $level === ChatMessageLevel::Deep ? 5 : 3;
         $raw = $this->middlewareClient->chat(
             [
-                ['role' => 'system', 'content' => $this->planSystemPrompt(ChatLanguageDetector::name($language))],
+                ['role' => 'system', 'content' => $this->planSystemPrompt()],
                 ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
             ],
             300,
@@ -460,10 +464,9 @@ PROMPT;
 
     /**
      * @param array<int, string> $queries
-     * @param string $searxngLanguage code de langue SearXNG (ex. "fr-FR") pour biaiser les résultats
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
-    private function searchWeb(array $queries, ChatMessageLevel $level, string $searxngLanguage): array
+    private function searchWeb(array $queries, ChatMessageLevel $level): array
     {
         // Recherche : 5 sources max (3 à 5 selon les résultats) ; Réflexion : borne technique.
         $maxSources = match ($level) {
@@ -516,7 +519,7 @@ PROMPT;
         // noms de moteurs sont configurés).
         if ($enginesParam !== null) {
             foreach ($queries as $query) {
-                $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, $enginesParam, $searxngLanguage));
+                $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, $enginesParam, self::SEARXNG_LANGUAGE));
             }
         }
         // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
@@ -524,7 +527,7 @@ PROMPT;
             if (count($pool) >= $maxSources) {
                 break;
             }
-            $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, null, $searxngLanguage));
+            $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, null, self::SEARXNG_LANGUAGE));
         }
         // Tri stable : résultats des moteurs prioritaires d'abord, dans leur
         // ordre d'arrivée, puis le reste. Les identifiants [n] sont attribués
@@ -625,10 +628,10 @@ PROMPT;
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      */
-    private function synthesize(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, string $language): string
+    private function synthesize(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): string
     {
         return $this->middlewareClient->chat(
-            $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $language),
+            $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level),
             2000,
             0.15,
             $level->value,
@@ -643,9 +646,9 @@ PROMPT;
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @param callable(string, array<string, mixed>): void $emit
      */
-    private function synthesizeStream(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, string $language, callable $emit): string
+    private function synthesizeStream(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, callable $emit): string
     {
-        $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $language);
+        $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level);
         $maxTokens = $this->effectiveMaxTokens($level);
         $parts = [];
         $startedAt = microtime(true);
@@ -671,7 +674,7 @@ PROMPT;
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{role: string, content: string}>
      */
-    private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, string $language): array
+    private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): array
     {
         $sourceBlocks = [];
         foreach ($sources as $source) {
@@ -681,15 +684,14 @@ PROMPT;
         // échanges suivants : la limite configurée « approfondissement ».
         $lengthRules = $this->replyLengthRules();
         $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
-        $languageName = ChatLanguageDetector::name($language);
-        $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper($languageName)."\n\n"
+        $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
             ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
             ."Cite les sources utiles entre crochets.";
 
         return $this->contextBuilder->buildSynthesis(
-            $this->synthesisSystemPrompt($language, $level, $maxWords),
+            $this->synthesisSystemPrompt($level, $maxWords),
             $conversation,
             $conversation->getUser(),
             $user,

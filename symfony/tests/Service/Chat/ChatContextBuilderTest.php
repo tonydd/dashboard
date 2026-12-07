@@ -176,7 +176,7 @@ final class ChatContextBuilderTest extends TestCase
         self::assertStringNotContainsString('Mémoire', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
     }
 
-    public function testSystemPromptForcesLanguageOfLastUserMessage(): void
+    public function testSystemPromptAlwaysForcesFrench(): void
     {
         $conversation = new ChatConversation();
         $repository = $this->createMock(ChatMessageRepository::class);
@@ -186,13 +186,14 @@ final class ChatContextBuilderTest extends TestCase
         $builder = new ChatContextBuilder($repository, $this->memoryService());
         self::assertStringContainsString('Réponds impérativement en français.', $builder->build($conversation)[0]['content']);
 
+        // Le Minichat est exclusivement francophone : même prompt pour une question en anglais.
         $conversationEn = new ChatConversation();
         $repositoryEn = $this->createMock(ChatMessageRepository::class);
         $repositoryEn->method('findByConversationOrdered')->willReturn([
             (new ChatMessage())->setConversation($conversationEn)->setRole(ChatMessageRole::User)->setContent('What is the weather like today?'),
         ]);
         $builderEn = new ChatContextBuilder($repositoryEn, $this->memoryService());
-        self::assertStringContainsString('Réponds impérativement en anglais.', $builderEn->build($conversationEn)[0]['content']);
+        self::assertStringContainsString('Réponds impérativement en français.', $builderEn->build($conversationEn)[0]['content']);
     }
 
     public function testBuildProUsesExpertSystemPromptAndKeepsHistoryAndMemory(): void

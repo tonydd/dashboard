@@ -236,7 +236,7 @@ final class ChatResearchServiceTest extends TestCase
         self::assertArrayNotHasKey('engines', $qsGeneral, 'Passage général sans param engines.');
     }
 
-    public function testEnglishQuestionSearchesInEnglishAndPromptsForEnglishAnswer(): void
+    public function testAlwaysFrenchSearchAndAnswerWhateverThePromptLanguage(): void
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('en-user'));
         $userMessage = $this->message($conversation, ChatMessageRole::User, 'What is the capital of France?', ChatMessageStatus::Done);
@@ -265,11 +265,11 @@ final class ChatResearchServiceTest extends TestCase
         self::assertSame('Paris [1].', $result['content']);
         $search = $requests[1];
         parse_str((string) parse_url($search['url'], PHP_URL_QUERY), $qs);
-        self::assertSame('en-US', $qs['language'] ?? null, 'Question en anglais => recherche biaisée en-US.');
+        self::assertSame('fr-FR', $qs['language'] ?? null, 'Le Minichat est francophone : recherche toujours biaisée fr-FR.');
         $synthesisBody = json_decode((string) $requests[3]['options']['body'], true);
-        self::assertStringContainsString('anglais', $synthesisBody['messages'][0]['content']);
-        self::assertStringNotContainsString('sources françaises', $synthesisBody['messages'][0]['content']);
-        self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : ANGLAIS', $synthesisBody['messages'][1]['content']);
+        self::assertStringContainsString('français', $synthesisBody['messages'][0]['content']);
+        self::assertStringContainsString('sources françaises', $synthesisBody['messages'][0]['content']);
+        self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : FRANÇAIS', $synthesisBody['messages'][1]['content']);
     }
 
     public function testFirstReplyUsesShortLimitThenFollowupUsesConfiguredLimit(): void
