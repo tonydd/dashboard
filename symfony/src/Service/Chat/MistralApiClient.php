@@ -35,7 +35,8 @@ final readonly class MistralApiClient
      * @param array<int, array{role: string, content: string}> $messages
      * @param string|null $reasoningEffort « low », « medium » ou « high » pour
      *                                         les modèles de raisonnement ; null = défaut du modèle
-     * @return array{content: string, usage: array{prompt_tokens: int, completion_tokens: int}}
+     * @return array{content: ?string, usage: array{prompt_tokens: int, completion_tokens: int}, tool_calls: ?array, finish_reason: ?string}
+     *         content est null quand la réponse est un appel d'outils natif
      * @throws MistralApiException clé vide, 429 (rate-limit), réponse invalide ou injoignable
      */
     public function chat(array $messages, int $maxTokens = 4000, float $temperature = 0.2, ?string $reasoningEffort = null): array
@@ -87,9 +88,18 @@ final readonly class MistralApiClient
             throw new MistralApiException(MistralApiException::REASON_ERROR, 'Réponse invalide de l’API Mistral.', $e);
         }
 
-        $content = $this->extractText($data['choices'][0]['message']['content'] ?? null);
-        if ($content === null) {
-            throw new MistralApiException(MistralApiException::REASON_ERROR, 'Le modèle Mistral a renvoyé une réponse vide.');
+        $choice = is_array($data['choices'][0] ?? null) ? $data['choices'][0] : [];
+        $toolCalls = $choice['message']['tool_calls'] ?? null;
+        if (!is_array($toolCalls) || $toolCalls === []) {
+            $toolCalls = null;
+        }
+        $content = $this->extractText($choice['message']['content'] ?? null);
+        if ($content === null && $toolCalls === null) {
+            $finish = is_string($choice['finish_reason'] ?? null) ? $choice['finish_reason'] : 'inconnu';
+            throw new MistralApiException(
+                MistralApiException::REASON_ERROR,
+                sprintf('Le modèle Mistral a renvoyé une réponse vide (finish_reason « %s »).', $finish),
+            );
         }
         $usage = $data['usage'] ?? [];
 
@@ -99,6 +109,8 @@ final readonly class MistralApiClient
                 'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
                 'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             ],
+            'tool_calls' => $toolCalls,
+            'finish_reason' => is_string($choice['finish_reason'] ?? null) ? $choice['finish_reason'] : null,
         ];
     }
 

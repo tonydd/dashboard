@@ -85,6 +85,38 @@ final class MistralApiClientTest extends TestCase
         self::assertSame(9500, $bodies[1]['max_tokens']);
     }
 
+    public function testChatReturnsToolCallsWithoutTextContent(): void
+    {
+        $client = new MistralApiClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse(json_encode([
+                'choices' => [[
+                    'finish_reason' => 'tool_calls',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => [['type' => 'thinking', 'thinking' => [['type' => 'text', 'text' => 'raisonnement']]]],
+                        'tool_calls' => [[
+                            'id' => 'call1',
+                            'type' => 'function',
+                            'function' => ['name' => 'writeMacro', 'arguments' => '{"code": "..."}'],
+                        ]],
+                    ],
+                ]],
+                'usage' => ['prompt_tokens' => 50, 'completion_tokens' => 20],
+            ]))),
+            'sk-test',
+            'mistral-large-latest',
+        );
+
+        $result = $client->chat([['role' => 'user', 'content' => 'Modifie le document']]);
+
+        // Un appel d'outils natif n'est pas une réponse vide : le thinking
+        // seul dans content est légitime tant que tool_calls est présent.
+        self::assertNull($result['content']);
+        self::assertSame('writeMacro', $result['tool_calls'][0]['function']['name']);
+        self::assertSame('tool_calls', $result['finish_reason']);
+        self::assertSame(50, $result['usage']['prompt_tokens']);
+    }
+
     public function testEmptyApiKeyIsRefusedBeforeAnyCall(): void
     {
         $calls = 0;

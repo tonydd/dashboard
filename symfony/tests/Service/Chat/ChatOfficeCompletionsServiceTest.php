@@ -189,6 +189,82 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         self::assertSame(ChatOfficeCompletionsService::BACKEND_LOCAL, $service->resolveBackend());
     }
 
+    public function testCompleteRelaysMistralNativeToolCalls(): void
+    {
+        $toolCalls = [[
+            'id' => 'call1',
+            'type' => 'function',
+            'function' => ['name' => 'writeMacro', 'arguments' => '{"code": "Api..."}'],
+        ]];
+        $httpClient = new MockHttpClient(static fn (): MockResponse => new MockResponse(json_encode([
+            // Mistral répond par un appel d'outils natif : thinking seul,
+            // pas de partie texte — ce n'est pas une réponse vide.
+            'choices' => [[
+                'finish_reason' => 'tool_calls',
+                'message' => [
+                    'role' => 'assistant',
+                    'content' => [['type' => 'thinking', 'thinking' => [['type' => 'text', 'text' => 'je vais corriger le run']]]],
+                    'tool_calls' => $toolCalls,
+                ],
+            ]],
+            'usage' => ['prompt_tokens' => 40, 'completion_tokens' => 12],
+        ])));
+
+        $service = new ChatOfficeCompletionsService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new MistralApiClient($httpClient, 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
+            ChatOfficeCompletionsService::BACKEND_PRO,
+        );
+
+        $response = $service->complete(['messages' => [['role' => 'user', 'content' => 'Mets le titre en rouge']]]);
+
+        self::assertSame('tool_calls', $response['choices'][0]['finish_reason']);
+        self::assertSame('', $response['choices'][0]['message']['content']);
+        self::assertSame($toolCalls, $response['choices'][0]['message']['tool_calls']);
+    }
+
+    public function testCompletePreservesNativeToolHistory(): void
+    {
+        $captured = [];
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) use (&$captured): MockResponse {
+            $captured[] = json_decode($options['body'], true);
+
+            return new MockResponse(json_encode([
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Terminé.']]],
+            ]));
+        });
+
+        $service = new ChatOfficeCompletionsService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            new MistralApiClient($httpClient, 'key', 'mistral-large-latest'),
+            $this->keyValues(null),
+            ChatOfficeCompletionsService::BACKEND_PRO,
+        );
+
+        $service->complete([
+            'messages' => [
+                ['role' => 'system', 'content' => 'Protocole.'],
+                ['role' => 'assistant', 'content' => '', 'tool_calls' => [
+                    ['id' => 'call1', 'type' => 'function', 'function' => ['name' => 'writeMacro', 'arguments' => '{}']],
+                ]],
+                ['role' => 'tool', 'tool_call_id' => 'call1', 'content' => '{"ok": true}'],
+            ],
+        ]);
+
+        $messages = $captured[0]['messages'];
+        // Identité du Minichat en tête (index 0), protocole du plugin ensuite.
+        self::assertSame('system', $messages[0]['role']);
+        self::assertSame('Protocole.', $messages[1]['content']);
+        $assistant = $messages[2];
+        self::assertSame('assistant', $assistant['role']);
+        self::assertSame('writeMacro', $assistant['tool_calls'][0]['function']['name']);
+        $tool = $messages[3];
+        self::assertSame('tool', $tool['role']);
+        self::assertSame('call1', $tool['tool_call_id']);
+        self::assertSame('{"ok": true}', $tool['content']);
+    }
+
     public function testCompleteNormalizesUnknownRolesAndTextParts(): void
     {
         $captured = [];
@@ -209,7 +285,7 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
 
         $service->complete([
             'messages' => [
-                ['role' => 'tool', 'content' => [['type' => 'text', 'text' => 'extrait du document']]],
+                ['role' => 'function', 'content' => [['type' => 'text', 'text' => 'extrait du document']]],
                 ['content' => 'sans rôle'],
                 ['role' => 'user', 'content' => null],
             ],

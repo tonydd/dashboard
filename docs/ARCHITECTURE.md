@@ -286,8 +286,11 @@ génération :
   d'admin, JWT de session vérifié par le DS, bearer `OFFICE_AI_TOKEN`
   vérifié par le contrôleur — même modèle d'accès que les ingestions
   solaire/home). `ChatOfficeCompletionsService` relaie les messages du
-  plugin intacts (contexte du document + protocole d'outils) avec
-  l'identité du Minichat en tête. Backend relu à chaque requête : clef
+  plugin intacts (contexte du document + échanges d'outils : assistant
+  `tool_calls`, rôle « tool ») avec l'identité du Minichat en tête, et
+  relaye les tool_calls natifs de la réponse (Mistral les émet face à un
+  historique d'agent, même sans paramètre `tools` — sans ce relais la
+  réponse semblait vide). Backend relu à chaque requête : clef
   KeyValue `office_ai_backend` (`local`/`pro`, bascule à chaud globale
   dans l'admin « Chat IA », section « Complétions bureau » — refus si
   `MISTRAL_API_KEY` est absente), à défaut `OFFICE_AI_BACKEND` (env,

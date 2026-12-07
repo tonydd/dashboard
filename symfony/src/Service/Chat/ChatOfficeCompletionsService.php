@@ -11,9 +11,11 @@ use App\Repository\KeyValueRepository;
  * Complétions IA « bureau » pour le document server Euro-Office : le plugin IA
  * de l'éditeur (sidebar, actions de texte, agent document) appelle l'endpoint
  * compatible OpenAI du dashboard via le /ai-proxy du document server, qui
- * relaie ici. Les messages du plugin — contexte du document et protocole
- * d'appel d'outils prompt-based — passent intacts : on ajoute seulement
- * l'identité du Minichat en tête.
+ * relaie ici. Les messages du plugin — contexte du document et échanges
+ * d'appel d'outils (prompt-based ou natifs : assistant tool_calls, rôle
+ * « tool ») — passent intacts : on ajoute seulement l'identité du Minichat
+ * en tête, et les tool_calls natifs de la réponse sont relayés au plugin
+ * (Mistral les émet de lui-même face à un historique d'agent).
  *
  * Le backend est lu à chaque requête : valeur « local » ou « pro » de la clef
  * KeyValue OfficeAiBackend (bascule à chaud depuis l'admin « Chat IA »), à
@@ -87,7 +89,12 @@ PROMPT;
         // Identité du Minichat en tête, messages du plugin inchangés derrière.
         array_unshift($messages, ['role' => 'system', 'content' => self::DEFAULT_SYSTEM_PROMPT]);
 
-        [$content, $usage] = $this->generate($messages, $maxTokens, $temperature);
+        [$content, $usage, $toolCalls] = $this->generate($messages, $maxTokens, $temperature);
+
+        $message = ['role' => 'assistant', 'content' => $content ?? ''];
+        if ($toolCalls !== null) {
+            $message['tool_calls'] = $toolCalls;
+        }
 
         return [
             'id' => 'chatcmpl-minichat-'.bin2hex(random_bytes(8)),
@@ -97,8 +104,8 @@ PROMPT;
             'choices' => [
                 [
                     'index' => 0,
-                    'message' => ['role' => 'assistant', 'content' => $content],
-                    'finish_reason' => 'stop',
+                    'message' => $message,
+                    'finish_reason' => $toolCalls !== null ? 'tool_calls' : 'stop',
                 ],
             ],
             'usage' => $usage,
@@ -106,7 +113,8 @@ PROMPT;
     }
 
     /**
-     * @return array{0: string, 1: array{prompt_tokens: int, completion_tokens: int}}
+     * @return array{0: ?string, 1: array{prompt_tokens: int, completion_tokens: int}, 2: ?array}
+     *         contenu textuel (null si appel d'outils natif), usage, tool_calls
      */
     private function generate(array $messages, int $maxTokens, float $temperature): array
     {
@@ -119,9 +127,9 @@ PROMPT;
                     self::PRO_REASONING_EFFORT,
                 );
 
-                return [$reply['content'], $reply['usage']];
+                return [$reply['content'], $reply['usage'], $reply['tool_calls']];
             } catch (MistralApiException $e) {
-                return $this->unavailableMessage('pro', $e->getMessage());
+                return [...$this->unavailableMessage('pro', $e->getMessage()), null];
             }
         }
 
@@ -131,13 +139,13 @@ PROMPT;
             // (max_tokens, température) passent tels quels au modèle.
             $content = $this->middleware->chat($messages, $maxTokens, $temperature);
 
-            return [$content, ['prompt_tokens' => 0, 'completion_tokens' => 0]];
+            return [$content, ['prompt_tokens' => 0, 'completion_tokens' => 0], null];
         } catch (ChatMiddlewareException $e) {
             if ($e->reason === ChatMiddlewareException::REASON_BUSY) {
-                return ['Le Minichat local est occupé par une autre génération — réessaie dans un instant.', ['prompt_tokens' => 0, 'completion_tokens' => 0]];
+                return ['Le Minichat local est occupé par une autre génération — réessaie dans un instant.', ['prompt_tokens' => 0, 'completion_tokens' => 0], null];
             }
 
-            return $this->unavailableMessage('local', $e->getMessage());
+            return [...$this->unavailableMessage('local', $e->getMessage()), null];
         }
     }
 
@@ -158,7 +166,11 @@ PROMPT;
 
     /**
      * Normalise les messages entrants : rôles system/user/assistant conservés,
-     * tout autre rôle ramené à « user » ; contenu multimédia réduit au texte.
+     * tout autre rôle ramené à « user » — sauf « tool » (résultat d'un appel
+     * d'outils natif du tour courant du plugin, transmis tel quel avec son
+     * tool_call_id) ; contenu multimédia réduit au texte. Les tool_calls d'un
+     * message assistant passent intacts : le modèle peut enchaîner la boucle
+     * d'agent nativement (Mistral le fait même sans paramètre tools).
      *
      * @return array<int, array{role: string, content: string}>
      */
@@ -174,8 +186,17 @@ PROMPT;
                 continue;
             }
             $role = $entry['role'] ?? 'user';
-            $role = in_array($role, ['system', 'user', 'assistant'], true) ? $role : 'user';
-            $messages[] = ['role' => $role, 'content' => $this->textContent($entry['content'] ?? '')];
+            $message = [
+                'role' => in_array($role, ['system', 'user', 'assistant', 'tool'], true) ? $role : 'user',
+                'content' => $this->textContent($entry['content'] ?? ''),
+            ];
+            if ($message['role'] === 'assistant' && is_array($entry['tool_calls'] ?? null) && $entry['tool_calls'] !== []) {
+                $message['tool_calls'] = $entry['tool_calls'];
+            }
+            if ($message['role'] === 'tool' && is_string($entry['tool_call_id'] ?? null)) {
+                $message['tool_call_id'] = $entry['tool_call_id'];
+            }
+            $messages[] = $message;
         }
 
         if ($messages === []) {
