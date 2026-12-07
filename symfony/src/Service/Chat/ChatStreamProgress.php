@@ -30,14 +30,22 @@ final class ChatStreamProgress
     public const ETA_MAX_SECONDS = 300;
 
     /**
+     * Plafond d'ETA du mode Investigation : la réponse finale arrive après
+     * plusieurs tours de recherche, une ETA plafonnée à 5 min serait fausse
+     * très tôt dans la génération.
+     */
+    public const ETA_MAX_SECONDS_INVESTIGATION = 1800;
+
+    /**
      * @param int $charsReceived caractères de la réponse reçus jusqu'ici
      * @param int $expectedTokens longueur attendue de la réponse (moyenne glissante, plafonnée par max_tokens)
      * @param float $startedAt horodatage (microtime(true)) du début de la génération
      * @param float|null $firstTokenAt horodatage du premier token reçu, null tant qu'aucun token n'est arrivé
      * @param float|null $now horodatage courant (injectable pour les tests)
+     * @param int $etaMaxSeconds plafond d'ETA affichée (défaut : 5 min, investigation : 30 min)
      * @return array{progress: int, tokens_estimated: int, eta_seconds: int|null}
      */
-    public static function compute(int $charsReceived, int $expectedTokens, float $startedAt, ?float $firstTokenAt = null, ?float $now = null): array
+    public static function compute(int $charsReceived, int $expectedTokens, float $startedAt, ?float $firstTokenAt = null, ?float $now = null, int $etaMaxSeconds = self::ETA_MAX_SECONDS): array
     {
         $tokensEstimated = max(1, intdiv($charsReceived, 4));
         $progress = min(self::MAX_PROGRESS, self::BASE_PROGRESS + intdiv(60 * $tokensEstimated, max(1, $expectedTokens)));
@@ -54,7 +62,7 @@ final class ChatStreamProgress
         // débit stable, puis plafonné pour éviter les valeurs absurdes.
         $etaSeconds = null;
         if ($tokensEstimated >= self::ETA_MIN_TOKENS && $rate > 0) {
-            $etaSeconds = min(self::ETA_MAX_SECONDS, (int) ($remaining / $rate));
+            $etaSeconds = min($etaMaxSeconds, (int) ($remaining / $rate));
         }
 
         return [

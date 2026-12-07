@@ -5,6 +5,7 @@ namespace App\Tests\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
+use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Service\Chat\ChatStreamService;
@@ -200,6 +201,91 @@ final class ChatStreamServiceTest extends KernelTestCase
             $stored = $em->find(ChatMessage::class, $assistant->getId());
             self::assertSame(ChatMessageStatus::Error, $stored->getStatus());
             self::assertNotNull($stored->getFinishedAt());
+        } finally {
+            $this->removeUser($em, $user);
+        }
+    }
+
+    public function testInvestigationLevelRoutesToTheInvestigationPipeline(): void
+    {
+        self::bootKernel();
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+
+        $http = new MockHttpClient(static function (string $method, string $url, array $options): MockResponse {
+            if (str_contains($url, '/search')) {
+                return new MockResponse(json_encode(['results' => [
+                    ['title' => 'Doc A', 'url' => 'https://a.example', 'content' => 'extrait A'],
+                ]]));
+            }
+            if (str_contains($url, '/extract')) {
+                return new MockResponse(json_encode(['extracts' => []]));
+            }
+            $body = json_decode((string) $options['body'], true);
+            if (($body['stream'] ?? false) !== true) {
+                // Planification (profil fast) puis évaluation (profil research).
+                if (($body['level'] ?? null) === 'fast') {
+                    return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries":["q"]}']]]]));
+                }
+
+                return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"decision": "answer", "reason": "ok"}']]]]));
+            }
+
+            return new MockResponse(
+                "data: ".json_encode(['choices' => [['delta' => ['content' => 'Réponse investigation ']]]])."\n\n"
+                ."data: ".json_encode(['choices' => [['delta' => ['content' => 'fiable [1].']]]])."\n\n"
+                ."data: [DONE]\n\n",
+                ['response_headers' => ['Content-Type' => 'text/event-stream']],
+            );
+        });
+        self::getContainer()->set(HttpClientInterface::class, $http);
+
+        $user = $this->createUser($em, 'stream-invest-');
+        try {
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream investigation');
+            $userMessage = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::User)
+                ->setContent('Question complexe')
+                ->setMode('local')
+                ->setLevel(ChatMessageLevel::Investigation)
+                ->setStatus(ChatMessageStatus::Done);
+            $assistant = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setMode('local')
+                ->setLevel(ChatMessageLevel::Investigation)
+                ->setStatus(ChatMessageStatus::Pending);
+            $em->persist($conversation);
+            $em->persist($userMessage);
+            $em->persist($assistant);
+            $em->flush();
+
+            $service = self::getContainer()->get(ChatStreamService::class);
+            $events = [];
+            $emit = static function (string $event, array $payload) use (&$events): void {
+                $events[] = [$event, $payload];
+            };
+            $service->generate($assistant, $emit);
+
+            $stages = array_values(array_map(
+                static fn (array $e): string => $e[1]['message'],
+                array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
+            ));
+            // Pipeline Investigation : intro, tour 1, évaluation, synthèse finale.
+            self::assertStringContainsString('Investigation : recherche multi-tours', $stages[0]);
+            self::assertStringContainsString('Tour 1/4', $stages[1]);
+            self::assertStringContainsString('évaluation des éléments collectés', $stages[3]);
+            self::assertStringContainsString('Synthèse finale', $stages[4]);
+
+            $done = end($events);
+            self::assertSame('done', $done[0]);
+            self::assertSame('Réponse investigation fiable [1].', $done[1]['content']);
+
+            $em->clear();
+            $stored = $em->find(ChatMessage::class, $assistant->getId());
+            self::assertSame(ChatMessageStatus::Done, $stored->getStatus());
+            self::assertSame('Réponse investigation fiable [1].', $stored->getContent());
         } finally {
             $this->removeUser($em, $user);
         }

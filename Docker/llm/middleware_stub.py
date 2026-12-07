@@ -18,7 +18,7 @@ Contrats exposés (tous derrière `Authorization: Bearer <MIDDLEWARE_TOKEN>`) :
 - GET  /search                 -> résultats SearXNG en dur
 - POST /extract                -> extraits en dur ({"urls", "max_chars"})
 - POST /v1/chat/completions    -> proxy llama-server, verrou fichier (409),
-                                  champ "level" (fast|standard|deep)
+                                  champ "level" (fast|fast_low|standard|deep|research)
 - GET/PUT /admin/config        -> profils + section serveur (persistés en JSON)
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ LOCK_PATH = STUB_STATE_DIR / "research.lock"
 
 # Vraies valeurs de ~/Nextcloud/Logiciels/local-research-agent/llm_config.py,
 # pour que l'admin « Chat IA » du dashboard se comporte comme en production.
-PROFILE_NAMES = ("fast", "fast_low", "standard", "deep")
+PROFILE_NAMES = ("fast", "fast_low", "standard", "deep", "research")
 REASONING_EFFORTS = {"none", "low", "medium", "high"}
 DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     "fast": {
@@ -73,6 +73,12 @@ DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     },
     "deep": {
         "max_tokens": 3000, "temperature": 0.15, "top_p": 0.9,
+        "reasoning_effort": "high", "top_k": None, "repeat_penalty": None, "extra": {},
+    },
+    # Mode Investigation : évaluation et synthèse multi-tours — raisonnement
+    # maximal et budget de tokens très large (la réponse finale est longue).
+    "research": {
+        "max_tokens": 8000, "temperature": 0.1, "top_p": 0.9,
         "reasoning_effort": "high", "top_k": None, "repeat_penalty": None, "extra": {},
     },
 }
@@ -166,7 +172,7 @@ def _normalize_profiles(raw: Any) -> dict[str, dict[str, Any]]:
         raise ConfigError("Section « profiles » invalide (objet attendu).")
     unknown = sorted(set(raw) - set(PROFILE_NAMES))
     if unknown:
-        raise ConfigError(f"Profil inconnu : {', '.join(unknown)} (fast|standard|deep).")
+        raise ConfigError(f"Profil inconnu : {', '.join(unknown)} ({'|'.join(PROFILE_NAMES)}).")
     profiles: dict[str, dict[str, Any]] = {}
     for name in PROFILE_NAMES:
         data = raw.get(name)

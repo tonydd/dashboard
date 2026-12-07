@@ -425,6 +425,46 @@ final class ChatControllerTest extends WebTestCase
         }
     }
 
+    /**
+     * Niveau Investigation (recherche multi-tours) : accepté, persisté sur les
+     * deux messages et exposé en lecture — dans un test séparé car le bus
+     * mocké laisse la réponse assistant Pending, ce qui bloque l'envoi suivant
+     * du même utilisateur (409 « génération en cours »).
+     */
+    public function testPostMessageAcceptsInvestigationLevel(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-invest-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $em->persist($conversation);
+            $em->flush();
+            $id = $conversation->getId();
+
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->method('dispatch')->willReturn(new Envelope(new \stdClass()));
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $client->loginUser($user);
+            $server = ['CONTENT_TYPE' => 'application/json'];
+            $client->request('POST', "/api/chat/conversations/{$id}/messages", server: $server, content: json_encode(['content' => 'ok', 'mode' => 'local', 'level' => 'research']));
+            self::assertResponseStatusCodeSame(202);
+
+            $em->clear();
+            $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($conversation);
+            self::assertSame('research', $messages[0]->getLevel()->value);
+            self::assertSame('research', $messages[1]->getLevel()->value);
+
+            $client->request('GET', "/api/chat/conversations/{$id}");
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('research', $body['messages'][1]['level']);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
     public function testPriorityEnginesGetAndPut(): void
     {
         $client = static::createClient();

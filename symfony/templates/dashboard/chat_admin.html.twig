@@ -4,7 +4,7 @@
 
 {% set profile_fields = [
   {key: 'max_tokens', label: 'max_tokens (tokens)', type: 'number',
-   help: 'Nombre maximal de tokens que le modèle peut produire pour cette réponse (1 token ≈ ¾ de mot en français). Au-delà, la réponse est coupée net : des réponses qui se terminent abruptement ou vides = l’augmenter ; pour des réponses plus courtes au quotidien, jouez plutôt sur les limites de mots plus bas. Valeurs : 1 à 32768. Défauts : 350 (Interne), 700 (Recherche), 3000 (Réflexion).'},
+   help: 'Nombre maximal de tokens que le modèle peut produire pour cette réponse (1 token ≈ ¾ de mot en français). Au-delà, la réponse est coupée net : des réponses qui se terminent abruptement ou vides = l’augmenter ; pour des réponses plus courtes au quotidien, jouez plutôt sur les limites de mots plus bas. Valeurs : 1 à 32768. Défauts : 350 (Interne), 700 (Recherche), 3000 (Réflexion), 8000 (Investigation).'},
   {key: 'temperature', label: 'temperature', type: 'number', step: '0.01',
    help: 'Aléa dans le choix du mot suivant. 0 = toujours le mot le plus probable (déterministe, parfois répétitif) ; 0.15 = factuel et stable, recommandé pour une synthèse de sources ; 0.5 à 1 = réponses plus variées et créatives, au prix de la fiabilité. Valeurs : 0 à 2.'},
   {key: 'top_p', label: 'top_p', type: 'number', step: '0.01',
@@ -14,7 +14,7 @@
   {key: 'repeat_penalty', label: 'repeat_penalty', type: 'number', step: '0.01',
    help: 'Pénalise les mots déjà produits dans la réponse (1.0 = aucune pénalité). Vide = défaut du serveur (1.1). Au-dessus de 1.2, le français peut se dégrader (mots éludés) ; en-dessous de 1.0, les répétitions reviennent. Valeurs : 0 à 4.'},
   {key: 'reasoning_effort', label: 'reasoning_effort', type: 'select', options: ['none', 'low', 'medium', 'high'],
-   help: 'Effort de raisonnement LFM3 : phase de « thinking » avant la réponse. none = réponse immédiate (recommandé pour Interne et Recherche) ; low/medium/high = le modèle réfléchit davantage — plus lent, souvent plus juste sur les questions complexes (high recommandé pour Réflexion).'},
+   help: 'Effort de raisonnement LFM3 : phase de « thinking » avant la réponse. none = réponse immédiate (recommandé pour Interne et Recherche) ; low/medium/high = le modèle réfléchit davantage — plus lent, souvent plus juste sur les questions complexes (high recommandé pour Réflexion et Investigation).'},
   {key: 'extra', label: 'Paramètres avancés (JSON)', type: 'textarea',
    help: 'Paramètres supplémentaires passés tels quels à llama.cpp, en objet JSON. Exemples : {"min_p": 0.05}, {"stop": ["\\n\\n"]}, {"seed": 42}. Laisser {} sinon. Champs acceptés (non exhaustifs) : typical_p, mirostat, xtc_probability, dynatemp_range, presence_penalty, frequency_penalty…'},
 ] %}
@@ -185,6 +185,24 @@
       <label for="prompt_synthesis_deep_direct">Prompt système — réponse directe Réflexion (relance sans recherche)</label>
       <textarea id="prompt_synthesis_deep_direct" name="prompt_synthesis_deep_direct" rows="8" spellcheck="false">{{ prompts.synthesisDeepDirect }}</textarea>
       <p class="chat-admin-help">Variante Réflexion de la réponse directe, mêmes placeholders. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_investigation_assessment">Prompt système — Investigation : évaluation des tours</label>
+      <textarea id="prompt_investigation_assessment" name="prompt_investigation_assessment" rows="10" spellcheck="false">{{ prompts.investigationAssessment }}</textarea>
+      <p class="chat-admin-help">Utilisé à chaque tour du mode Investigation : le modèle (profil « research », raisonnement maximal) juge si les sources cumulées suffisent — JSON {"decision": "answer"|"research_more"|"ask_user", "reason", "next_queries", "missing"}. Une réponse cassant ce format replie sur « answer » (synthèse avec limites). Placeholders : {language}, {max_next_queries}. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_investigation_synthesis">Prompt système — Investigation : synthèse finale</label>
+      <textarea id="prompt_investigation_synthesis" name="prompt_investigation_synthesis" rows="10" spellcheck="false">{{ prompts.investigationSynthesis }}</textarea>
+      <p class="chat-admin-help">Réponse finale du mode Investigation, sur l’ensemble des sources cumulées des tours. Mêmes placeholders que la synthèse Réflexion ({language}, {french_context}, {preferred_sources}) ; pas de limite de mots — le mode vise l’exhaustivité fiable, au prix de la lenteur. Vide = défaut.</p>
+    </div>
+
+    <div class="chat-admin-field chat-admin-field-wide">
+      <label for="prompt_investigation_clarify">Prompt système — Investigation : demande de précisions (ask_user)</label>
+      <textarea id="prompt_investigation_clarify" name="prompt_investigation_clarify" rows="8" spellcheck="false">{{ prompts.investigationClarify }}</textarea>
+      <p class="chat-admin-help">Utilisé quand l’évaluation conclut que la question dépend de précisions que seul l’utilisateur peut donner : rédige le message demandant les informations manquantes. Placeholders : {language}, {french_context}. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-actions">

@@ -61,6 +61,7 @@ test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => 
   assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'standard' });
   assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'standard' });
   assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'deep' });
+  assert.deepEqual(logic.parseModeSelection('local:research'), { mode: 'local', level: 'research' });
   assert.deepEqual(logic.parseModeSelection('pro'), { mode: 'pro', level: 'standard' });
   // Valeurs inconnues ou anciennes (« local » seul) : repli standard.
   assert.deepEqual(logic.parseModeSelection('local'), { mode: 'local', level: 'standard' });
@@ -71,6 +72,7 @@ test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => 
 test('buildMessagesPayload valide le contenu et envoie mode + level', () => {
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'standard' });
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:deep'), { content: 'bonjour', mode: 'local', level: 'deep' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:research'), { content: 'bonjour', mode: 'local', level: 'research' });
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'pro'), { content: 'bonjour', mode: 'pro', level: 'standard' });
   // Sélection inconnue : ramenée à local/standard.
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'standard' });
@@ -92,6 +94,8 @@ test('formatMessage expose le niveau, son libellé et les sources', () => {
   assert.equal(pro.modeLabel, 'Pro');
   assert.equal(pro.level, 'standard');
   assert.deepEqual(pro.sources, []);
+  const investigation = logic.formatMessage({ role: 'assistant', mode: 'local', level: 'research', status: 'done' });
+  assert.equal(investigation.modeLabel, 'Investigation');
 });
 
 test('formatRelativeDate et formatTime', () => {

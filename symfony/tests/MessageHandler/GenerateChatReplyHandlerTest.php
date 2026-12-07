@@ -14,6 +14,7 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProUsageService;
@@ -338,6 +339,19 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     $repository,
                     $researchKeyValues,
                     $contextBuilder,
+                    new ChatReplyTokensStats($researchKeyValues),
+                ),
+                new ChatInvestigationService(
+                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                    new ChatResearchService(
+                        new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                        $repository,
+                        $researchKeyValues,
+                        $contextBuilder,
+                        new ChatReplyTokensStats($researchKeyValues),
+                    ),
+                    $contextBuilder,
+                    $researchKeyValues,
                     new ChatReplyTokensStats($researchKeyValues),
                 ),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),

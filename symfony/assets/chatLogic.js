@@ -14,8 +14,8 @@
   const POLL_DELAY_MS = 3000;
   const MAX_CONTENT_LENGTH = 4000;
   const MODES = ['local', 'pro'];
-  const LEVELS = ['standard', 'deep'];
-  const LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', pro: 'Pro' };
+  const LEVELS = ['standard', 'deep', 'research'];
+  const LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', research: 'Investigation', pro: 'Pro' };
   const STATUTS_EN_COURS = ['pending', 'running', 'waiting'];
 
   /** Délai avant le prochain polling selon le statut du dernier message assistant. */
@@ -73,7 +73,8 @@
 
   /**
    * Interprète la valeur du sélecteur de mode (« local:standard »,
-   * « local:deep », « pro » ou « local » historique) en { mode, level } pour l'API.
+   * « local:deep », « local:research », « pro » ou « local » historique) en
+   * { mode, level } pour l'API.
    */
   function parseModeSelection(value) {
     if (value === 'pro') {

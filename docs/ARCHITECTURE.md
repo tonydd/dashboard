@@ -131,15 +131,16 @@ génération :
 
 - **Entités** : `ChatConversation` (titre, flag `archived`, scoping user) et
   `ChatMessage` (rôle user/assistant, contenu, mode `local`/`pro`, niveau
-  `standard`/`deep`, statut `pending`/`running`/`waiting`/`done`/`error`,
+  `standard`/`deep`/`research`, statut `pending`/`running`/`waiting`/`done`/`error`,
   `summary`/`keywords` pour la mémoire).
 - **Mode local** : le handler Messenger `GenerateChatReplyHandler` appelle le
   middleware LLM de `192.168.1.59:8090` (`POST /v1/chat/completions`,
   `RESEARCH_MIDDLEWARE_URL`/`RESEARCH_MIDDLEWARE_TOKEN`, verrou fichier côté
-  middleware → 409). Deux modes : **Recherche** (niveau `standard`, par défaut)
-  et **Réflexion** (niveau `deep`, raisonnement activé) ; un profil interne
-  « fast » (`ChatMiddlewareClient::PROFILE_INTERNAL`) sert aux appels techniques
-  (planification des requêtes, résumés mémoire). En dev, tunnel SSH
+  middleware → 409). Trois modes : **Recherche** (niveau `standard`, par
+  défaut), **Réflexion** (niveau `deep`, raisonnement activé) et
+  **Investigation** (niveau `research` — voir plus bas) ; des profils internes
+  « fast »/« fast_low » (`ChatMiddlewareClient::PROFILE_INTERNAL[/_REASONING]`)
+  servent aux appels techniques (planification des requêtes, résumés mémoire). En dev, tunnel SSH
   `ssh -N -L 8090:127.0.0.1:8090 anthony@192.168.1.59` ; le conteneur `php`
   de dev ne joint pas directement le réseau de l'hôte (pare-feu), les workers
   Messenger manuels tournent en `--network host`. Alternative sans tunnel :
@@ -185,6 +186,26 @@ génération :
   user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
   la planification des requêtes reçoit un contexte récent borné, pour que les
   relances (« et pour X ? ») produisent des recherches autonomes.
+- **Mode Investigation** (niveau `research`) : recherche multi-tours à haute
+  fiabilité pour les questions complexes — le mode est **très lent**
+  (plusieurs minutes), l'UI l'annonce explicitement et l'ETA de la génération
+  est plafonnée à 30 min au lieu de 5. `ChatInvestigationService` (routé par
+  `ChatStreamService` pour ce niveau) boucle jusqu'à 4 tours : planification
+  initiale (profil interne, la question brute en repli) → recherche
+  SearXNG + extraction plein texte (sources dédupliquées par URL entre les
+  tours, 20 sources cumulées max) → **évaluation** (profil `research`,
+  raisonnement maximal, JSON strict `answer`/`research_more`/`ask_user` avec
+  `next_queries`/`missing`). `answer` (ou épuisement des tours, ou JSON
+  invalide — repli sûr) → synthèse finale streamée sur toutes les sources
+  cumulées, section « Limites » obligatoire, pas de limite de mots ;
+  `research_more` → nouveau tour avec les requêtes de l'évaluation ;
+  `ask_user` → message streamé demandant à l'utilisateur les informations
+  manquantes (les sources déjà collectées accompagnent la demande, la
+  réponse se fait dans la conversation en gardant le mode sélectionné).
+  Les prompts (évaluation, synthèse, clarification) sont éditables dans
+  l'admin « Chat IA ». Le profil `research` du middleware (max_tokens 8000,
+  temperature 0.1, reasoning_effort high) doit exister côté middleware —
+  l'admin l'édite via `PUT /admin/config`.
 - **Middleware (config dynamique)** : les paramètres des profils et du serveur
   vivent dans `/var/lib/local-research-agent/llm-config.json` (`llm_config.py`,
   sections « profiles » = effet immédiat par requête, « server » = paramètres

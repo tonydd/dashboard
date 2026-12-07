@@ -66,7 +66,12 @@ donc re-vérifier avant de supposer où tourne un service.
   its events over Valkey — `chat:stream:{id}` lists; the Stop button only
   detaches the stream), then the
   conversation gets renamed within ~2 min (or force with
-  `php bin/console app:chat:summarize`). To test the "model unavailable"
+  `php bin/console app:chat:summarize`). The Investigation mode
+  (`local:research`) is a multi-turn research loop (planning → SearXNG →
+  evaluation → final synthesis, up to 4 turns; it may answer by asking the
+  user for clarification) — it needs the `research` profile in the
+  middleware, present in the local stub; on the home server it must exist in
+  `llm-config.json`. To test the "model unavailable"
   path, stop the middleware container mid-session: the message shows
   « Modèle indisponible, requête en attente, traitement automatique »
   (status `waiting`) and completes by itself once the stub is back. Reloading

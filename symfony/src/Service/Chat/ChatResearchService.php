@@ -67,7 +67,7 @@ final readonly class ChatResearchService
      * et extraite (trafilatura côté middleware) au lieu du simple extrait de
      * moteur de recherche. Les autres gardent l'extrait SearXNG.
      */
-    private const EXTRACT_URLS_PER_LEVEL = ['standard' => 3, 'deep' => 6];
+    private const EXTRACT_URLS_PER_LEVEL = ['standard' => 3, 'deep' => 6, 'research' => 6];
     private const EXTRACT_MAX_CHARS = 2000;
     /** Fenêtre de l'historique transmis à la synthèse (messages, pas échanges). */
     private const HISTORY_MESSAGES = 8;
@@ -92,9 +92,9 @@ final readonly class ChatResearchService
      * pour l'estimation de progression/ETA du flux quand aucun snapshot de
      * configuration n'est disponible (ChatLlmProfiles).
      */
-    private const LEVEL_MAX_TOKENS = ['standard' => 700, 'deep' => 3000];
+    private const LEVEL_MAX_TOKENS = ['standard' => 700, 'deep' => 3000, 'research' => 8000];
 
-    private const FRENCH_CONTEXT_RULE = '- La question est en français et porte sur le contexte français : appuie-toi prioritairement sur des sources françaises (administration, droit, marché, pratiques en France). Ne cite des sources étrangères (ex. américaines) que si elles sont vraiment pertinentes.';
+    public const FRENCH_CONTEXT_RULE = '- La question est en français et porte sur le contexte français : appuie-toi prioritairement sur des sources françaises (administration, droit, marché, pratiques en France). Ne cite des sources étrangères (ex. américaines) que si elles sont vraiment pertinentes.';
 
     /** Limite de mots par défaut de la première réponse d'une conversation. */
     public const DEFAULT_MAX_WORDS_FIRST = 120;
@@ -103,7 +103,7 @@ final readonly class ChatResearchService
     public const DEFAULT_MAX_WORDS_FOLLOWUP = 300;
 
     /** Le Minichat est exclusivement francophone : réponse et recherche toujours en français. */
-    private const LANGUAGE_NAME = 'français';
+    public const LANGUAGE_NAME = 'français';
 
     /** Code de langue SearXNG pour biaiser les résultats de recherche. */
     private const SEARXNG_LANGUAGE = 'fr-FR';
@@ -305,8 +305,8 @@ PROMPT;
         ]);
     }
 
-    /** max_tokens effectif du niveau : snapshot admin (ChatLlmProfiles), sinon fallback constant. */
-    private function effectiveMaxTokens(ChatMessageLevel $level): int
+    /** max_tokens effectif du niveau : snapshot admin (ChatLlmProfiles), sinon fallback constant. Public : réutilisé par le mode Investigation. */
+    public function effectiveMaxTokens(ChatMessageLevel $level): int
     {
         $snapshot = $this->keyValues->getValue(KeyValueKey::ChatLlmProfiles);
         if (is_array($snapshot)) {
@@ -434,10 +434,13 @@ PROMPT;
     }
 
     /**
+     * Sources publiques persistées sur le message (sans le contenu des
+     * extraits). Public : réutilisé par le mode Investigation.
+     *
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{id: int, title: string, url: string}>
      */
-    private function publicSources(array $sources): array
+    public function publicSources(array $sources): array
     {
         return array_map(
             static fn (array $source): array => [
@@ -449,7 +452,8 @@ PROMPT;
         );
     }
 
-    private function lastUserQuestion(ChatConversation $conversation): string
+    /** Dernière question user de la conversation. Public : réutilisé par le mode Investigation. */
+    public function lastUserQuestion(ChatConversation $conversation): string
     {
         foreach (array_reverse($this->messages->findByConversationOrdered($conversation)) as $message) {
             if ($message->getRole() === ChatMessageRole::User && trim($message->getContent()) !== '') {
@@ -462,14 +466,16 @@ PROMPT;
 
     /**
      * @return array<int, string> requêtes de recherche ; vide = relance sans
-     *                             recherche (le modèle a jugé le contexte suffisant)
+     *                             recherche (le modèle a jugé le contexte suffisant).
+     *                             Public : le mode Investigation planifie son
+     *                             premier tour via ce mécanisme.
      */
-    private function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
+    public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
             return [];
         }
-        $maxQueries = $level === ChatMessageLevel::Deep ? 5 : 3;
+        $maxQueries = in_array($level, [ChatMessageLevel::Deep, ChatMessageLevel::Investigation], true) ? 5 : 3;
         // Relance (réponse assistant antérieure) : le profil avec raisonnement
         // léger décide si une recherche est nécessaire ; première question :
         // recherche systématique via le profil « fast » habituel.
@@ -484,7 +490,12 @@ PROMPT;
                 0.15,
                 $followup ? ChatMiddlewareClient::PROFILE_INTERNAL_REASONING : ChatMiddlewareClient::PROFILE_INTERNAL,
             );
-        } catch (ChatMiddlewareException) {
+        } catch (ChatMiddlewareException $e) {
+            if (in_array($e->reason, [ChatMiddlewareException::REASON_BUSY, ChatMiddlewareException::REASON_UNAVAILABLE], true)) {
+                // Indisponible/occupé : propage pour le statut Waiting du
+                // message (retry automatique), pas de repli dégradé.
+                throw $e;
+            }
             // Échec de la planification (ex. profil fast_low pas encore déployé
             // côté middleware) : repli sur la question brute, la recherche a lieu.
             return [$question];
@@ -567,7 +578,8 @@ PROMPT;
         return implode("\n", $lines);
     }
 
-    private function truncate(string $text, int $maxChars): string
+    /** Troncature à maxChars, avec ellipse. Public : réutilisé par le mode Investigation. */
+    public function truncate(string $text, int $maxChars): string
     {
         return mb_strlen($text) <= $maxChars ? $text : mb_substr($text, 0, $maxChars).'…';
     }
@@ -576,12 +588,12 @@ PROMPT;
      * @param array<int, string> $queries
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
-    private function searchWeb(array $queries, ChatMessageLevel $level): array
+    public function searchWeb(array $queries, ChatMessageLevel $level): array
     {
         // Recherche : 5 sources max (3 à 5 selon les résultats) ; Réflexion : borne technique.
         $maxSources = match ($level) {
             ChatMessageLevel::Standard => 5,
-            ChatMessageLevel::Deep => self::MAX_SOURCES_DEEP,
+            ChatMessageLevel::Deep, ChatMessageLevel::Investigation => self::MAX_SOURCES_DEEP,
         };
         // Préférences = noms de moteurs SearXNG et/ou domaines (ex. "qwant",
         // "service-public.fr"). Le paramètre `engines` de SearXNG ne restreint
@@ -678,7 +690,7 @@ PROMPT;
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
-    private function enrichWithFullText(array $sources, ChatMessageLevel $level): array
+    public function enrichWithFullText(array $sources, ChatMessageLevel $level): array
     {
         $max = self::EXTRACT_URLS_PER_LEVEL[$level->value] ?? 0;
         if ($max <= 0 || $sources === []) {
@@ -716,8 +728,9 @@ PROMPT;
      * Hygiène des citations : un petit modèle peut citer une source inexistante
      * ([7] alors qu'il n'y a que 3 sources). Les citations hors bornes sont
      * retirées du texte ; les sources affichées sous la réponse restent exactes.
+     * Public : réutilisé par le mode Investigation.
      */
-    private function cleanCitations(string $content, int $sourceCount): string
+    public function cleanCitations(string $content, int $sourceCount): string
     {
         if ($sourceCount <= 0) {
             // Réponse directe : toute citation résiduelle [n] est retirée.

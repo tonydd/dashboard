@@ -48,6 +48,11 @@ final class ChatStreamProgressTest extends TestCase
         // Débit très lent : l'ETA affichée reste plafonnée.
         $slow = ChatStreamProgress::compute(400, 4000, $start, $start + 0.0, $start + 10.0);
         self::assertSame(ChatStreamProgress::ETA_MAX_SECONDS, $slow['eta_seconds']);
+
+        // Mode Investigation : le plafond d'ETA est relevé (la réponse finale
+        // arrive après plusieurs tours de recherche, 5 min serait faux très tôt).
+        $investigation = ChatStreamProgress::compute(400, 8000, $start, $start + 0.0, $start + 100.0, ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION);
+        self::assertSame(ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION, $investigation['eta_seconds']);
     }
 
     public function testProgressIsCappedAndEtaShrinksToZeroAtEnd(): void

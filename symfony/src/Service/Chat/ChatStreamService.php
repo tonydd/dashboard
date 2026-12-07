@@ -5,6 +5,7 @@ namespace App\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
+use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageStatus;
 use App\Message\GenerateChatReply;
 use App\Exception\ChatMiddlewareException;
@@ -12,9 +13,10 @@ use App\Exception\MistralApiException;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Génère la réponse assistant (mode pro : Mistral, mode local : pipeline
- * recherche du ChatResearchService) en émettant un flux d'événements via
- * $emit :
+ * Génère la réponse assistant (mode pro : Mistral, mode local niveau
+ * Investigation : boucle multi-tours du ChatInvestigationService, autres
+ * niveaux : pipeline recherche du ChatResearchService) en émettant un flux
+ * d'événements via $emit :
  *   - ('created', ['messageId' => int])
  *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
@@ -40,6 +42,7 @@ final readonly class ChatStreamService
         private EntityManagerInterface $em,
         private ChatContextBuilder $contextBuilder,
         private ChatResearchService $researchService,
+        private ChatInvestigationService $investigationService,
         private MistralApiClient $mistralClient,
         private ChatProUsageService $proUsage,
         private ChatReplyTokensStats $replyTokens,
@@ -63,6 +66,11 @@ final readonly class ChatStreamService
             $conversation = $assistantMessage->getConversation();
             if ($assistantMessage->getMode() === 'pro') {
                 $content = $this->generatePro($conversation, $conversation->getUser(), $emit);
+            } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Investigation) {
+                // Mode Investigation : boucle multi-tours à haute fiabilité.
+                $result = $this->investigationService->runWithEvents($assistantMessage, $emit);
+                $content = $result['content'];
+                $assistantMessage->setSources($result['sources']);
             } else {
                 $result = $this->researchService->runWithEvents($assistantMessage, $emit);
                 $content = $result['content'];

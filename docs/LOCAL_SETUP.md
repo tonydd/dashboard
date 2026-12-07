@@ -220,17 +220,22 @@ consommateurs manuels de la section précédente tant que la stack tourne) :
   modèle que la production (LFM3-1.7B Q4_K_M), sur CPU.
 - `middleware` : émulation locale du research-middleware
   (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
-  (Bearer token, `level` fast/standard/deep, verrou 409, `/health`,
-  `/admin/config`). La génération est réelle ; la recherche web et l'extraction
-  renvoient des réponses déterministes en dur (pas de SearXNG local). Publié
-  sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le débogage — le décaler si
-  le tunnel SSH vers `.59` est actif.
+  (Bearer token, `level` fast/fast_low/standard/deep/research, verrou 409,
+  `/health`, `/admin/config`). La génération est réelle ; la recherche web et
+  l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
+  local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le
+  débogage — le décaler si le tunnel SSH vers `.59` est actif.
 
 Vérification rapide du pipeline complet (génération → sweep mémoire → résumé →
 renommage) :
 
 1. Se connecter au dashboard (`/login`), ouvrir `/chat`, envoyer un message en
    mode Recherche : la réponse arrive en SSE avec des sources.
+1b. Mode **Investigation** (sélecteur de mode) : la réponse passe par
+   plusieurs tours de recherche (étapes « Tour 1/4 », « évaluation des
+   éléments collectés ») — le modèle 1,7 B produit souvent une évaluation
+   hors format JSON, auquel cas le repli sûr répond après le premier tour ;
+   le mode est très lent par conception (l'UI et l'ETA le disent).
 2. Attendre ~2 min (sweep chaque minute + délai d'1 min après la réponse) : la
    conversation est renommée avec un titre court généré par le modèle.
 3. Pour court-circuiter le délai : `docker compose exec -T php sh -c 'cd
@@ -258,7 +263,7 @@ suivie en direct ; le polling 3 s ne reste qu'en repli. Trois chemins faciles
   la page (F5) pendant la génération : la bulle retrouve le texte déjà généré
   et continue de se remplir en direct jusqu'au bout (barre de progression et
   ETA visible ; l'ETA est masquée tant que le débit n'est pas fiable, puis
-  plafonnée à 300 s).
+  plafonnée à 300 s — 30 min en mode Investigation).
 
 Deux pièges classiques après une modification de code sur cette stack :
 
