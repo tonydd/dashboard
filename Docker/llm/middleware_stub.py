@@ -55,7 +55,7 @@ LOCK_PATH = STUB_STATE_DIR / "research.lock"
 
 # Vraies valeurs de ~/Nextcloud/Logiciels/local-research-agent/llm_config.py,
 # pour que l'admin « Chat IA » du dashboard se comporte comme en production.
-PROFILE_NAMES = ("fast", "fast_low", "standard", "deep", "research", "assistant")
+PROFILE_NAMES = ("fast", "fast_low", "standard", "deep", "research", "assistant", "office")
 REASONING_EFFORTS = {"none", "low", "medium", "high"}
 DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     "fast": {
@@ -87,6 +87,12 @@ DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     # raisonnement léger pour des décisions fiables sur le petit modèle.
     "assistant": {
         "max_tokens": 2000, "temperature": 0.15, "top_p": 0.9,
+        "reasoning_effort": "low", "top_k": None, "repeat_penalty": None, "extra": {},
+    },
+    # Complétions IA « bureau » (plugin IA du document server Euro-Office) :
+    # réponse raisonnablement rapide, raisonnement léger.
+    "office": {
+        "max_tokens": 1500, "temperature": 0.2, "top_p": 0.9,
         "reasoning_effort": "low", "top_k": None, "repeat_penalty": None, "extra": {},
     },
 }

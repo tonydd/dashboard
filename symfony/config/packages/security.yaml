@@ -40,6 +40,9 @@ security:
         # Machine-to-machine ingestion by the local ha-collector; the
         # controller itself enforces the HOME_PUSH_TOKEN bearer token.
         - { path: ^/api/home/states$, roles: PUBLIC_ACCESS }
+        # Machine-to-machine AI completions for the Euro-Office document
+        # server; the controller itself enforces the OFFICE_AI_TOKEN bearer token.
+        - { path: ^/api/chat/office/(chat/)?completions$, roles: PUBLIC_ACCESS }
         - { path: ^/api, roles: ROLE_VIEWER }
 
 when@test:

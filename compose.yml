@@ -34,6 +34,8 @@ services:
       RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-}
       MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
       MISTRAL_MODEL: ${MISTRAL_MODEL:-mistral-large-latest}
+      OFFICE_AI_TOKEN: ${OFFICE_AI_TOKEN:-}
+      OFFICE_AI_BACKEND: ${OFFICE_AI_BACKEND:-local}
       # The built-in server is single-threaded by default; workers are needed
       # so the solar SSE stream does not block every other dev request.
       PHP_CLI_SERVER_WORKERS: 8
