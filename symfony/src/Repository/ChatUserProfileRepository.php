@@ -32,7 +32,8 @@ class ChatUserProfileRepository extends ServiceEntityRepository
         $profile = $this->findProfile($user);
         if (!$profile instanceof ChatUserProfile) {
             $profile = new ChatUserProfile($user);
-            $this->_em->persist($profile);
+            // $_em est privé depuis Doctrine ORM 3 : passer par getEntityManager().
+            $this->getEntityManager()->persist($profile);
         }
         $profile->setProfile($content);
         $profile->setUpdatedAt(new \DateTimeImmutable());
