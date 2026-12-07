@@ -218,10 +218,11 @@ génération :
   `assistant` doit exister côté middleware (défaut : max_tokens 2000,
   temperature 0.15, reasoning_effort low) — un niveau inconnu du middleware
   est toléré (paramètres par défaut du serveur).
-- **Pipeline shopping** (outil `product_search` du mode Assistant) : trois
-  couches sur le serveur home, combinées par `ChatHomeToolsService` (chaque
-  couche est best effort — un échec est listé dans `siteErrors`, l'outil ne
-  plante jamais) : ① **métamoteur Node + Chromium headless** (conteneur
+- **Pipeline shopping** (tous les modes locaux, activable par mode dans
+  l'admin « Chat IA » — défaut : actif partout) : trois couches sur le serveur
+  home, combinées par `ChatHomeToolsService`/`ChatResearchService` (chaque
+  couche est best effort — un échec est omis, la requête ne plante jamais) :
+  ① **métamoteur Node + Chromium headless** (conteneur
   `local-research-shopping` sur `127.0.0.1:8092`, source dans
   `/opt/local-research-agent/shopping` backupé dans
   `~/Nextcloud/Logiciels/local-research-agent/shopping/`) : rend les pages
@@ -235,6 +236,11 @@ génération :
   ③ **restriction `site:` sur les moteurs généraux** pour Fnac et Darty
   (titres et liens, sans prix — l'anti-bot direct est infranchissable sans
   navigateur ; la piste DataDome en mode headed/Xvfb reste ouverte).
+  Modes Recherche/Réflexion/Investigation : la planification peut marquer
+  des requêtes produit (`"shopping"` dans le JSON de planification), routées
+  vers les couches ① et ② (produits en tête des sources citées) ; mode
+  Assistant : outil `product_search` (couches ① ② ③ via `ChatHomeToolsService`,
+  le modèle choisit de le consulter).
 - **Mode Investigation** (niveau `research`) : recherche multi-tours à haute
   fiabilité pour les questions complexes — le mode est **très lent**
   (plusieurs minutes), l'UI l'annonce explicitement et l'ETA de la génération
@@ -291,9 +297,16 @@ génération :
   de conversation, rechargement de page, flux interrompu) **re-attache**
   automatiquement le relais SSE : le texte déjà généré est rejoué puis la fin
   suivie en direct ; le polling 3 s ne reste qu'en repli si le ré-attachement
-  échoue. Le bouton Stop détache seulement le flux (la génération continue en
-  arrière-plan ; pas de ré-attachement automatique immédiat, la sélection
-  explicite de la conversation le relance).
+  échoue. **Bouton Stop** : annulation réelle de la génération —
+  `POST .../messages/{id}/stop` pose le statut `stopped` (statut terminal,
+  verrou libéré immédiatement) ; le worker le détecte à son prochain point
+  d'émission (token/étape, lecture DB bornée à 1/16 des événements), persiste
+  le texte partiel déjà streamé, publie « stopped » et la fermeture du flux
+  HTTP libère le verrou du middleware. Le flux SSE attaché se termine sur
+  l'événement `stopped` avec l'état final cohérent ; pas de résumé mémoire ni
+  de notification push sur un message arrêté, pas de ré-attachement (statut
+  terminal). Un message arrêté ne se relance pas (retry = messages en erreur
+  uniquement) : renvoyer la question crée un nouvel échange.
 - **Progression/ETA** : `ChatStreamProgress` cale la barre sur une longueur
   ATTENDUE de réponse — moyenne glissante EWMA par profil (`standard`/`deep`/
   `pro`, `KeyValue` `chat_reply_tokens_rolling`, plafonnée par `max_tokens`)

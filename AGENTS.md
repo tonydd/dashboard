@@ -68,8 +68,11 @@ donc re-vérifier avant de supposer où tourne un service.
   messenger/scheduler workers — see docs/LOCAL_SETUP.md "Chat IA : stack LLM de
   test locale"). Verify: a chat reply streams with sources (generation is
   async: POST /messages/stream dispatches to the Messenger worker and relays
-  its events over Valkey — `chat:stream:{id}` lists; the Stop button only
-  detaches the stream), then the
+  its events over Valkey — `chat:stream:{id}` lists; the Stop button cancels
+  the generation server-side: POST .../messages/{id}/stop sets status
+  `stopped`, the worker detects it at its next emit point, keeps the partial
+  text and frees the lock — the SSE stream ends with a `stopped` event), then
+  the
   conversation gets renamed within ~2 min (or force with
   `php bin/console app:chat:summarize`). The Investigation mode
   (`local:research`) is a multi-turn research loop (planning → SearXNG →
