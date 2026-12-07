@@ -258,18 +258,65 @@ PROMPT;
      * Limites de longueur des réponses (mots), éditables dans l'admin :
      * première réponse de la conversation vs échanges suivants. 0 = illimité.
      *
+     * Sans niveau : valeurs globales (héritage des réglages historiques).
+     * Avec niveau : limite du profil si elle est configurée, sinon repli —
+     * Recherche/Réflexion héritent des valeurs globales, Investigation et
+     * Assistant restent illimités (comportement historique de ces modes).
+     *
      * @return array{first: int, followup: int}
      */
-    public function replyLengthRules(): array
+    public function replyLengthRules(?ChatMessageLevel $level = null): array
     {
         $stored = $this->keyValues->getValue(KeyValueKey::ChatReplyLength);
         $first = is_array($stored) && isset($stored['first']) ? (int) $stored['first'] : self::DEFAULT_MAX_WORDS_FIRST;
         $followup = is_array($stored) && isset($stored['followup']) ? (int) $stored['followup'] : self::DEFAULT_MAX_WORDS_FOLLOWUP;
-
-        return [
+        $global = [
             'first' => max(0, $first),
             'followup' => max(0, $followup),
         ];
+
+        if ($level === null) {
+            return $global;
+        }
+
+        $defaults = in_array($level, [ChatMessageLevel::Investigation, ChatMessageLevel::Assistant], true)
+            ? ['first' => 0, 'followup' => 0]
+            : $global;
+        $perProfile = $this->keyValues->getValue(KeyValueKey::ChatReplyLengthProfiles);
+        $profile = is_array($perProfile) && isset($perProfile[$level->value]) && is_array($perProfile[$level->value])
+            ? $perProfile[$level->value]
+            : [];
+
+        return [
+            'first' => isset($profile['first']) && is_numeric($profile['first']) ? max(0, (int) $profile['first']) : $defaults['first'],
+            'followup' => isset($profile['followup']) && is_numeric($profile['followup']) ? max(0, (int) $profile['followup']) : $defaults['followup'],
+        ];
+    }
+
+    /**
+     * Réglages de longueur par profil pour l'admin « Chat IA » : valeur
+     * enregistrée (null = hériter du repli) et valeur effective.
+     *
+     * @return array<string, array{first: int|null, followup: int|null, first_effective: int, followup_effective: int}>
+     */
+    public function replyLengthProfileSettings(): array
+    {
+        $perProfile = $this->keyValues->getValue(KeyValueKey::ChatReplyLengthProfiles);
+        $settings = [];
+        foreach (ChatMessageLevel::cases() as $level) {
+            $stored = is_array($perProfile) && isset($perProfile[$level->value]) && is_array($perProfile[$level->value])
+                ? $perProfile[$level->value]
+                : [];
+            $effective = $this->replyLengthRules($level);
+            $settings[$level->value] = [
+                'first' => isset($stored['first']) && is_numeric($stored['first']) ? (int) $stored['first'] : null,
+                'followup' => isset($stored['followup']) && is_numeric($stored['followup']) ? (int) $stored['followup'] : null,
+                'first_effective' => $effective['first'],
+                'followup_effective' => $effective['followup'],
+            ];
+        }
+
+        return $settings;
     }
 
     /** Prompt enregistré en KeyValue, ou le défaut si absent/vide. */
@@ -299,8 +346,12 @@ PROMPT;
     }
 
     /**
-     * Enregistre les prompts système et les limites de longueur (admin
-     * « Chat IA »). Un prompt vide signifie « revenir au défaut ».
+     * Enregistre les prompts système et les limites de longueur par profil
+     * (admin « Chat IA »). Un prompt vide signifie « revenir au défaut » ;
+     * une limite null signifie « hériter du repli » (valeur globale pour
+     * Recherche/Réflexion, illimité pour Investigation/Assistant).
+     *
+     * @param array<string, array{first: int|null, followup: int|null}> $replyLengths clés = valeurs de ChatMessageLevel
      */
     public function savePrompts(
         string $planning,
@@ -309,8 +360,7 @@ PROMPT;
         string $synthesisDeep,
         string $synthesisStandardDirect,
         string $synthesisDeepDirect,
-        int $replyLengthFirst,
-        int $replyLengthFollowup,
+        array $replyLengths,
     ): void {
         $this->keyValues->setValue(KeyValueKey::ChatPromptPlanning, trim($planning));
         $this->keyValues->setValue(KeyValueKey::ChatPromptPlanningFollowup, trim($planningFollowup));
@@ -318,10 +368,7 @@ PROMPT;
         $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeep, trim($synthesisDeep));
         $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisStandardDirect, trim($synthesisStandardDirect));
         $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeepDirect, trim($synthesisDeepDirect));
-        $this->keyValues->setValue(KeyValueKey::ChatReplyLength, [
-            'first' => max(0, $replyLengthFirst),
-            'followup' => max(0, $replyLengthFollowup),
-        ]);
+        $this->keyValues->setValue(KeyValueKey::ChatReplyLengthProfiles, $replyLengths);
     }
 
     /** max_tokens effectif du niveau : snapshot admin (ChatLlmProfiles), sinon fallback constant. Public : réutilisé par le mode Investigation. */
@@ -967,7 +1014,7 @@ PROMPT;
     {
         // Première réponse de la conversation : limite courte et synthétique ;
         // échanges suivants : la limite configurée « approfondissement ».
-        $lengthRules = $this->replyLengthRules();
+        $lengthRules = $this->replyLengthRules($level);
         $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
 
         if ($sources === []) {
@@ -1005,7 +1052,8 @@ PROMPT;
     }
 
     /** Vrai si la conversation contient déjà une réponse assistant (échange précédent). */
-    private function hasPriorReply(ChatConversation $conversation): bool
+    /** Vrai si la conversation contient déjà une réponse assistant : public, réutilisé par Investigation et Assistant. */
+    public function hasPriorReply(ChatConversation $conversation): bool
     {
         foreach ($this->messages->findByConversationOrdered($conversation) as $message) {
             if ($message->getRole() === ChatMessageRole::Assistant && trim($message->getContent()) !== '') {

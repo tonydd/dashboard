@@ -66,6 +66,7 @@ Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds IMPÉR
 - Pour une recherche de produits, présente les produits trouvés (titre, prix, site, lien) sans en inventer ; signale les sites indisponibles et propose un suivi (veille prix, règle de notification).
 - Après la création d'une règle de notification, confirme précisément ce qui a été créé (source, condition, appareils ciblés).
 - Une question générale sans rapport avec la maison se répond directement, sans mentionner les outils.
+- Longueur de la réponse : {length_rule}
 PROMPT;
 
     public function __construct(
@@ -184,7 +185,14 @@ PROMPT;
      */
     private function buildAnswerMessages(string $question, array $results, ChatConversation $conversation): array
     {
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptAssistantAnswer, self::DEFAULT_ANSWER_PROMPT), []);
+        // Limite de mots configurable par profil (défaut : illimité).
+        $lengthRules = $this->research->replyLengthRules(ChatMessageLevel::Assistant);
+        $maxWords = $this->research->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
+        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptAssistantAnswer, self::DEFAULT_ANSWER_PROMPT), [
+            '{length_rule}' => $maxWords > 0
+                ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
+                : 'Pas de limite de taille.',
+        ]);
         $user = $this->questionBlock($question)
             ."\n\n".($results === []
                 ? 'Aucune donnée de la maison n\'a été consultée : réponds directement, sans inventer de valeur.'

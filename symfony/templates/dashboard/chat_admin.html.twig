@@ -205,19 +205,35 @@
     <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_prompts') }}">
 
     <h2 class="status-section-title">Longueur des réponses & prompts système</h2>
-    <p class="status-detail">La limite de mots injectée dans les prompts système dépend du moment de la conversation : première réponse courte et synthétique, puis de la place pour approfondir lors des échanges suivants. 0 = illimité. Effet au prochain échange, sans redémarrage.</p>
+    <p class="status-detail">Limites de mots injectées dans les prompts système via le placeholder {length_rule}, réglables <strong>par mode et par moment de la conversation</strong> : première réponse courte et synthétique, puis de la place pour approfondir lors des échanges suivants. 0 = illimité, champ vide = hériter du repli (affiché en placeholder). Effet au prochain échange, sans redémarrage.</p>
 
     <div class="chat-admin-grid">
-      <div class="chat-admin-field">
-        <label for="reply_length_first">Mots max — première réponse</label>
-        <input type="number" id="reply_length_first" name="reply_length_first" value="{{ replyLength.first }}" min="0" max="2000">
-        <p class="chat-admin-help">Limite de mots demandée à la première réponse d’une conversation (celle qui répond au tout premier message) : courte et synthétique, pour inviter à approfondir par des questions de suivi. Défaut : 120. 0 = illimité.</p>
-      </div>
-      <div class="chat-admin-field">
-        <label for="reply_length_followup">Mots max — échanges suivants</label>
-        <input type="number" id="reply_length_followup" name="reply_length_followup" value="{{ replyLength.followup }}" min="0" max="2000">
-        <p class="chat-admin-help">Limite de mots des réponses après la première : laisse la place à l’approfondissement quand l’utilisateur rebondit. Défaut : 300. 0 = illimité. Ces deux limites s’appliquent aux modes Recherche et Réflexion via le placeholder {length_rule} des prompts.</p>
-      </div>
+      {% for level_key, level_label in {
+        'standard': 'Recherche',
+        'deep': 'Réflexion',
+        'research': 'Investigation',
+        'assistant': 'Assistant',
+      } %}
+      <fieldset class="chat-admin-profile">
+        <legend>{{ level_label }} <code>{{ level_key }}</code></legend>
+        <div class="chat-admin-grid">
+          <div class="chat-admin-field">
+            {% set field_id = 'reply-length-' ~ level_key ~ '-first' %}
+            <label for="{{ field_id }}">Mots max — première réponse</label>
+            <input type="number" id="{{ field_id }}" name="reply_length[{{ level_key }}][first]" min="0" max="2000"
+                   value="{{ replyLengths[level_key].first ?? '' }}" placeholder="{{ replyLengths[level_key].first_effective }}">
+            <p class="chat-admin-help">{% if level_key in ['research', 'assistant'] %}Défaut du mode : illimité (0).{% else %}Limite de la première réponse : courte et synthétique.{% endif %} Vide = hériter du repli ({{ replyLengths[level_key].first_effective }} mots).</p>
+          </div>
+          <div class="chat-admin-field">
+            {% set field_id = 'reply-length-' ~ level_key ~ '-followup' %}
+            <label for="{{ field_id }}">Mots max — échanges suivants</label>
+            <input type="number" id="{{ field_id }}" name="reply_length[{{ level_key }}][followup]" min="0" max="2000"
+                   value="{{ replyLengths[level_key].followup ?? '' }}" placeholder="{{ replyLengths[level_key].followup_effective }}">
+            <p class="chat-admin-help">Limite des réponses après la première : laisse la place à l’approfondissement quand l’utilisateur rebondit. Vide = hériter du repli ({{ replyLengths[level_key].followup_effective }} mots).</p>
+          </div>
+        </div>
+      </fieldset>
+      {% endfor %}
     </div>
 
     <div class="chat-admin-grid">
@@ -278,7 +294,7 @@
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_investigation_synthesis">Prompt système — Investigation : synthèse finale</label>
       <textarea id="prompt_investigation_synthesis" name="prompt_investigation_synthesis" rows="10" spellcheck="false">{{ prompts.investigationSynthesis }}</textarea>
-      <p class="chat-admin-help">Réponse finale du mode Investigation, sur l’ensemble des sources cumulées des tours. Mêmes placeholders que la synthèse Réflexion ({language}, {french_context}, {preferred_sources}) ; pas de limite de mots — le mode vise l’exhaustivité fiable, au prix de la lenteur. Vide = défaut.</p>
+      <p class="chat-admin-help">Réponse finale du mode Investigation, sur l’ensemble des sources cumulées des tours. Mêmes placeholders que la synthèse Réflexion ({language}, {french_context}, {preferred_sources}) plus {length_rule} (limite de mots configurable plus haut, défaut : illimité). Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
@@ -296,7 +312,7 @@
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_assistant_answer">Prompt système — Assistant : réponse finale</label>
       <textarea id="prompt_assistant_answer" name="prompt_assistant_answer" rows="8" spellcheck="false">{{ prompts.assistantAnswer }}</textarea>
-      <p class="chat-admin-help">Réponse finale du mode Assistant, streamée avec la question et les résultats d’outils réels (ne pas inventer de valeurs). Vide = défaut.</p>
+      <p class="chat-admin-help">Réponse finale du mode Assistant, streamée avec la question et les résultats d’outils réels (ne pas inventer de valeurs). Placeholder : {length_rule} (limite de mots configurable plus haut, défaut : illimité). Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-actions">

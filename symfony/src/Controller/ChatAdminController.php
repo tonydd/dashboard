@@ -95,7 +95,7 @@ class ChatAdminController extends AbstractController
             'server' => $config['server'] ?? self::DEFAULT_SERVER,
             'profileLabels' => self::PROFILE_LABELS,
             'prompts' => [...$this->researchService->effectivePrompts(), ...$this->investigationService->effectivePrompts(), ...$this->toolLoopService->effectivePrompts()],
-            'replyLength' => $this->researchService->replyLengthRules(),
+            'replyLengths' => $this->researchService->replyLengthProfileSettings(),
             'shoppingLevels' => $this->researchService->shoppingLevels(),
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
@@ -185,9 +185,18 @@ class ChatAdminController extends AbstractController
     #[IsCsrfTokenValid('admin_chat_prompts', tokenKey: '_csrf_token')]
     public function savePrompts(Request $request): Response
     {
+        // Limites de mots par profil : 8 champs reply_length[niveau][first|followup],
+        // vide = hériter du repli (globale pour Recherche/Réflexion, illimité sinon).
+        $lengthsInput = $request->request->all('reply_length');
+        $replyLengths = [];
         $error = null;
-        $first = $this->intOrError($request->request->get('reply_length_first'), 0, 2000, $error);
-        $followup = $this->intOrError($request->request->get('reply_length_followup'), 0, 2000, $error);
+        foreach (['standard', 'deep', 'research', 'assistant'] as $levelName) {
+            $row = is_array($lengthsInput[$levelName] ?? null) ? $lengthsInput[$levelName] : [];
+            $replyLengths[$levelName] = [
+                'first' => $this->nullableIntOrError($row['first'] ?? null, $levelName, 'première réponse', $error),
+                'followup' => $this->nullableIntOrError($row['followup'] ?? null, $levelName, 'échanges suivants', $error),
+            ];
+        }
         if ($error !== null) {
             return $this->redirectToIndex(error: $error);
         }
@@ -199,8 +208,7 @@ class ChatAdminController extends AbstractController
             (string) $request->request->get('prompt_synthesis_deep', ''),
             (string) $request->request->get('prompt_synthesis_standard_direct', ''),
             (string) $request->request->get('prompt_synthesis_deep_direct', ''),
-            $first,
-            $followup,
+            $replyLengths,
         );
         $this->investigationService->savePrompts(
             (string) $request->request->get('prompt_investigation_assessment', ''),
@@ -322,15 +330,20 @@ class ChatAdminController extends AbstractController
     }
 
     /**
-     * Entier validé avec bornes ; alimente $error (référence) en cas d'échec.
+     * Entier optionnel validé avec bornes ; null si vide (hériter du repli) ;
+     * alimente $error (référence) en cas de valeur non vide invalide.
      */
-    private function intOrError(mixed $value, int $min, int $max, ?string &$error = null): int
+    private function nullableIntOrError(mixed $value, string $profile, string $field, ?string &$error = null): ?int
     {
-        $int = is_numeric($value) ? (int) $value : -1;
-        if ($int < $min || $int > $max) {
-            $error = sprintf('Valeur invalide : entier entre %d et %d attendu.', $min, $max);
+        if ($value === null || trim((string) $value) === '') {
+            return null;
+        }
+        if (!is_numeric($value) || (int) $value < 0 || (int) $value > 2000) {
+            $error = sprintf('Limite de mots invalide (%s, %s) : entier entre 0 et 2000 attendu, vide pour hériter du repli.', $profile, $field);
+
+            return null;
         }
 
-        return max($min, $int);
+        return (int) $value;
     }
 }

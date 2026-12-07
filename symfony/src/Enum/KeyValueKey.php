@@ -39,6 +39,7 @@ enum KeyValueKey: string
     case ChatPromptAssistantTools = 'chat_prompt_assistant_tools';
     case ChatPromptAssistantAnswer = 'chat_prompt_assistant_answer';
     case ChatReplyLength = 'chat_reply_length';
+    case ChatReplyLengthProfiles = 'chat_reply_length_profiles';
     case ChatShoppingLevels = 'chat_shopping_levels';
     case ChatLlmProfiles = 'chat_llm_profiles';
     case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
