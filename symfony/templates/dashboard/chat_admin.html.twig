@@ -2,46 +2,57 @@
 {% block title %}Chat IA — Administration{% endblock %}
 {% block body %}
 
+{% set effort_labels = {
+  'none': 'none — coupé (direct)',
+  'low': 'low — activé',
+  'medium': 'medium — activé',
+  'high': 'high — activé',
+} %}
+
+{# Le thinking est actif pour un profil si le serveur laisse les requêtes
+   décider (reasoning auto) ET que le profil demande un effort != none. #}
+{% set serverLetsProfilesDecide = server.reasoning != 'none' %}
+
 {% set profile_fields = [
+  {key: 'reasoning_effort', label: 'Raisonnement (thinking)', type: 'select', options: ['none', 'low', 'medium', 'high'],
+   help: 'Paramètre le plus impactant du profil. none = phase de réflexion coupée pour ce mode : réponse immédiate, ≈5× plus rapide (mesuré : ~3 s au lieu de ~18-25 s). low/medium/high = thinking activé — sur le petit modèle LFM3 les trois niveaux sont quasi indifférenciés : pour faire varier l’intensité, jouez sur le budget raisonnement serveur plus bas.'},
   {key: 'max_tokens', label: 'max_tokens (tokens)', type: 'number',
-   help: 'Nombre maximal de tokens que le modèle peut produire pour cette réponse (1 token ≈ ¾ de mot en français). Au-delà, la réponse est coupée net : des réponses qui se terminent abruptement ou vides = l’augmenter ; pour des réponses plus courtes au quotidien, jouez plutôt sur les limites de mots plus bas. Valeurs : 1 à 32768. Défauts : 350 (Interne), 700 (Recherche), 3000 (Réflexion), 8000 (Investigation).'},
+   help: 'Plafond de tokens produits pour cette réponse, thinking inclus quand il est actif (au-delà, réponse coupée net : réponses abruptes ou vides = l’augmenter ; pour raccourcir au quotidien, préférez les limites de mots plus bas). Défauts : 350 (Interne), 700 (Recherche), 3000 (Réflexion), 8000 (Investigation). Valeurs : 1 à 32768.'},
   {key: 'temperature', label: 'temperature', type: 'number', step: '0.01',
-   help: 'Aléa dans le choix du mot suivant. 0 = toujours le mot le plus probable (déterministe, parfois répétitif) ; 0.15 = factuel et stable, recommandé pour une synthèse de sources ; 0.5 à 1 = réponses plus variées et créatives, au prix de la fiabilité. Valeurs : 0 à 2.'},
+   help: 'Aléa dans le choix du mot suivant. 0 = toujours le plus probable (déterministe, parfois répétitif) ; 0.15 = factuel et stable, recommandé ; 0.5 à 1 = plus varié, moins fiable. Valeurs : 0 à 2.'},
   {key: 'top_p', label: 'top_p', type: 'number', step: '0.01',
-   help: '« Nucleus sampling » : ne garde que les mots dont la probabilité cumulée atteint cette valeur (0.9 = 90 %). Complète la temperature en éliminant les mots improbables. Baisser (0.8) = plus sûr et plus plat ; monter (0.95 et plus) = plus varié. Valeurs : 0 à 1.'},
+   help: '« Nucleus sampling » : ne garde que les mots dont la probabilité cumulée atteint cette valeur (0.9 = 90 %). Baisser (0.8) = plus sûr et plus plat ; monter (0.95+) = plus varié. Valeurs : 0 à 1.'},
   {key: 'top_k', label: 'top_k', type: 'number',
-   help: 'Limite le tirage aux K mots les plus probables à chaque étape. Vide = défaut du serveur (50). Baisser (20) = réponses plus prévisibles ; monter (100 et plus) = plus de variété. Laisser vide en cas de doute.'},
+   help: 'Limite le tirage aux K mots les plus probables. Vide = défaut du serveur (50). Peu d’impact en pratique : laisser vide en cas de doute.'},
   {key: 'repeat_penalty', label: 'repeat_penalty', type: 'number', step: '0.01',
-   help: 'Pénalise les mots déjà produits dans la réponse (1.0 = aucune pénalité). Vide = défaut du serveur (1.1). Au-dessus de 1.2, le français peut se dégrader (mots éludés) ; en-dessous de 1.0, les répétitions reviennent. Valeurs : 0 à 4.'},
-  {key: 'reasoning_effort', label: 'reasoning_effort', type: 'select', options: ['none', 'low', 'medium', 'high'],
-   help: 'Effort de raisonnement LFM3 : phase de « thinking » avant la réponse. none = réponse immédiate (recommandé pour Interne et Recherche) ; low/medium/high = le modèle réfléchit davantage — plus lent, souvent plus juste sur les questions complexes (high recommandé pour Réflexion et Investigation).'},
+   help: 'Pénalise les mots déjà produits (1.0 = aucune pénalité). Vide = défaut du serveur (1.1). Au-dessus de 1.2 le français se dégrade ; en-dessous de 1.0 les répétitions reviennent. Valeurs : 0 à 4.'},
   {key: 'extra', label: 'Paramètres avancés (JSON)', type: 'textarea',
-   help: 'Paramètres supplémentaires passés tels quels à llama.cpp, en objet JSON. Exemples : {"min_p": 0.05}, {"stop": ["\\n\\n"]}, {"seed": 42}. Laisser {} sinon. Champs acceptés (non exhaustifs) : typical_p, mirostat, xtc_probability, dynatemp_range, presence_penalty, frequency_penalty…'},
+   help: 'Paramètres supplémentaires passés tels quels à llama.cpp, en objet JSON. Exemples : {"min_p": 0.05}, {"stop": ["\\n\\n"]}, {"seed": 42}. Peut aussi porter un chat_template_kwargs, ex. {"chat_template_kwargs": {"enable_thinking": true}} pour forcer le thinking même serveur coupé. Laisser {} sinon.'},
 ] %}
 
 {% set server_fields = [
+  {key: 'reasoning', label: 'Raisonnement serveur', type: 'select', options: ['auto', 'none'],
+   help: 'auto (recommandé) = chaque requête décide du thinking via le raisonnement de son profil — c’est le seul mode où les profils fonctionnent. none = thinking coupé côté serveur pour tout le monde, y compris les profils « activé » (seul un chat_template_kwargs explicite le réactive).'},
+  {key: 'reasoning_budget', label: 'Budget raisonnement (tokens) — intensité réelle du thinking', type: 'number',
+   help: 'Plafond de tokens de thinking par réponse : LA vraie molette d’intensité (low/medium/high des profils ne la font pas varier). Mesuré : 512 = bon équilibre ; en dessous de ~300 le thinking est tronqué et le raisonnement déborde dans la réponse visible ; 2048 = le petit modèle peut épuiser tout le budget sans conclure (réponses vides). Défaut : 512. Valeurs : 0 à 8192.'},
   {key: 'model', label: 'Modèle (Dépôt/Modèle-GGUF:QUANT)', type: 'text',
-   help: 'Modèle chargé au démarrage, au format Hugging Face « Dépôt/Modèle-GGUF:QUANT » (téléchargé au premier lancement seulement). Actuel : LiquidAI/LFM3-1.7B-GGUF:Q4_K_M (1,7 milliards de paramètres, quantization Q4_K_M ≈ 1,1 Go). ⚠ Un identifiant introuvable fait échouer le démarrage : le superviseur annule alors la modification et relance l’ancien modèle automatiquement.'},
+   help: 'Modèle chargé au démarrage, format Hugging Face « Dépôt/Modèle-GGUF:QUANT ». Actuel : LiquidAI/LFM3-1.7B-GGUF:Q4_K_M (Q4_K_M = 4 bits ≈ 1,1 Go — déjà le quant le plus compressé publié par Liquid ; les tokens/s sont limités par la bande passante mémoire, pas par la RAM). ⚠ Identifiant introuvable = démarrage échoué : le superviseur annule et relance l’ancien modèle.'},
   {key: 'ctx', label: 'Contexte — ctx (tokens)', type: 'number',
-   help: 'Taille du contexte en tokens, partagée entre le prompt (sources + historique) et la réponse. Plus grand = le modèle voit plus de sources, mais consomme plus de RAM (KV cache) ; en dessous de 8192, les réponses « Réflexion » riches en sources risquent d’être tronquées. Défaut : 32768. Valeurs : 512 à 131072.'},
+   help: 'Taille du contexte, partagée entre prompt (sources + historique) et réponse. Plus grand = plus de sources vues, plus de RAM (KV cache) ; en dessous de 8192 les réponses « Réflexion » riches en sources risquent d’être tronquées. Défaut : 32768. Valeurs : 512 à 131072.'},
   {key: 'threads', label: 'Threads génération — -t', type: 'number',
-   help: 'Threads CPU utilisés pendant la génération, token par token. Idéalement le nombre de cœurs physiques du serveur (4 sur DELL-SERVER-HOME). Trop de threads = contention, trop peu = réponses lentes.'},
+   help: 'Threads CPU de la génération token par token. Mettre le nombre de cœurs physiques (4 sur DELL-SERVER-HOME) — mesuré : -t 7 (hyperthreads) n’apporte aucun gain (15,7 vs 15,8 tok/s), la génération est limitée par la bande passante mémoire.'},
   {key: 'threads_batch', label: 'Threads ingestion prompt — -tb', type: 'number',
-   help: 'Threads utilisés pour l’ingestion du prompt (traitement par lots, avant la génération). Peut être plus élevé que les threads de génération. Défaut : 4.'},
+   help: 'Threads du traitement par lots du prompt, avant la génération. Peut être plus élevé que les threads de génération. Défaut : 4.'},
   {key: 'parallel', label: 'Slots parallèles — -np', type: 'number',
-   help: 'Nombre de génération simultanées que le serveur accepte. Le Minichat traite un échange à la fois (verrou 409 côté middleware) : laissez 1 — chaque slot divise le contexte disponible.'},
+   help: 'Générations simultanées acceptées. Le Minichat traite un échange à la fois (verrou 409 middleware) : laissez 1 — chaque slot divise le contexte disponible.'},
   {key: 'temp', label: 'temperature (défaut serveur)', type: 'number', step: '0.01',
-   help: 'Défaut serveur appliqué quand une requête ne précise pas la temperature — les profils ci-dessus la surchargent pour chaque mode. Sert surtout aux requêtes sans profil (autres clients du serveur LLM). Défaut : 0.1.'},
+   help: 'Défaut serveur quand une requête ne précise pas la temperature — les profils la surchargent. Surtout pour les requêtes sans profil (autres clients du serveur LLM). Défaut : 0.1.'},
   {key: 'top_k', label: 'top_k (défaut serveur)', type: 'number',
-   help: 'Défaut serveur de top_k (50), même logique que la temperature : surchargé par les profils quand ils le précisent, utilisé sinon.'},
+   help: 'Défaut serveur de top_k (50), surchargé par les profils quand ils le précisent.'},
   {key: 'repeat_penalty', label: 'repeat_penalty (défaut serveur)', type: 'number', step: '0.01',
    help: 'Défaut serveur de pénalité de répétition (1.1), surchargé par les profils quand ils le précisent.'},
-  {key: 'reasoning', label: 'Raisonnement serveur', type: 'select', options: ['auto', 'none'],
-   help: 'auto = chaque requête décide du raisonnement via le reasoning_effort de son profil (laisser auto pour que les profils fonctionnent) ; none = raisonnement LFM3 coupé côté serveur pour tout le monde.'},
-  {key: 'reasoning_budget', label: 'Budget raisonnement — tokens', type: 'number',
-   help: 'Plafond de tokens de « thinking » par réponse quand le raisonnement est actif (mode Réflexion). Plus haut = réflexions plus approfondies mais nettement plus lentes. Défaut : 256. Valeurs : 0 à 8192.'},
   {key: 'extra_args', label: 'Flags llama-server supplémentaires', type: 'textarea_lines',
-   help: 'Flags CLI supplémentaires passés au démarrage, un par ligne. Exemples : --flash-attn, --cache-type-k=q8_0 (cache KV quantifié, divise la RAM du contexte par ~2). ⚠ Un flag inconnu empêche le démarrage du backend : le superviseur annule alors la modification et relance avec les paramètres précédents.'},
+   help: 'Flags CLI passés au démarrage, un par ligne. Exemples : --flash-attn, --cache-type-k=q8_0 (cache KV quantifié, RAM du contexte ÷ ~2). ⚠ Flag inconnu = démarrage impossible : le superviseur annule et relance les paramètres précédents.'},
 ] %}
 
 <main class="admin-page chat-admin">
@@ -66,24 +77,60 @@
   </p>
   {% endif %}
 
+  <section class="widget chat-admin-thinking">
+    <h2 class="status-section-title">Raisonnement (thinking) — les 3 leviers, mesurés sur ce serveur</h2>
+    <div class="chat-admin-grid">
+      <div class="chat-admin-think-card">
+        <h3>1. Couper / activer — par profil <span class="admin-badge is-ok">effet immédiat</span></h3>
+        <p>Le paramètre <code>reasoning_effort</code> de chaque profil agit à la requête suivante, sans redémarrage :</p>
+        <ul>
+          <li><strong>none</strong> : thinking coupé, réponse immédiate — <strong>≈5× plus rapide</strong> (mesuré : ~3 s contre ~18-25 s avec thinking). À utiliser partout où la réflexion n’apporte rien (Recherche, appels internes).</li>
+          <li><strong>low / medium / high</strong> : thinking activé. Sur LFM3-1.7B les trois niveaux sont <strong>quasi indifférenciés</strong> (même longueur de réflexion) : le choix pertinent est « none vs activé ».</li>
+        </ul>
+      </div>
+      <div class="chat-admin-think-card">
+        <h3>2. Intensité — budget serveur <span class="admin-badge is-busy">redémarrage</span></h3>
+        <p>La longueur du thinking se règle avec <code>reasoning_budget</code> (section Paramètres serveur) :</p>
+        <ul>
+          <li><strong>512</strong> : bon équilibre par défaut.</li>
+          <li><strong>≤ 300</strong> : thinking tronqué — le raisonnement déborde alors dans la réponse visible (le modèle « raisonne à voix haute », réponses plus longues et moins propres).</li>
+          <li><strong>2048</strong> : déconseillé — le petit modèle peut épuiser tout le budget sans conclure (réponses vides, mesuré).</li>
+        </ul>
+      </div>
+      <div class="chat-admin-think-card">
+        <h3>3. Coupe-circuit global <span class="admin-badge is-busy">redémarrage</span></h3>
+        <p><code>Raisonnement serveur = none</code> coupe le thinking pour <strong>toutes</strong> les requêtes. Les profils « activé » ne le réactivent alors <strong>pas</strong> — seul un <code>chat_template_kwargs</code> explicite le peut. Laisser <strong>auto</strong> pour que les profils pilotent.</p>
+      </div>
+    </div>
+    <p class="chat-admin-help chat-admin-think-note">⚠ Les tokens de thinking comptent dans le <code>max_tokens</code> du profil : couper le thinking (none) rend aussi chaque réponse plus économe en tokens. Sur les questions réellement multi-étapes, le petit modèle reste fragile avec ou sans thinking — la doc Liquid le déconseille explicitement pour le raisonnement complexe.</p>
+  </section>
+
   <form method="post" action="{{ path('admin_chat_ia_llm') }}" class="widget chat-admin-form">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_llm') }}">
 
-    <h2 class="status-section-title">Profils de génération — effet immédiat</h2>
-    <p class="status-detail">Ces paramètres s’appliquent à chaque requête du mode correspondant : enregistrement sans redémarrage, effet au prochain message. « Interne » sert aux appels techniques du dashboard (planification des requêtes de recherche, résumés mémoire) — le garder court et sans raisonnement. Les autres clients du modèle (recherche web via app.py) ne passent pas par ces profils.</p>
+    <h2 class="status-section-title">Profils de génération — effet immédiat, sans redémarrage</h2>
+    <p class="status-detail">S’appliquent à la requête suivante du mode correspondant. Le badge de chaque profil indique si le thinking y est réellement actif (il tient compte du raisonnement serveur). « Interne » sert aux appels techniques du dashboard (planification, résumés) — le garder court et sans raisonnement. Les autres clients du modèle (recherche web via app.py) ne passent pas par ces profils.</p>
 
     {% for name, profile in profiles %}
+    {% set thinkingOn = serverLetsProfilesDecide and profile.reasoning_effort != 'none' %}
     <fieldset class="chat-admin-profile">
-      <legend>{{ profileLabels[name] ?? name }} <code>{{ name }}</code></legend>
+      <legend>
+        {{ profileLabels[name] ?? name }} <code>{{ name }}</code>
+        {% if thinkingOn %}
+          <span class="admin-badge is-busy" title="Phase de réflexion activée pour ce profil">thinking ON</span>
+        {% else %}
+          <span class="admin-badge is-ok" title="Réponse immédiate, sans phase de réflexion{% if not serverLetsProfilesDecide %} (raisonnement coupé côté serveur){% endif %}">thinking OFF</span>
+        {% endif %}
+      </legend>
       <div class="chat-admin-grid">
         {% for field in profile_fields %}
-        <div class="chat-admin-field{% if field.type == 'textarea' %} chat-admin-field-wide{% endif %}">
+        <div class="chat-admin-field{% if field.type == 'textarea' %} chat-admin-field-wide{% endif %}{% if field.key == 'reasoning_effort' %} chat-admin-field-key{% endif %}">
           {% set field_id = 'p-' ~ name ~ '-' ~ field.key %}
           <label for="{{ field_id }}">{{ field.label }}</label>
           {% if field.type == 'select' %}
             <select id="{{ field_id }}" name="p[{{ name }}][{{ field.key }}]">
               {% for option in field.options %}
-              <option value="{{ option }}"{{ profile[field.key] == option ? ' selected' : '' }}>{{ option }}</option>
+              <option value="{{ option }}"{{ profile[field.key] == option ? ' selected' : '' }}>{{ effort_labels[option] ?? option }}</option>
               {% endfor %}
             </select>
           {% elseif field.type == 'textarea' %}
@@ -100,17 +147,17 @@
     {% endfor %}
 
     <h2 class="status-section-title">Paramètres serveur llama.cpp — redémarrage automatique</h2>
-    <p class="status-detail">⚠ Toute modification de cette section enregistre la configuration puis <strong>redémarre le backend LLM</strong> (10 à 30 s de chargement du modèle). Le redémarrage est refusé si une génération est en cours : la config est alors enregistrée, réessayez une fois le chat au repos. En cas de paramètre invalide, le superviseur relance l’ancienne configuration automatiquement.</p>
+    <p class="status-detail">⚠ Toute modification enregistre la configuration puis <strong>redémarre le backend LLM</strong> (10 à 30 s). Refusé si une génération est en cours : la config est enregistrée, réessayez au repos. Paramètre invalide : le superviseur relance l’ancienne configuration. Les deux premiers champs (raisonnement) sont ceux qui influent vraiment ; threads et slots n’ont pas d’effet mesuré sur ce serveur au-delà des valeurs actuelles.</p>
 
     <div class="chat-admin-grid">
       {% for field in server_fields %}
-      <div class="chat-admin-field{% if field.type in ['textarea', 'textarea_lines'] %} chat-admin-field-wide{% endif %}">
+      <div class="chat-admin-field{% if field.type in ['textarea', 'textarea_lines'] %} chat-admin-field-wide{% endif %}{% if field.key in ['reasoning', 'reasoning_budget'] %} chat-admin-field-key{% endif %}">
         {% set field_id = 'server-' ~ field.key %}
         <label for="{{ field_id }}">{{ field.label }}</label>
         {% if field.type == 'select' %}
           <select id="{{ field_id }}" name="server[{{ field.key }}]">
             {% for option in field.options %}
-            <option value="{{ option }}"{{ server[field.key] == option ? ' selected' : '' }}>{{ option }}</option>
+            <option value="{{ option }}"{{ server[field.key] == option ? ' selected' : '' }}>{{ option }}{% if option == 'auto' %} — les profils décident (recommandé){% elseif option == 'none' %} — coupé pour tout le monde{% endif %}</option>
             {% endfor %}
           </select>
         {% elseif field.type == 'textarea' %}
@@ -145,7 +192,7 @@
           <option value="local"{% if officeAiBackend == 'local' %} selected{% endif %}>Minichat (local — middleware LLM)</option>
           <option value="pro"{% if officeAiBackend == 'pro' %} selected{% endif %}>Mistral (pro — API hébergée)</option>
         </select>
-        <p class="chat-admin-help">{% if mistralConfigured %}Le mode pro utilise MISTRAL_API_KEY, usage facturé par Mistral.{% else %}⚠ Aucune clé API Mistral configurée (MISTRAL_API_KEY) : le mode pro ne peut pas être sélectionné.{% endif %}</p>
+        <p class="chat-admin-help">{% if mistralConfigured %}Le mode pro utilise MISTRAL_API_KEY, usage facturé par Mistral. Le profil « office » ci-dessus ne s’applique qu’au backend local.{% else %}⚠ Aucune clé API Mistral configurée (MISTRAL_API_KEY) : le mode pro ne peut pas être sélectionné.{% endif %}</p>
       </div>
     </div>
 
@@ -195,19 +242,19 @@
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_planning_followup">Prompt système — planification des relances (dès le 2e message)</label>
       <textarea id="prompt_planning_followup" name="prompt_planning_followup" rows="8" spellcheck="false">{{ prompts.planningFollowup }}</textarea>
-      <p class="chat-admin-help">Utilisé à partir du 2e message : le modèle (profil interne « fast_low », raisonnement léger) décide si une nouvelle recherche web est nécessaire. Une réponse {"queries": []} déclenche une réponse directe sans recherche ; des requêtes lancent la recherche habituelle. Vide = défaut.</p>
+      <p class="chat-admin-help">Utilisé à partir du 2e message : le modèle (profil interne « fast_low », thinking activé) décide si une nouvelle recherche web est nécessaire. Une réponse {"queries": []} déclenche une réponse directe sans recherche ; des requêtes lancent la recherche habituelle. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_synthesis_standard">Prompt système — synthèse Recherche (standard)</label>
       <textarea id="prompt_synthesis_standard" name="prompt_synthesis_standard" rows="10" spellcheck="false">{{ prompts.synthesisStandard }}</textarea>
-      <p class="chat-admin-help">Prompt système de la réponse du mode Recherche. Placeholders : {language} = langue de réponse ; {french_context} = règle « sources françaises » si la question est en français, vide sinon ; {preferred_sources} = moteurs/domaines prioritaires ; {length_rule} = phrase de limite de mots calculée depuis les deux paramètres ci-dessus — conservez-la pour que les limites s’appliquent. Vide = défaut.</p>
+      <p class="chat-admin-help">Prompt système de la réponse du mode Recherche (thinking coupé par défaut sur ce profil). Placeholders : {language} = langue de réponse ; {french_context} = règle « sources françaises » si la question est en français, vide sinon ; {preferred_sources} = moteurs/domaines prioritaires ; {length_rule} = phrase de limite de mots calculée depuis les deux paramètres ci-dessus — conservez-la pour que les limites s’appliquent. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_synthesis_deep">Prompt système — synthèse Réflexion (deep)</label>
       <textarea id="prompt_synthesis_deep" name="prompt_synthesis_deep" rows="10" spellcheck="false">{{ prompts.synthesisDeep }}</textarea>
-      <p class="chat-admin-help">Prompt système de la réponse du mode Réflexion, mêmes placeholders que le mode Recherche. Vide = défaut.</p>
+      <p class="chat-admin-help">Prompt système de la réponse du mode Réflexion (thinking activé), mêmes placeholders que le mode Recherche. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
@@ -225,7 +272,7 @@
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_investigation_assessment">Prompt système — Investigation : évaluation des tours</label>
       <textarea id="prompt_investigation_assessment" name="prompt_investigation_assessment" rows="10" spellcheck="false">{{ prompts.investigationAssessment }}</textarea>
-      <p class="chat-admin-help">Utilisé à chaque tour du mode Investigation : le modèle (profil « research », raisonnement maximal) juge si les sources cumulées suffisent — JSON {"decision": "answer"|"research_more"|"ask_user", "reason", "next_queries", "missing"}. Une réponse cassant ce format replie sur « answer » (synthèse avec limites). Placeholders : {language}, {max_next_queries}. Vide = défaut.</p>
+      <p class="chat-admin-help">Utilisé à chaque tour du mode Investigation : le modèle (profil « research », thinking activé) juge si les sources cumulées suffisent — JSON {"decision": "answer"|"research_more"|"ask_user", "reason", "next_queries", "missing"}. Une réponse cassant ce format replie sur « answer » (synthèse avec limites). Placeholders : {language}, {max_next_queries}. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
@@ -243,7 +290,7 @@
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_assistant_tools">Prompt système — Assistant : décision d’outils</label>
       <textarea id="prompt_assistant_tools" name="prompt_assistant_tools" rows="10" spellcheck="false">{{ prompts.assistantTools }}</textarea>
-      <p class="chat-admin-help">Utilisé à chaque étape du mode Assistant : le modèle (profil « assistant ») choisit en JSON {"tool", "args"} ou {"answer": true} de consulter une donnée de la maison (températures, solaire, prix, trains, rappels, création de règle de notification). Une réponse cassant ce format arrête la boucle : la réponse finale est générée avec les données déjà collectées. Placeholder : {tools} (liste des outils) — conservez-le. Vide = défaut.</p>
+      <p class="chat-admin-help">Utilisé à chaque étape du mode Assistant : le modèle (profil « assistant », thinking activé) choisit en JSON {"tool", "args"} ou {"answer": true} de consulter une donnée de la maison (températures, solaire, prix, trains, rappels, création de règle de notification). Une réponse cassant ce format arrête la boucle : la réponse finale est générée avec les données déjà collectées. Placeholder : {tools} (liste des outils) — conservez-le. Vide = défaut.</p>
     </div>
 
     <div class="chat-admin-field chat-admin-field-wide">
