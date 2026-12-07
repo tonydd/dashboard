@@ -14,6 +14,7 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
@@ -21,9 +22,15 @@ use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatStreamService;
+use App\Service\Chat\ChatToolLoopService;
 use App\Service\Chat\InMemoryChatEventBus;
 use App\Service\Chat\MistralApiClient;
+use App\Service\LocalTransportService;
 use App\Service\NotificationQueue;
+use App\Service\NotificationRuleManager;
+use App\Service\NotificationSources;
+use App\Service\WasteCollectionService;
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -282,6 +289,32 @@ final class GenerateChatReplyHandlerTest extends TestCase
     }
 
     /**
+     * Mode Assistant non exercé ici : mêmes outils maison que
+     * ChatToolLoopServiceTest, avec un transport indisponible.
+     */
+    private function toolLoopService(
+        ChatContextBuilder $contextBuilder,
+        KeyValueRepository $keyValues,
+        ChatMessageRepository $repository,
+    ): ChatToolLoopService {
+        $client = new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token');
+        $connection = $this->createMock(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturn([]);
+        $transport = new LocalTransportService(new MockHttpClient([]), $keyValues);
+        $waste = new WasteCollectionService($keyValues, new NullLogger());
+        $sources = new NotificationSources($keyValues, $transport, $waste);
+
+        return new ChatToolLoopService(
+            $client,
+            new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, $client),
+            new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues)),
+            $contextBuilder,
+            $keyValues,
+            new ChatReplyTokensStats($keyValues),
+        );
+    }
+
+    /**
      * @param MockResponse[] $middlewareResponses Réponses du middleware local
      * @param MockResponse[] $mistralResponses Réponses de l'API Mistral
      * @param list<Envelope> $dispatched Messages redispatchés par le handler
@@ -354,6 +387,9 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     $researchKeyValues,
                     new ChatReplyTokensStats($researchKeyValues),
                 ),
+                // Mode Assistant non exercé par ces tests : le moteur d'outils
+                // maison est branché sur un transport indisponible.
+                $this->toolLoopService($contextBuilder, $researchKeyValues, $repository),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
                 new ChatReplyTokensStats($this->createMock(KeyValueRepository::class)),

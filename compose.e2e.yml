@@ -48,15 +48,20 @@ services:
       RESEARCH_MIDDLEWARE_URL: http://127.0.0.1:8090
       RESEARCH_MIDDLEWARE_TOKEN: e2e-token
       MISTRAL_API_KEY: ""
+    # Setup (install, migrations, seed) en avant-plan puis serveur : un `&` en
+    # fin de chaîne && mettrait TOUT le setup en arrière-plan, le serveur
+    # répondrait avant que vendor/ existe (PHP renvoie alors un 200 avec la
+    # page d'erreur fatale) et Playwright jouerait contre une app cassée.
+    # Seuls le stub du middleware et le worker sont détachés, via un sous-shell.
     command: >-
       sh -c 'cd /var/www/html
       && composer install --no-interaction --prefer-dist
       && php bin/console doctrine:database:create --if-not-exists --env=test
       && php bin/console doctrine:migrations:migrate --no-interaction --env=test
       && php tests/E2E/seed.php
-      && php -S 127.0.0.1:8090 tests/E2E/middleware-stub.php > /tmp/middleware.log 2>&1 &
-      php bin/console messenger:consume async --env=test --time-limit=3600 > /tmp/messenger.log 2>&1 &
-      php -S 0.0.0.0:80 -t public'
+      && (php -S 127.0.0.1:8090 tests/E2E/middleware-stub.php > /tmp/middleware.log 2>&1 &)
+      && (php bin/console messenger:consume async --env=test --time-limit=3600 > /tmp/messenger.log 2>&1 &)
+      && exec php -S 0.0.0.0:80 -t public'
     ports:
       - "127.0.0.1:8001:80"
     depends_on:
