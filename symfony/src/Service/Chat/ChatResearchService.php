@@ -87,6 +87,19 @@ final readonly class ChatResearchService
     private const DEFAULT_PRIORITY_ENGINES = ['wikipedia.org', 'reddit.com'];
 
     /**
+     * Recherche shopping (tous les modes locaux) : requêtes produit que la
+     * planification peut marquer, routées vers le métamoteur du middleware
+     * (Node + Chromium headless, prix structurés) et la catégorie SearXNG
+     * « shopping » (AliExpress, Geizhals). Activation par niveau : cf.
+     * shoppingEnabled()/saveShoppingLevels() (admin « Chat IA »).
+     */
+    private const MAX_SHOPPING_QUERIES = 2;
+    private const MAX_SHOPPING_SOURCES = 6;
+    private const SHOPPING_METASEARCH_SITES = ['amazon.fr', 'cdiscount.com'];
+    private const SHOPPING_SEARXNG_PER_QUERY = 4;
+    private const SHOPPING_SEARXNG_CATEGORY = 'shopping';
+
+    /**
      * max_tokens appliqués par le middleware selon le niveau (profils du
      * research-middleware, éditables dans l'admin) : gardés ici comme fallback
      * pour l'estimation de progression/ETA du flux quand aucun snapshot de
@@ -110,8 +123,12 @@ final readonly class ChatResearchService
 
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
-de la forme {"queries": ["requête 1", "requête 2"]}, contenant entre 1 et 5 requêtes courtes, précises
-et indépendantes (pas de doublons). Sans texte autour, sans explication.
+de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"]}, sans texte autour,
+sans explication.
+- "queries" : entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons) pour
+  les informations générales de la question.
+- "shopping" : requêtes de recherche de PRODUITS à acheter (prix, comparaison, achat d'un article
+  précis) — liste vide [] si la question ne porte pas sur un achat.
 Règles impératives :
 - Rédige chaque requête en {language}.
 - Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
@@ -124,12 +141,14 @@ PROMPT;
      */
     private const DEFAULT_PLAN_PROMPT_FOLLOWUP = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à la dernière question d'une conversation déjà entamée.
-Réponds UNIQUEMENT avec un objet JSON de la forme {"queries": ["requête 1", "requête 2"]}, sans texte
-autour, sans explication.
+Réponds UNIQUEMENT avec un objet JSON de la forme {"queries": ["requête 1"], "shopping": ["produit 1"]},
+sans texte autour, sans explication.
 - Si la conversation précédente suffit à répondre (relance, précision, reformulation, opinion,
-  calcul simple, question générale), réponds {"queries": []} : aucune recherche web ne sera faite.
+  calcul simple, question générale), réponds {"queries": [], "shopping": []} : aucune recherche web ne sera faite.
 - Si la question exige des informations nouvelles ou vérifiables (actualité, faits, chiffres,
-  procédures), produis entre 1 et 5 requêtes courtes, précises et indépendantes (pas de doublons).
+  procédures), produis entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons).
+- Si la question porte sur un produit à acheter (prix, comparaison, achat), ajoute-le dans
+  "shopping" (requête produit autonome) ; liste vide sinon.
 - Dans le doute, produis des requêtes plutôt qu'une liste vide.
 Règles impératives :
 - Rédige chaque requête en {language}.
@@ -344,6 +363,45 @@ PROMPT;
     }
 
     /**
+     * Recherche shopping activée par niveau (admin « Chat IA », défaut : tous
+     * actifs). standard/deep/research = couche shopping du pipeline recherche,
+     * assistant = outil product_search de la boucle d'outils.
+     *
+     * @return array{standard: bool, deep: bool, research: bool, assistant: bool}
+     */
+    public function shoppingLevels(): array
+    {
+        $stored = $this->keyValues->getValue(KeyValueKey::ChatShoppingLevels);
+        $levels = ['standard', 'deep', 'research', 'assistant'];
+        $out = [];
+        foreach ($levels as $level) {
+            $out[$level] = !is_array($stored) || !array_key_exists($level, $stored) ? true : (bool) $stored[$level];
+        }
+
+        return $out;
+    }
+
+    /** Recherche shopping activée pour ce niveau ? (défaut : oui) */
+    public function shoppingEnabled(ChatMessageLevel $level): bool
+    {
+        return $this->shoppingLevels()[$level->value] ?? true;
+    }
+
+    /**
+     * Enregistre l'activation de la recherche shopping par niveau (admin
+     * « Chat IA »). Effet au prochain échange.
+     */
+    public function saveShoppingLevels(bool $standard, bool $deep, bool $research, bool $assistant): void
+    {
+        $this->keyValues->setValue(KeyValueKey::ChatShoppingLevels, [
+            'standard' => $standard,
+            'deep' => $deep,
+            'research' => $research,
+            'assistant' => $assistant,
+        ]);
+    }
+
+    /**
      * @return array{content: string, sources: array<int, array{id: int, title: string, url: string}>}
      */
     public function run(ChatMessage $assistantMessage): array
@@ -351,17 +409,17 @@ PROMPT;
         $conversation = $assistantMessage->getConversation();
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
-        $queries = $this->planQueries($question, $level, $conversation);
-        if ($queries !== []) {
+        $plan = $this->planQueries($question, $level, $conversation);
+        if ($plan['web'] !== [] || $plan['shopping'] !== []) {
             $sources = $this->enrichWithFullText(
-                $this->searchWeb($queries, $level),
+                $this->searchWeb($plan['web'], $level, $plan['shopping']),
                 $level,
             );
         } else {
             // Relance sans recherche : le modèle a jugé le contexte suffisant.
             $sources = [];
         }
-        $content = $this->synthesize($question, $queries, $sources, $conversation, $level);
+        $content = $this->synthesize($question, $plan['web'], $sources, $conversation, $level);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
@@ -389,9 +447,9 @@ PROMPT;
             'message' => 'Planification des requêtes de recherche…',
             'progress' => 5,
         ]);
-        $queries = $this->planQueries($question, $level, $conversation);
+        $plan = $this->planQueries($question, $level, $conversation);
 
-        if ($queries === []) {
+        if ($plan['web'] === [] && $plan['shopping'] === []) {
             // Relance sans recherche : réponse directe à partir de la conversation.
             $emit('stage', [
                 'stage' => 'synthesis',
@@ -408,10 +466,14 @@ PROMPT;
 
         $emit('stage', [
             'stage' => 'search',
-            'message' => sprintf('Recherche web (%d requête(s))…', max(1, count($queries))),
+            'message' => sprintf(
+                'Recherche web (%d requête(s)%s)…',
+                max(1, count($plan['web'])),
+                $plan['shopping'] !== [] ? sprintf(' + %d produit(s)', count($plan['shopping'])) : '',
+            ),
             'progress' => 18,
         ]);
-        $sources = $this->searchWeb($queries, $level);
+        $sources = $this->searchWeb($plan['web'], $level, $plan['shopping']);
 
         $emit('stage', [
             'stage' => 'reading',
@@ -425,7 +487,7 @@ PROMPT;
             'message' => 'Analyse des sources et génération de la réponse…',
             'progress' => ChatStreamProgress::BASE_PROGRESS,
         ]);
-        $content = $this->synthesizeStream($question, $queries, $sources, $conversation, $level, $emit);
+        $content = $this->synthesizeStream($question, $plan['web'], $sources, $conversation, $level, $emit);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
@@ -465,15 +527,19 @@ PROMPT;
     }
 
     /**
-     * @return array<int, string> requêtes de recherche ; vide = relance sans
-     *                             recherche (le modèle a jugé le contexte suffisant).
-     *                             Public : le mode Investigation planifie son
-     *                             premier tour via ce mécanisme.
+     * Planification des requêtes d'une question : requêtes web générales et,
+     * si la question porte sur un achat, requêtes produit « shopping » routées
+     * vers les moteurs e-commerce (métamoteur + catégorie SearXNG « shopping »,
+     * cf. searchWeb()). Vide des deux listes = relance sans recherche (le
+     * modèle a jugé le contexte suffisant). Public : le mode Investigation
+     * planifie son premier tour via ce mécanisme.
+     *
+     * @return array{web: array<int, string>, shopping: array<int, string>}
      */
     public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
-            return [];
+            return ['web' => [], 'shopping' => []];
         }
         $maxQueries = in_array($level, [ChatMessageLevel::Deep, ChatMessageLevel::Investigation], true) ? 5 : 3;
         // Relance (réponse assistant antérieure) : le profil avec raisonnement
@@ -498,31 +564,40 @@ PROMPT;
             }
             // Échec de la planification (ex. profil fast_low pas encore déployé
             // côté middleware) : repli sur la question brute, la recherche a lieu.
-            return [$question];
+            return ['web' => [$question], 'shopping' => []];
         }
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return [$question];
+            return ['web' => [$question], 'shopping' => []];
         }
-        $queries = $data['queries'] ?? [];
-        if (!is_array($queries)) {
-            return [$question];
+        $web = $data['queries'] ?? [];
+        if (!is_array($web)) {
+            return ['web' => [$question], 'shopping' => []];
         }
-        $clean = array_values(array_filter(
-            array_map(static fn ($q) => is_string($q) ? trim($q) : '', $queries),
+        $cleanWeb = array_values(array_filter(
+            array_map(static fn ($q) => is_string($q) ? trim($q) : '', $web),
             static fn (string $q) => $q !== '',
         ));
-        // Relance : liste vide = décision explicite « répondre sans recherche ».
-        if ($clean === [] && $followup) {
-            return [];
+        // Requêtes shopping optionnelles (contract JSON étendu, absent des
+        // anciens prompts enregistrés : toléré).
+        $shopping = $data['shopping'] ?? [];
+        $cleanShopping = is_array($shopping)
+            ? array_values(array_filter(
+                array_map(static fn ($q) => is_string($q) ? trim($q) : '', $shopping),
+                static fn (string $q) => $q !== '',
+            ))
+            : [];
+        // Relance : listes vides = décision explicite « répondre sans recherche ».
+        if ($cleanWeb === [] && $cleanShopping === [] && $followup) {
+            return ['web' => [], 'shopping' => []];
         }
         // Première question : la question originale est toujours recherchée en
         // premier (comme dans l'ancien agent) : les variantes du LLM la
         // complètent sans jamais la remplacer (identifiants, formulations
         // exactes). En relance, seules les requêtes autonomes du LLM comptent
         // (la question « approfondir » ne doit pas être cherchée telle quelle).
-        $all = $followup ? $clean : array_merge([$question], $clean);
+        $all = $followup ? $cleanWeb : array_merge([$question], $cleanWeb);
         $seen = [];
         $unique = [];
         foreach ($all as $q) {
@@ -533,8 +608,21 @@ PROMPT;
             $seen[$key] = true;
             $unique[] = $q;
         }
+        $seenShopping = [];
+        $uniqueShopping = [];
+        foreach ($cleanShopping as $q) {
+            $key = mb_strtolower($q);
+            if (isset($seen[$key]) || isset($seenShopping[$key])) {
+                continue;
+            }
+            $seenShopping[$key] = true;
+            $uniqueShopping[] = $q;
+        }
 
-        return array_slice($unique, 0, $maxQueries);
+        return [
+            'web' => array_slice($unique, 0, $maxQueries),
+            'shopping' => array_slice($uniqueShopping, 0, self::MAX_SHOPPING_QUERIES),
+        ];
     }
 
     /**
@@ -585,10 +673,15 @@ PROMPT;
     }
 
     /**
-     * @param array<int, string> $queries
+     * @param array<int, string> $queries requêtes web générales
+     * @param array<int, string> $shoppingQueries requêtes produit : routées vers
+     *                                           les moteurs e-commerce (métamoteur
+     *                                           + catégorie SearXNG « shopping »)
+     *                                           si le niveau a la recherche
+     *                                           shopping activée
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
-    public function searchWeb(array $queries, ChatMessageLevel $level): array
+    public function searchWeb(array $queries, ChatMessageLevel $level, array $shoppingQueries = []): array
     {
         // Recherche : 5 sources max (3 à 5 selon les résultats) ; Réflexion : borne technique.
         $maxSources = match ($level) {
@@ -655,10 +748,10 @@ PROMPT;
         // ordre d'arrivée, puis le reste. Les identifiants [n] sont attribués
         // après ce classement pour que [1] soit la source la plus prioritaire.
         usort($pool, static fn (array $a, array $b): int => ($isPreferred($b) ? 1 : 0) <=> ($isPreferred($a) ? 1 : 0));
-        $sources = [];
+        $webSources = [];
         $perDomain = [];
         foreach ($pool as $result) {
-            if (count($sources) >= $maxSources) {
+            if (count($webSources) >= $maxSources) {
                 break;
             }
             // Diversité : au plus MAX_SOURCES_PER_DOMAIN résultats d'un même hôte.
@@ -670,15 +763,84 @@ PROMPT;
                 $perDomain[$host] = ($perDomain[$host] ?? 0) + 1;
             }
             $url = (string) $result['url'];
-            $sources[] = [
-                'id' => count($sources) + 1,
+            $webSources[] = [
                 'title' => is_string($result['title'] ?? null) && $result['title'] !== '' ? $result['title'] : $url,
                 'url' => $url,
                 'content' => mb_substr((string) ($result['content'] ?? ''), 0, self::MAX_CHARS_PER_SOURCE),
             ];
         }
 
+        // Sources shopping en tête (les plus pertinentes pour une question
+        // d'achat), puis renumérotation : les citations [n] suivent ce classement.
+        $sources = [];
+        foreach (array_merge($this->searchShoppingSources($shoppingQueries, $level), $webSources) as $source) {
+            $source['id'] = count($sources) + 1;
+            $sources[] = $source;
+        }
+
         return $sources;
+    }
+
+    /**
+     * Couche shopping du pipeline (activable par niveau, admin « Chat IA ») :
+     * métamoteur du middleware (Node + Chromium headless — prix structurés,
+     * une requête rendue par site au maximum) puis catégorie SearXNG
+     * « shopping » (AliExpress, Geizhals). Best effort : une couche en échec
+     * (anti-bot, indisponibilité) est simplement omise, la recherche web
+     * générale n'est jamais impactée.
+     *
+     * @param array<int, string> $shoppingQueries
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function searchShoppingSources(array $shoppingQueries, ChatMessageLevel $level): array
+    {
+        if ($shoppingQueries === [] || !$this->shoppingEnabled($level)) {
+            return [];
+        }
+        $sources = [];
+        $seenUrls = [];
+
+        // 1. Métamoteur shopping : la requête la plus importante seulement
+        //    (une page Chromium par site, la latence doit rester bornée).
+        try {
+            $shopping = $this->middlewareClient->shopping($shoppingQueries[0], self::SHOPPING_METASEARCH_SITES, self::MAX_SHOPPING_SOURCES);
+            foreach ($shopping['results'] as $result) {
+                if (!is_array($result) || !is_string($result['url'] ?? null) || isset($seenUrls[$result['url']])) {
+                    continue;
+                }
+                $price = is_string($result['priceText'] ?? null) ? $result['priceText'] : (is_numeric($result['price'] ?? null) ? number_format((float) $result['price'], 2, ',', ' ').' €' : null);
+                $seenUrls[$result['url']] = true;
+                $sources[] = [
+                    'title' => mb_substr((string) ($result['title'] ?? $result['url']), 0, 200),
+                    'url' => $result['url'],
+                    'content' => 'Produit e-commerce (métamoteur shopping)'.($price !== null ? ' — prix : '.$price : '').' — vendeur : '.(string) ($result['site'] ?? 'site e-commerce').'.',
+                ];
+            }
+        } catch (ChatMiddlewareException) {
+            // Métamoteur indisponible : on continue avec la catégorie SearXNG.
+        }
+
+        // 2. Catégorie SearXNG « shopping » : rapide, plusieurs requêtes possibles.
+        try {
+            foreach (array_slice($shoppingQueries, 0, self::MAX_SHOPPING_QUERIES) as $query) {
+                foreach ($this->middlewareClient->search($query, self::SHOPPING_SEARXNG_PER_QUERY, null, self::SEARXNG_LANGUAGE, self::SHOPPING_SEARXNG_CATEGORY) as $result) {
+                    if (!is_array($result) || !is_string($result['url'] ?? null) || isset($seenUrls[$result['url']])) {
+                        continue;
+                    }
+                    $seenUrls[$result['url']] = true;
+                    $snippet = trim((string) ($result['content'] ?? ''));
+                    $sources[] = [
+                        'title' => mb_substr((string) ($result['title'] ?? $result['url']), 0, 200),
+                        'url' => $result['url'],
+                        'content' => 'Produit e-commerce (recherche shopping).'.($snippet !== '' ? ' Extrait : '.mb_substr($snippet, 0, self::MAX_CHARS_PER_SOURCE) : ''),
+                    ];
+                }
+            }
+        } catch (ChatMiddlewareException) {
+            // Catégorie indisponible : les sources déjà collectées suffisent.
+        }
+
+        return array_slice($sources, 0, self::MAX_SHOPPING_SOURCES);
     }
 
     /**

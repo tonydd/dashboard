@@ -407,6 +407,25 @@
   grid-column: 1 / -1;
 }
 
+.chat-admin-shopping-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.chat-admin-shopping-levels label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.chat-admin-shopping-levels input {
+  width: auto;
+  font-family: inherit;
+  font-size: inherit;
+}
+
 .chat-admin-field > label {
   font-weight: 600;
 }

@@ -87,6 +87,7 @@ class ChatAdminController extends AbstractController
             'profileLabels' => self::PROFILE_LABELS,
             'prompts' => [...$this->researchService->effectivePrompts(), ...$this->investigationService->effectivePrompts(), ...$this->toolLoopService->effectivePrompts()],
             'replyLength' => $this->researchService->replyLengthRules(),
+            'shoppingLevels' => $this->researchService->shoppingLevels(),
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
             'chatProfiles' => $this->chatProfiles->findAll(),
@@ -177,8 +178,14 @@ class ChatAdminController extends AbstractController
             (string) $request->request->get('prompt_assistant_tools', ''),
             (string) $request->request->get('prompt_assistant_answer', ''),
         );
+        $this->researchService->saveShoppingLevels(
+            $request->request->getBoolean('shopping_standard'),
+            $request->request->getBoolean('shopping_deep'),
+            $request->request->getBoolean('shopping_research'),
+            $request->request->getBoolean('shopping_assistant'),
+        );
 
-        return $this->redirectToIndex(message: 'Prompts système et longueurs de réponse enregistrés (effet au prochain échange).');
+        return $this->redirectToIndex(message: 'Prompts système, longueurs de réponse et recherche shopping enregistrés (effet au prochain échange).');
     }
 
     /**

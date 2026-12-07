@@ -165,7 +165,7 @@ PROMPT;
             return ['tool' => null, 'args' => []];
         }
         $tool = is_string($data['tool'] ?? null) ? trim($data['tool']) : '';
-        if ($tool === '' || !array_key_exists($tool, $this->tools->definitions())) {
+        if ($tool === '' || !array_key_exists($tool, $this->toolsDefinitions())) {
             return ['tool' => null, 'args' => []];
         }
         $args = $data['args'] ?? [];
@@ -221,11 +221,29 @@ PROMPT;
     private function toolsList(): string
     {
         $lines = [];
-        foreach ($this->tools->definitions() as $name => $description) {
+        foreach ($this->toolsDefinitions() as $name => $description) {
             $lines[] = '- '.$name.' : '.$description;
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Outils proposés au modèle : la recherche shopping (product_search) n'est
+     * listée que si elle est activée pour le mode Assistant (admin « Chat IA »,
+     * défaut : active) — désactivée, le modèle ne peut pas la choisir et la
+     * boucle retombe sur les autres outils ou la réponse directe.
+     *
+     * @return array<string, string>
+     */
+    private function toolsDefinitions(): array
+    {
+        $definitions = $this->tools->definitions();
+        if (!$this->research->shoppingEnabled(ChatMessageLevel::Assistant)) {
+            unset($definitions['product_search']);
+        }
+
+        return $definitions;
     }
 
     private function questionBlock(string $question): string

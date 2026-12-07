@@ -151,6 +151,19 @@
       </div>
     </div>
 
+    <div class="chat-admin-grid">
+      <div class="chat-admin-field chat-admin-field-wide">
+        <label>Recherche shopping par mode</label>
+        <p class="chat-admin-help">Moteur de recherche de produits (métamoteur Chromium + moteurs SearXNG « shopping »). Activée, la planification peut marquer des requêtes produit pour les modes Recherche/Réflexion/Investigation ; en mode Assistant, l’outil « product_search » est proposé au modèle. Effet au prochain échange.</p>
+        <div class="chat-admin-shopping-levels">
+          <label><input type="checkbox" name="shopping_standard" value="1"{% if shoppingLevels.standard %} checked{% endif %}> Recherche</label>
+          <label><input type="checkbox" name="shopping_deep" value="1"{% if shoppingLevels.deep %} checked{% endif %}> Réflexion</label>
+          <label><input type="checkbox" name="shopping_research" value="1"{% if shoppingLevels.research %} checked{% endif %}> Investigation</label>
+          <label><input type="checkbox" name="shopping_assistant" value="1"{% if shoppingLevels.assistant %} checked{% endif %}> Assistant</label>
+        </div>
+      </div>
+    </div>
+
     <div class="chat-admin-field chat-admin-field-wide">
       <label for="prompt_planning">Prompt système — planification (commun)</label>
       <textarea id="prompt_planning" name="prompt_planning" rows="6" spellcheck="false">{{ prompts.planning }}</textarea>

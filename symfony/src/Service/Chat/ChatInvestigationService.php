@@ -137,20 +137,28 @@ PROMPT;
         $missing = [];
 
         for ($turn = 1; $turn <= self::MAX_TURNS; ++$turn) {
-            $queries = $turn === 1
-                ? $this->initialQueries($question, $conversation)
-                : $nextQueries;
-            if ($queries === []) {
+            $turnPlan = 1 === $turn
+                ? $this->initialPlan($question, $conversation)
+                : ['web' => $nextQueries, 'shopping' => []];
+            $queries = $turnPlan['web'];
+            $shoppingQueries = $turnPlan['shopping'];
+            if ($queries === [] && $shoppingQueries === []) {
                 break;
             }
-            $allQueries = $this->mergeQueries($allQueries, $queries);
+            $allQueries = $this->mergeQueries($allQueries, $this->mergeQueries($queries, $shoppingQueries));
 
             $emit('stage', [
                 'stage' => 'search',
-                'message' => sprintf('Tour %d/%d : recherche web (%d requête(s))…', $turn, self::MAX_TURNS, count($queries)),
+                'message' => sprintf(
+                    'Tour %d/%d : recherche web (%d requête(s)%s)…',
+                    $turn,
+                    self::MAX_TURNS,
+                    max(1, count($queries)),
+                    $shoppingQueries !== [] ? sprintf(' + %d produit(s)', count($shoppingQueries)) : '',
+                ),
                 'progress' => 5 + ($turn - 1) * 7,
             ]);
-            $new = $this->filterNewSources($this->research->searchWeb($queries, $level), $seenUrls);
+            $new = $this->filterNewSources($this->research->searchWeb($queries, $level, $shoppingQueries), $seenUrls);
 
             if ($new !== []) {
                 $emit('stage', [
@@ -221,22 +229,27 @@ PROMPT;
     }
 
     /**
-     * Requêtes du premier tour : planification standard (profil interne
-     * « fast »), avec repli sur la question brute. Contrairement aux modes
-     * Recherche/Réflexion, une liste vide (décision « répondre sans recherche »
-     * d'une relance) ne court-circuite pas l'investigation : le premier tour
-     * cherche toujours.
+     * Plan initial (premier tour) : planification standard (profil interne
+     * « fast ») — requêtes web +, si la question porte sur un achat, requêtes
+     * produit routées vers les moteurs e-commerce (cf.
+     * ChatResearchService::searchWeb, activable par niveau) — avec repli sur
+     * la question brute. Contrairement aux modes Recherche/Réflexion, une
+     * liste vide (décision « répondre sans recherche » d'une relance) ne
+     * court-circuite pas l'investigation : le premier tour cherche toujours.
      *
-     * @return array<int, string>
+     * @return array{web: array<int, string>, shopping: array<int, string>}
      */
-    private function initialQueries(string $question, ChatConversation $conversation): array
+    private function initialPlan(string $question, ChatConversation $conversation): array
     {
         if (trim($question) === '') {
-            return [];
+            return ['web' => [], 'shopping' => []];
         }
-        $queries = $this->research->planQueries($question, ChatMessageLevel::Investigation, $conversation);
+        $plan = $this->research->planQueries($question, ChatMessageLevel::Investigation, $conversation);
+        if ($plan['web'] === [] && $plan['shopping'] === []) {
+            return ['web' => [$question], 'shopping' => []];
+        }
 
-        return $queries === [] ? [$question] : $queries;
+        return $plan;
     }
 
     /**

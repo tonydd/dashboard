@@ -683,4 +683,142 @@ final class ChatResearchServiceTest extends TestCase
         self::assertSame('OK.', $result['content']);
         self::assertSame([], $result['sources']);
     }
+
+    /**
+     * Requêtes shopping de la planification : routées vers le métamoteur et la
+     * catégorie SearXNG « shopping », produits en tête des sources citées.
+     */
+    public function testShoppingQueriesRouteToMetasearchAndSearxngCategory(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('researcher'));
+        $userMessage = $this->message($conversation, ChatMessageRole::User, 'Trouve-moi un mini PC AMD Ryzen AI à bon prix', ChatMessageStatus::Done);
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
+
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            // 1. planification : requête web + requête shopping
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["mini pc amd ryzen ai avis"], "shopping": ["mini PC AMD Ryzen AI"]}']]]])),
+            // 2. recherche web (question originale préfixée + variante LLM)
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Comparatif mini PC', 'url' => 'https://tech.example/comparatif', 'content' => 'Les meilleurs mini PC…', 'engine' => 'duckduckgo'],
+            ]])),
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Avis Ryzen AI', 'url' => 'https://tech.example/avis', 'content' => 'Le NPU…', 'engine' => 'duckduckgo'],
+            ]])),
+            // 3. métamoteur shopping (première requête produit)
+            new MockResponse(json_encode([
+                'results' => [
+                    ['site' => 'amazon.fr', 'title' => 'Mini PC Ryzen AI 9 HX 370', 'price' => 799.0, 'priceText' => '799,00 €', 'url' => 'https://www.amazon.fr/dp/B1'],
+                ],
+                'sites' => [
+                    ['site' => 'amazon.fr', 'ok' => true, 'count' => 1],
+                    ['site' => 'cdiscount.com', 'ok' => false, 'count' => 0, 'error' => 'bloqué'],
+                ],
+            ])),
+            // 4. catégorie SearXNG « shopping »
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Mini PC AliExpress', 'url' => 'https://fr.aliexpress.com/item/1.html', 'content' => '742,45€'],
+            ]])),
+            // 5. extraction plein texte (sources web uniquement)
+            new MockResponse(json_encode(['extracts' => []])),
+            // 6. synthèse
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse produits [1][3]']]]])),
+        ]);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $this->keyValues(),
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($this->keyValues()),
+        );
+
+        $result = $service->run($assistantMessage);
+
+        // Le métamoteur a bien été appelé avec la requête produit et les sites.
+        $shoppingCalls = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/shopping')));
+        self::assertCount(1, $shoppingCalls);
+        parse_str((string) parse_url($shoppingCalls[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame('mini PC AMD Ryzen AI', $qs['q']);
+        self::assertSame('amazon.fr,cdiscount.com', $qs['sites']);
+        // La catégorie shopping SearXNG a été interrogée.
+        $categoryCalls = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], 'categories=shopping')));
+        self::assertCount(1, $categoryCalls);
+        // Produits shopping en tête des sources, prix présent dans le contenu.
+        $sources = $result['sources'];
+        self::assertSame('https://www.amazon.fr/dp/B1', $sources[0]['url']);
+        self::assertSame('https://fr.aliexpress.com/item/1.html', $sources[1]['url']);
+        $urls = array_column($sources, 'url');
+        self::assertContains('https://tech.example/comparatif', $urls, 'Les sources web générales complètent les produits.');
+    }
+
+    /** Recherche shopping désactivée pour le niveau : aucune couche shopping interrogée. */
+    public function testShoppingDisabledPerLevelSkipsShoppingLayers(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('researcher'));
+        $userMessage = $this->message($conversation, ChatMessageRole::User, 'Trouve-moi un mini PC à bon prix', ChatMessageStatus::Done);
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
+
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["mini pc comparatif"], "shopping": ["mini PC AMD Ryzen AI"]}']]]])),
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Comparatif mini PC', 'url' => 'https://tech.example/comparatif', 'content' => '…', 'engine' => 'duckduckgo'],
+            ]])),
+            new MockResponse(json_encode(['results' => []])),
+            new MockResponse(json_encode(['extracts' => []])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK [1]']]]])),
+        ]);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $this->keyValues(['ChatShoppingLevels' => ['standard' => false, 'deep' => true, 'research' => true, 'assistant' => true]]),
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($this->keyValues()),
+        );
+
+        $result = $service->run($assistantMessage);
+
+        self::assertNotEmpty($result['sources'], 'La recherche web générale reste active.');
+        $shoppingCalls = array_filter($requests, static fn ($r) => str_contains($r['url'], '/shopping') || str_contains($r['url'], 'categories=shopping'));
+        self::assertCount(0, $shoppingCalls, 'Niveau sans shopping : ni métamoteur ni catégorie shopping interrogés.');
+    }
+
+    /** Activation par niveau : lecture et sauvegarde du toggle admin. */
+    public function testShoppingLevelsRoundTrip(): void
+    {
+        $store = [];
+        $keyValues = $this->createMock(KeyValueRepository::class);
+        $keyValues->method('getValue')->willReturnCallback(static function (KeyValueKey $key) use (&$store): mixed {
+            return $store[$key->name] ?? null;
+        });
+        $keyValues->method('setValue')->willReturnCallback(static function (KeyValueKey $key, mixed $value) use (&$store): void {
+            $store[$key->name] = $value;
+        });
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+        );
+
+        // Défaut : actif partout.
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Standard));
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Deep));
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Investigation));
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Assistant));
+
+        $service->saveShoppingLevels(false, true, false, true);
+        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Standard));
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Deep));
+        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Investigation));
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Assistant));
+    }
 }
