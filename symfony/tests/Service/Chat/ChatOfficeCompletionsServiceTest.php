@@ -45,12 +45,14 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         self::assertSame('stop', $response['choices'][0]['finish_reason']);
         self::assertArrayHasKey('usage', $response);
 
-        // Une seule requête vers le middleware, profil « office ».
+        // Une seule requête vers le middleware, sans « level » : les profils
+        // sont validés par une liste blanche côté middleware, les paramètres
+        // de la requête doivent passer tels quels.
         self::assertCount(1, $captured);
         [$method, $url, $payload] = $captured[0];
         self::assertSame('POST', $method);
         self::assertSame('http://127.0.0.1:8090/v1/chat/completions', $url);
-        self::assertSame('office', $payload['level']);
+        self::assertArrayNotHasKey('level', $payload);
         self::assertSame(900, $payload['max_tokens']);
         self::assertFalse($payload['stream']);
         // Identité du Minichat en tête, messages du plugin intacts derrière.

@@ -14,9 +14,10 @@ use App\Exception\MistralApiException;
  * l'identité du Minichat en tête.
  *
  * Le backend est sélectionné par OFFICE_AI_BACKEND : « local » (middleware
- * LLM, profil « office », par défaut) ou « pro » (Mistral). Un backend
- * occupé ou indisponible n'est jamais une erreur HTTP : la réponse OpenAI
- * porte un message lisible dans la sidebar au lieu de casser le panneau.
+ * LLM, paramètres de la requête transmis tels quels, par défaut) ou « pro »
+ * (Mistral). Un backend occupé ou indisponible n'est jamais une erreur HTTP :
+ * la réponse OpenAI porte un message lisible dans la sidebar au lieu de
+ * casser le panneau.
  */
 final readonly class ChatOfficeCompletionsService
 {
@@ -25,9 +26,6 @@ final readonly class ChatOfficeCompletionsService
 
     private const DEFAULT_MAX_TOKENS = 1500;
     private const DEFAULT_TEMPERATURE = 0.2;
-
-    /** Niveau transmis au middleware (profil éditable dans l'admin « Chat IA »). */
-    private const MIDDLEWARE_LEVEL = 'office';
 
     private const DEFAULT_SYSTEM_PROMPT = <<<'PROMPT'
 Tu es le Minichat, l'assistant IA du domicile, connecté à l'éditeur de documents Euro-Office.
@@ -96,7 +94,10 @@ PROMPT;
         }
 
         try {
-            $content = $this->middleware->chat($messages, $maxTokens, $temperature, self::MIDDLEWARE_LEVEL);
+            // Pas de « level » : le middleware valide les profils contre une
+            // liste blanche, et les paramètres de la requête du plugin IA
+            // (max_tokens, température) passent tels quels au modèle.
+            $content = $this->middleware->chat($messages, $maxTokens, $temperature);
 
             return [$content, ['prompt_tokens' => 0, 'completion_tokens' => 0]];
         } catch (ChatMiddlewareException $e) {
