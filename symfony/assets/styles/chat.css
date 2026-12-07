@@ -522,6 +522,28 @@
   padding: 0;
 }
 
+.chat-bubble-assistant table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.45em 0;
+  font-size: 0.9em;
+}
+
+.chat-bubble-assistant th,
+.chat-bubble-assistant td {
+  border: 1px solid var(--panel-border);
+  padding: 0.25rem 0.55rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.chat-bubble-assistant th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
 .chat-bubble-assistant a { color: var(--chat-accent); }
 
 .chat-bubble-assistant hr {

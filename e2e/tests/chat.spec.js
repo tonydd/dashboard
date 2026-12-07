@@ -45,10 +45,19 @@ test.describe('chat streaming', () => {
         `le texte doit croître progressivement (${lengths})`,
       ).toBeTruthy();
 
-      // Fin : réponse complète rendue en markdown avec sa source.
+      // Fin : réponse complète rendue en markdown avec sa source. La réponse
+      // streamée continue après l'apparition du préfixe : les assertions de
+      // fin attendent la fin réelle du flux (timeout large).
       await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 30_000 });
-      await expect(page.locator('.chat-sources a').first()).toContainText('Source E2E');
-      await expect(page.locator('.chat-progress')).toHaveCount(0);
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.locator('.chat-sources a').first()).toContainText('Source E2E', { timeout: 30_000 });
+
+      // Le tableau markdown de la réponse est rendu en tableau HTML (th/td).
+      const table = page.locator('.chat-bubble-assistant table').last();
+      await expect(table).toBeVisible();
+      await expect(table.locator('th').first()).toContainText('Élément');
+      await expect(table.locator('td').first()).toContainText('flux');
+      await expect(table.locator('td').last()).toContainText('streamé');
     } finally {
       await deleteConversation(context, conversationId);
     }

@@ -40,7 +40,7 @@ if ($path === '/v1/chat/completions') {
     // Synthèse streamée : petits morceaux espacés, format OpenAI.
     header('Content-Type: text/event-stream');
     header('Cache-Control: no-cache');
-    $text = 'Réponse e2e complète et détaillée, citant sa source [1] pour la démonstration du flux.';
+    $text = "Réponse e2e complète et détaillée, citant sa source [1] pour la démonstration du flux.\n\n| Élément | Valeur |\n|---|---|\n| flux | streamé |";
     foreach (mb_str_split($text, 6) as $chunk) {
         echo 'data: '.json_encode(['choices' => [['delta' => ['content' => $chunk]]]])."\n\n";
         if (ob_get_level() > 0) {

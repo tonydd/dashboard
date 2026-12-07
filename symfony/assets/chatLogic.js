@@ -196,11 +196,39 @@
     return text;
   }
 
+  /** Ligne séparatrice d'un tableau GFM : cellules `:?-+:?` séparées par |. */
+  function isTableSeparator(line) {
+    const row = line.trim();
+    if (!row.includes('|')) return false;
+    const inner = row.replace(/^\|/, '').replace(/\|$/, '');
+    return inner.split('|').every((cell) => /^:?-+:?$/.test(cell.trim()));
+  }
+
+  /**
+   * Cellules d'une ligne de tableau : pipes de bord optionnels, cellules
+   * séparées par | (un \| échappé est préservé puis dés-échappé).
+   */
+  function splitTableRow(line) {
+    let row = line.trim();
+    if (row.startsWith('|')) row = row.slice(1);
+    if (row.endsWith('|')) row = row.slice(0, -1);
+    return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+  }
+
+  /** Cellule th/td de tableau : valeur rendue en inline-markdown (donc échappée). */
+  function tableCell(tag, value, align) {
+    const style = align ? ` style="text-align:${align}"` : '';
+    return `<${tag}${style}>${inlineMarkdown(value || '')}</${tag}>`;
+  }
+
   /**
    * Rendu markdown minimal et sûr (tout est échappé avant injection de HTML) :
    * titres # à ###, listes, blocs de code ```, gras/italique/code/liens inline,
-   * paragraphes et hr. Utilisé pour les réponses assistant, y compris pendant
-   * le streaming (ré-appliqué à chaque token sur le texte brut accumulé).
+   * paragraphes, hr et tableaux GFM (| cellule | + ligne séparatrice ; pendant
+   * le streaming, un en-tête reçu sans sa séparatrice est rendu en paragraphe
+   * puis se corrige au token suivant). Utilisé pour les réponses assistant,
+   * y compris pendant le streaming (ré-appliqué à chaque token sur le texte
+   * brut accumulé).
    */
   function renderMarkdown(markdown) {
     const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
@@ -221,7 +249,8 @@
         listType = null;
       }
     }
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       if (line.trim().startsWith('```')) {
         flushParagraph();
         closeList();
@@ -244,6 +273,29 @@
       if (!line.trim()) {
         flushParagraph();
         closeList();
+        continue;
+      }
+      // Tableau GFM : ligne d'en-tête à pipes suivie d'une ligne séparatrice.
+      if (line.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+        flushParagraph();
+        closeList();
+        const headerCells = splitTableRow(line);
+        const aligns = splitTableRow(lines[i + 1]).map((cell) => {
+          const left = cell.startsWith(':');
+          const right = cell.endsWith(':');
+          return left && right ? 'center' : right ? 'right' : left ? 'left' : null;
+        });
+        html.push('<table><thead><tr>');
+        headerCells.forEach((cell, c) => html.push(tableCell('th', cell, aligns[c])));
+        html.push('</tr></thead><tbody>');
+        for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes('|'); i++) {
+          const cells = splitTableRow(lines[i]);
+          html.push('<tr>');
+          for (let c = 0; c < headerCells.length; c++) html.push(tableCell('td', cells[c], aligns[c]));
+          html.push('</tr>');
+        }
+        i--; // la boucle externe ré-augmente i vers la première ligne hors tableau
+        html.push('</tbody></table>');
         continue;
       }
       if (heading) {
