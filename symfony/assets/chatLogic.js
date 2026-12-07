@@ -53,6 +53,7 @@
       waiting: 'modèle indisponible, en attente…',
       done: '',
       error: 'erreur',
+      stopped: 'arrêtée',
     };
     const mode = msg.mode || 'local';
     const level = LEVELS.includes(msg.level) ? msg.level : 'standard';

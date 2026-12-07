@@ -105,6 +105,101 @@ final class ChatStreamServiceTest extends KernelTestCase
         }
     }
 
+    /**
+     * Annulation (bouton Stop) en plein flux de tokens : l'endpoint pose le
+     * statut stopped en base (simulé ici par un UPDATE direct, comme le
+     * ferait l'autre processus), la boucle d'événements le détecte à son
+     * prochain point d'émission, conserve le texte partiel et termine le
+     * message en stopped — jamais en error.
+     */
+    public function testGenerateStopsWhenUserCancelsMidStream(): void
+    {
+        self::bootKernel();
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+
+        $user = $this->createUser($em, 'stream-stop-');
+        try {
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Stream stop');
+            $userMessage = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::User)
+                ->setContent('Salut')
+                ->setMode('local')
+                ->setLevel(ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Done);
+            $assistant = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setMode('local')
+                ->setLevel(ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Pending);
+            $em->persist($conversation);
+            $em->persist($userMessage);
+            $em->persist($assistant);
+            $em->flush();
+            $assistantId = $assistant->getId();
+
+            // Le flux de synthèse émet 40 tokens ; au 6e, le « processus de
+            // stop » pose le statut stopped en base.
+            $http = new MockHttpClient(static function (string $method, string $url, array $options) use ($em, $assistantId): MockResponse {
+                if (str_contains($url, '/search')) {
+                    return new MockResponse(json_encode(['results' => []]));
+                }
+                if (str_contains($url, '/extract')) {
+                    return new MockResponse(json_encode(['extracts' => []]));
+                }
+                $body = json_decode((string) $options['body'], true);
+                if (($body['stream'] ?? false) !== true) {
+                    return new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries":["q"],"shopping":[]}']]]]));
+                }
+                $stream = (static function () use ($em, $assistantId) {
+                    for ($i = 1; $i <= 40; ++$i) {
+                        if ($i === 6) {
+                            $em->getConnection()->executeStatement(
+                                'UPDATE chat_message SET status = ? WHERE id = ?',
+                                ['stopped', $assistantId],
+                            );
+                        }
+                        yield 'data: '.json_encode(['choices' => [['delta' => ['content' => 'mot'.$i.' ']]]])."\n\n";
+                    }
+                    yield "data: [DONE]\n\n";
+                })();
+
+                return new MockResponse($stream, ['response_headers' => ['Content-Type' => 'text/event-stream']]);
+            });
+            self::getContainer()->set(HttpClientInterface::class, $http);
+
+            $service = self::getContainer()->get(ChatStreamService::class);
+            $events = [];
+            $emit = static function (string $event, array $payload) use (&$events): void {
+                $events[] = [$event, $payload];
+            };
+            $status = $service->generate($assistant, $emit);
+
+            self::assertSame(ChatMessageStatus::Stopped, $status);
+            $names = array_column($events, 0);
+            self::assertNotContains('done', $names, 'Une génération arrêtée ne se termine pas en done.');
+            self::assertNotContains('error', $names, 'Une annulation n\'est pas une erreur.');
+            $tokens = array_values(array_filter($events, static fn ($e) => $e[0] === 'token'));
+            self::assertGreaterThan(5, count($tokens), 'Le texte partiel est conservé.');
+            self::assertLessThan(40, count($tokens), 'La génération s\'arrête avant la fin du flux.');
+            $last = end($events);
+            self::assertSame('stopped', $last[0]);
+            self::assertSame('Génération arrêtée.', $last[1]['message']);
+            $expectedPartial = implode('', array_map(static fn (array $e): string => $e[1]['text'], $tokens));
+            self::assertSame($expectedPartial, $last[1]['content']);
+
+            $em->clear();
+            $stored = $em->find(ChatMessage::class, $assistantId);
+            self::assertSame(ChatMessageStatus::Stopped, $stored->getStatus());
+            self::assertSame($expectedPartial, $stored->getContent());
+            self::assertNotNull($stored->getFinishedAt());
+        } finally {
+            $this->removeUser($em, $user);
+        }
+    }
+
     public function testGenerateWaitsWhenMiddlewareIsUnavailable(): void
     {
         self::bootKernel();

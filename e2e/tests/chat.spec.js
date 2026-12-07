@@ -81,4 +81,51 @@ test.describe('chat streaming', () => {
       await deleteConversation(context, conversationId);
     }
   });
+
+  test('le bouton Stop annule réellement la génération', async ({ page, context }) => {
+    const conversationId = await createConversation(context);
+    try {
+      await page.goto('/chat');
+      await page.locator('[data-chat-input]').fill('Question e2e stop');
+      await page.locator('[data-chat-send]').click();
+
+      // La génération stream : du texte partiel apparaît (tokens espacés
+      // de ~400 ms par le stub, la réponse complète met ~9 s).
+      await expect(page.locator('.chat-progress-label').first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse', { timeout: 15_000 });
+
+      // Stop : le bouton Envoyer est devenu Stop (même bouton).
+      await page.locator('[data-chat-send]').click();
+
+      // Le worker détecte l'annulation à son prochain point d'émission,
+      // persiste le texte partiel puis publie « stopped » : la page affiche
+      // l'état final (statut arrêtée, progression disparue).
+      await expect(page.locator('[data-chat-status]')).toContainText('Génération arrêtée', { timeout: 20_000 });
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 20_000 });
+
+      // Côté serveur : annulation réelle — statut stopped avec le texte
+      // partiel conservé, flux interrompu avant sa fin.
+      let last = null;
+      for (let i = 0; i < 20; i++) {
+        const response = await context.request.get(`/api/chat/conversations/${conversationId}`);
+        const data = await response.json();
+        last = data.messages[data.messages.length - 1];
+        if (last.status === 'stopped' && (last.content || '').length > 0) break;
+        await page.waitForTimeout(500);
+      }
+      expect(last.role).toBe('assistant');
+      expect(last.status).toBe('stopped');
+      expect((last.content || '').length).toBeGreaterThan(0);
+      expect(last.content).not.toContain('streamé', 'la génération ne doit pas être menée à son terme');
+
+      // Le verrou de génération est libéré : un nouvel envoi part immédiatement
+      // et se termine normalement.
+      await page.locator('[data-chat-input]').fill('Question e2e après stop');
+      await page.locator('[data-chat-send]').click();
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 30_000 });
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await deleteConversation(context, conversationId);
+    }
+  });
 });

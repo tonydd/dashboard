@@ -10,4 +10,7 @@ enum ChatMessageStatus: string
     case Waiting = 'waiting';
     case Done = 'done';
     case Error = 'error';
+    // Génération annulée par l'utilisateur (bouton Stop) : le texte partiel
+    // déjà streamé est conservé, statut terminal.
+    case Stopped = 'stopped';
 }

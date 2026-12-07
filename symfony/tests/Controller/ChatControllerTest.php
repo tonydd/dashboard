@@ -33,6 +33,7 @@ final class ChatControllerTest extends WebTestCase
         $client->request('POST', '/api/chat/conversations/1/messages/stream', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/conversations/1/messages/2/retry');
+        $client->request('POST', '/api/chat/conversations/1/messages/2/stop');
         self::assertResponseStatusCodeSame(401);
         $client->request('POST', '/api/chat/similar-conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{"content":"Salut"}');
         self::assertResponseStatusCodeSame(401);
@@ -1046,6 +1047,57 @@ final class ChatControllerTest extends WebTestCase
         if ($stored !== null) {
             $em->remove($stored);
             $em->flush();
+        }
+    }
+
+    public function testStopMessageCancelsRunningGenerationAndRejectsTerminal(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-stop-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user);
+            $running = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('Texte partiel')
+                ->setStatus(ChatMessageStatus::Running);
+            $done = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('Réponse complète')
+                ->setStatus(ChatMessageStatus::Done);
+            $em->persist($conversation);
+            $em->persist($running);
+            $em->persist($done);
+            $em->flush();
+            $conversationId = $conversation->getId();
+            $runningId = $running->getId();
+            $doneId = $done->getId();
+
+            $client->loginUser($user);
+
+            // Message en cours : annulable, statut stopped posé immédiatement.
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$runningId}/stop");
+            self::assertResponseStatusCodeSame(200);
+            self::assertSame('stopped', json_decode($client->getResponse()->getContent(), true)['status']);
+
+            // Message déjà terminé : refus 409, contenu inchangé.
+            $client->request('POST', "/api/chat/conversations/{$conversationId}/messages/{$doneId}/stop");
+            self::assertResponseStatusCodeSame(409);
+
+            // Message d'une autre conversation : introuvable.
+            $client->request('POST', "/api/chat/conversations/999999/messages/{$runningId}/stop");
+            self::assertResponseStatusCodeSame(404);
+
+            $em->clear();
+            $stored = $em->find(ChatMessage::class, $runningId);
+            self::assertSame(ChatMessageStatus::Stopped, $stored->getStatus());
+            self::assertSame('Texte partiel', $stored->getContent());
+            $storedDone = $em->find(ChatMessage::class, $doneId);
+            self::assertSame(ChatMessageStatus::Done, $storedDone->getStatus());
+        } finally {
+            $this->removeUser($user);
         }
     }
 

@@ -81,6 +81,13 @@ final readonly class GenerateChatReplyHandler
             return;
         }
 
+        // Annulation par l'utilisateur : statut terminal posé par l'endpoint
+        // de stop, texte partiel conservé — pas de notification push (c'est
+        // l'utilisateur qui l'a arrêtée) ni de relance.
+        if ($status === ChatMessageStatus::Stopped) {
+            return;
+        }
+
         $this->notifyDevice($message->pushDeviceId, $status);
     }
 

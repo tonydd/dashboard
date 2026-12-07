@@ -39,7 +39,7 @@ final class ChatStreamRelay
             foreach ($this->eventBus->fetch($messageId, $cursor) as $event) {
                 ++$cursor;
                 $emit($event['event'], $event['payload']);
-                if ($event['event'] === 'done' || $event['event'] === 'error') {
+                if ($event['event'] === 'done' || $event['event'] === 'error' || $event['event'] === 'stopped') {
                     return;
                 }
             }
@@ -68,7 +68,7 @@ final class ChatStreamRelay
     private function emitTerminalState(int $messageId, callable $emit): bool
     {
         $row = $this->em->getConnection()->fetchAssociative(
-            'SELECT status, content, error, sources FROM chat_message WHERE id = ?',
+            'SELECT status, content, error, sources, finished_at FROM chat_message WHERE id = ?',
             [$messageId],
         );
         if ($row === false) {
@@ -86,6 +86,22 @@ final class ChatStreamRelay
         }
         if ($row['status'] === 'error') {
             $emit('error', ['messageId' => $messageId, 'message' => (string) ($row['error'] ?? 'Erreur lors de la génération.')]);
+
+            return true;
+        }
+        if ($row['status'] === 'stopped') {
+            // Arrêt demandé mais worker pas encore passé (finished_at absent) :
+            // pas un état terminal affichable — le worker publiera « stopped »
+            // avec le texte partiel. Repli seulement une fois finalisé.
+            if ($row['finished_at'] === null) {
+                return false;
+            }
+            $emit('stopped', [
+                'messageId' => $messageId,
+                'status' => 'stopped',
+                'message' => 'Génération arrêtée.',
+                'content' => (string) $row['content'],
+            ]);
 
             return true;
         }

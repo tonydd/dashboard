@@ -397,6 +397,44 @@ class ChatController extends AbstractController
     }
 
     /**
+     * Annule la génération d'un message assistant en cours (bouton Stop) :
+     * pose le statut Stopped en base et publie l'événement « stopped » pour
+     * tout flux SSE attaché. Le worker détecte l'annulation à son prochain
+     * point d'émission (token ou étape), conserve le texte partiel déjà
+     * streamé et libère le verrou de génération. Les messages déjà terminés
+     * (done/error/stopped) ne peuvent pas être annulés.
+     */
+    #[Route('/conversations/{id}/messages/{messageId}/stop', name: 'api_chat_message_stop', requirements: ['id' => '\d+', 'messageId' => '\d+'], methods: ['POST'])]
+    public function stopMessage(int $id, int $messageId, Request $request): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $message = $this->messages->find($messageId);
+        if (!$message instanceof ChatMessage
+            || $message->getConversation()?->getId() !== $conversation->getId()
+            || $message->getRole() !== ChatMessageRole::Assistant) {
+            return $this->json(['error' => 'Message introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        if (!in_array($message->getStatus(), [ChatMessageStatus::Pending, ChatMessageStatus::Running, ChatMessageStatus::Waiting], true)) {
+            return $this->json(['error' => 'La génération est déjà terminée.'], Response::HTTP_CONFLICT);
+        }
+
+        // Pas d'événement ici : le worker finalise (texte partiel + finishedAt)
+        // à son prochain point d'émission puis publie « stopped » — le flux
+        // SSE attaché reçoit l'état final cohérent, sans fenêtre de contenu vide.
+        $message->setStatus(ChatMessageStatus::Stopped);
+        $this->em->flush();
+
+        return $this->json(['status' => ChatMessageStatus::Stopped->value]);
+    }
+
+    /**
      * Ré-attachement à une génération en cours : flux SSE du relais pour un
      * message déjà en Pending/Running/Waiting. Le bus rejoue les événements
      * depuis le curseur 0 : la page retrouve le texte déjà généré puis suit

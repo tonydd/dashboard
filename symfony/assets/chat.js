@@ -43,12 +43,16 @@ if (chatPage) {
   // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds, startedAt }
   // ou null. startedAt sert au temps écoulé affiché quand l'ETA est inconnue.
   let liveStream = null;
-  // Le Stop détache volontairement le flux : le ré-attachement automatique
-  // (selectConversation) ne doit pas reprendre le stream aussitôt. Drapeau
-  // à consommation unique, réarmé à chaque sélection de conversation.
+  // Le Stop annule la génération côté serveur puis détache le flux : le
+  // ré-attachement automatique (selectConversation) ne doit pas reprendre le
+  // stream aussitôt. Drapeau à consommation unique, réarmé à chaque
+  // sélection de conversation.
   let detachRequested = false;
-  // AbortController du flux SSE en cours (bouton Stop), ou null.
+  // AbortController du flux SSE en cours (coupure réseau), ou null.
   let activeAbort = null;
+  // Arrêt demandé pour la génération en cours : le POST de stop n'est envoyé
+  // qu'une fois, les clics suivants sont ignorés jusqu'au flux suivant.
+  let stopRequested = false;
   // Clés des messages déjà animés à l'apparition (voir enterClassFor) : la liste
   // est reconstruite à chaque token, on n'anime donc que les nouveaux messages.
   let animatedMessageKeys = new Set();
@@ -711,7 +715,7 @@ if (chatPage) {
         if (frame.event === 'error') {
           throw new Error(frame.data.message || 'Erreur pendant la génération.');
         }
-        if (frame.event === 'done') {
+        if (frame.event === 'done' || frame.event === 'stopped') {
           completed = true;
         }
         await onFrame(frame);
@@ -759,6 +763,12 @@ if (chatPage) {
         liveStream.progress = 2;
         liveStream.etaSeconds = null;
         renderActive();
+      } else if (frame.event === 'stopped') {
+        // Génération annulée (bouton Stop) : le worker conserve le texte
+        // partiel, le rechargement affiche l'état réel du message.
+        liveStream = null;
+        await selectConversation(activeId);
+        setStatus('Génération arrêtée.');
       } else if (frame.event === 'done') {
         liveStream = null;
         await selectConversation(activeId);
@@ -884,6 +894,7 @@ if (chatPage) {
   async function retryMessage(messageId) {
     if (sending || activeId === null) return;
     sending = true;
+    stopRequested = false;
     setSendMode(true);
     const controller = new AbortController();
     activeAbort = controller;
@@ -937,11 +948,27 @@ if (chatPage) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    // Génération en cours : le bouton Envoyer est devenu Stop → on détache le
-    // flux SSE. La génération est asynchrone (worker Messenger) : elle
-    // continue en arrière-plan, le polling suit la progression.
+    // Génération en cours : le bouton Envoyer est devenu Stop → annulation
+    // réelle côté serveur (statut stopped). Le flux SSE reste ouvert : le
+    // worker détecte l'annulation à son prochain point d'émission, persiste
+    // le texte partiel et publie « stopped » — le rechargement affiche
+    // l'état final cohérent (statut + texte partiel), verrou libéré.
     if (sending) {
-      if (activeAbort !== null) activeAbort.abort();
+      if (stopRequested) return;
+      const messageId = liveStream && liveStream.messageId;
+      if (messageId != null && activeId !== null) {
+        stopRequested = true;
+        setStatus('Arrêt de la génération…');
+        api(`/api/chat/conversations/${activeId}/messages/${messageId}/stop`, 'POST')
+          .then((result) => {
+            if (!result.ok && result.status !== 409) setStatus(result.data.error || 'Arrêt impossible.');
+          })
+          .catch(() => {});
+      } else if (activeAbort !== null) {
+        // Arrêt demandé avant même l'événement « created » : repli sur le
+        // détachement, la génération se terminera d'elle-même.
+        activeAbort.abort();
+      }
       return;
     }
     const selection = currentModeSelection();
@@ -953,6 +980,7 @@ if (chatPage) {
       return;
     }
     sending = true;
+    stopRequested = false;
     setSendMode(true);
     const controller = new AbortController();
     activeAbort = controller;
