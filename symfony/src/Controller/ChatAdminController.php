@@ -41,6 +41,7 @@ class ChatAdminController extends AbstractController
         'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'research' => ['max_tokens' => 8000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'assistant' => ['max_tokens' => 2000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'office' => ['max_tokens' => 4000, 'temperature' => 0.2, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
     ];
 
     /** Défauts serveur (miroir de llm_config.py). */
@@ -65,6 +66,7 @@ class ChatAdminController extends AbstractController
         'deep' => 'Réflexion',
         'research' => 'Investigation (multi-tours, très lent)',
         'assistant' => 'Assistant (données de la maison, boucle d\'outils)',
+        'office' => 'Complétions bureau (Euro-Office)',
     ];
 
     public function __construct(
@@ -157,7 +159,7 @@ class ChatAdminController extends AbstractController
         $serverInput = $request->request->all('server');
 
         $profiles = [];
-        foreach (['fast', 'fast_low', 'standard', 'deep', 'research', 'assistant'] as $name) {
+        foreach (['fast', 'fast_low', 'standard', 'deep', 'research', 'assistant', 'office'] as $name) {
             $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
         }
         $error = null;

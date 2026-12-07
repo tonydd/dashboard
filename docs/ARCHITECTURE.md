@@ -298,7 +298,9 @@ génération :
   tels quels — pas de « level », le middleware valide les profils
   contre une liste blanche) ou `pro` (Mistral). Un backend occupé
   (409) ou indisponible renvoie une réponse OpenAI au message lisible au
-  lieu d'une erreur HTTP qui casserait la sidebar.
+  lieu d'une erreur HTTP qui casserait la sidebar. Le chemin local passe
+  au middleware le profil dédié `office` (raisonnement léger, budget
+  large — éditable dans l'admin « Chat IA », comme les autres profils).
 - **Mémoire (S4)** : après chaque réponse, un job `SummarizeChatMessage`
   (sweep cron toutes les minutes, messages terminés depuis plus d'1 min)
   génère résumé + mots-clés de l'échange et consolide le profil durable dans

@@ -140,10 +140,15 @@ PROMPT;
         }
 
         try {
-            // Pas de « level » : le middleware valide les profils contre une
-            // liste blanche, et les paramètres de la requête du plugin IA
-            // (max_tokens, température) passent tels quels au modèle.
-            $content = $this->middleware->chat($messages, $maxTokens, $temperature);
+            // Profil « office » du middleware (raisonnement léger, budget
+            // large) : ses valeurs fixent max_tokens/température/top_p pour
+            // la requête, comme tout profil « level ».
+            $content = $this->middleware->chat(
+                $messages,
+                $maxTokens,
+                $temperature,
+                ChatMiddlewareClient::PROFILE_OFFICE,
+            );
 
             return [$content, ['prompt_tokens' => 0, 'completion_tokens' => 0], null];
         } catch (ChatMiddlewareException $e) {
