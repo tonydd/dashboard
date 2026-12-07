@@ -127,6 +127,57 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         }
     }
 
+    public function testFindStaleInProgressReturnsOnlyLongRunningGenerationStates(): void
+    {
+        self::bootKernel();
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+        /** @var ChatMessageRepository $repository */
+        $repository = $em->getRepository(ChatMessage::class);
+
+        $user = $this->createUser($em, 'chat-stale-');
+        $conv = (new ChatConversation())->setUser($user)->setTitle('conv');
+        $em->persist($conv);
+
+        // Worker tué en pleine génération : plus rien ne clôturera ce message.
+        $staleRunning = $this->assistantWithStatus($conv, ChatMessageStatus::Running);
+        $staleRunning->setStartedAt(new \DateTimeImmutable('-60 minutes'));
+        // Modèle indisponible puis worker redémarré : la relance est perdue.
+        $staleWaiting = $this->assistantWithStatus($conv, ChatMessageStatus::Waiting);
+        $staleWaiting->setStartedAt(new \DateTimeImmutable('-45 minutes'));
+        // En cours normal, démarré il y a 2 min.
+        $fresh = $this->assistantWithStatus($conv, ChatMessageStatus::Running);
+        $fresh->setStartedAt(new \DateTimeImmutable('-2 minutes'));
+        // Jamais pris par un worker, mais tout juste envoyé.
+        $freshPending = $this->assistantWithStatus($conv, ChatMessageStatus::Pending);
+        // Réponse terminée ancienne : hors périmètre (statut terminal).
+        $oldDone = $this->assistantDone($conv, 'terminée', null);
+        $oldDone->setFinishedAt(new \DateTimeImmutable('-60 minutes'));
+        $em->persist($staleRunning);
+        $em->persist($staleWaiting);
+        $em->persist($fresh);
+        $em->persist($freshPending);
+        $em->persist($oldDone);
+        $em->flush();
+
+        try {
+            $ids = array_map(
+                static fn (ChatMessage $m): ?int => $m->getId(),
+                $repository->findStaleInProgress(30),
+            );
+            self::assertContains($staleRunning->getId(), $ids, 'running depuis 60 min : clôturé par le sweep.');
+            self::assertContains($staleWaiting->getId(), $ids, 'waiting depuis 45 min : relance perdue, clôturé.');
+            self::assertNotContains($fresh->getId(), $ids, 'Génération en cours (< 30 min) : préservée.');
+            self::assertNotContains($freshPending->getId(), $ids, 'Message tout juste envoyé : préservé.');
+            self::assertNotContains($oldDone->getId(), $ids, 'Statut terminal : hors périmètre.');
+        } finally {
+            foreach ([$staleRunning, $staleWaiting, $fresh, $freshPending, $oldDone] as $m) {
+                $em->remove($m);
+            }
+            $em->remove($conv);
+            $this->removeUser($em, $user);
+            $em->flush();
+        }
+    }
 
     private function createUser(EntityManagerInterface $em, string $prefix): DashboardUser
     {
@@ -143,6 +194,15 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         if ($stored instanceof DashboardUser) {
             $em->remove($stored);
         }
+    }
+
+    private function assistantWithStatus(ChatConversation $conversation, ChatMessageStatus $status): ChatMessage
+    {
+        return (new ChatMessage())
+            ->setConversation($conversation)
+            ->setRole(ChatMessageRole::Assistant)
+            ->setStatus($status)
+            ->setContent('');
     }
 
     private function assistantDone(ChatConversation $conversation, string $content, ?array $keywords): ChatMessage

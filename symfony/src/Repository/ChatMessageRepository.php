@@ -77,6 +77,37 @@ class ChatMessageRepository extends ServiceEntityRepository
     }
 
     /**
+     * Messages assistant qui gardent le verrou de génération (mêmes statuts
+     * que hasRunningAssistantMessage) sans activité depuis plus de
+     * $olderThanMinutes minutes : le worker a été interrompu (redémarrage,
+     * kill) et plus rien ne clôturera le message. Sans ce filet, le verrou
+     * bloque durablement l'utilisateur (nouveaux envois et suppression).
+     *
+     * `started_at` est réécrit à chaque tentative de génération, y compris lors
+     * des relances « modèle indisponible » : une requête en attente légitime
+     * reste donc récente.
+     *
+     * @return ChatMessage[]
+     */
+    public function findStaleInProgress(int $olderThanMinutes, int $limit = 20): array
+    {
+        $cutoff = new \DateTimeImmutable("-{$olderThanMinutes} minutes");
+
+        return $this->createQueryBuilder('m')
+            ->innerJoin('m.conversation', 'c')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status IN (:statuses)')
+            ->andWhere('COALESCE(m.startedAt, m.createdAt) < :cutoff')
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('statuses', [ChatMessageStatus::Pending, ChatMessageStatus::Running, ChatMessageStatus::Waiting])
+            ->setParameter('cutoff', $cutoff)
+            ->orderBy('m.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+    }
+
+    /**
      * Messages assistant terminés (done) sans résumé, terminés (réponse de
      * l'agent) depuis plus de $olderThanMinutes minutes — cibles du sweep de
      * mémoire (filet de sécurité). La jointure interne exclut les messages

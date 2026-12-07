@@ -332,6 +332,17 @@ génération :
   de notification push sur un message arrêté, pas de ré-attachement (statut
   terminal). Un message arrêté ne se relance pas (retry = messages en erreur
   uniquement) : renvoyer la question crée un nouvel échange.
+- **Générations interrompues** : le verrou de génération est global par
+  utilisateur (`hasRunningAssistantMessage` : un message assistant
+  `pending`/`running`/`waiting` bloque tout nouvel envoi **et** toute
+  suppression de conversation). Le handler clôt lui-même ses erreurs, mais un
+  worker tué en pleine génération (redéploiement, kill) laissait le message en
+  `running` pour toujours : sweep cron toutes les minutes
+  (`ChatStaleGenerationSweepHandler`) qui passe en `error` (« Génération
+  interrompue… Relancez la réponse ») les messages dont `started_at` — réécrit
+  à chaque tentative, relances « modèle indisponible » comprises, et à défaut
+  `created_at` — date de plus de 30 min. L'utilisateur retrouve la main et
+  peut relancer la réponse (endpoint `retry`, réservé aux messages en erreur).
 - **Progression/ETA** : `ChatStreamProgress` cale la barre sur une longueur
   ATTENDUE de réponse — moyenne glissante EWMA par profil (`standard`/`deep`/
   `pro`, `KeyValue` `chat_reply_tokens_rolling`, plafonnée par `max_tokens`)

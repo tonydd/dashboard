@@ -14,6 +14,7 @@ use App\Scheduler\Message\WaterQualityMessage;
 use App\Scheduler\Message\WeatherSnapshotMessage;
 use App\Scheduler\Message\AirQualityMessage;
 use App\Scheduler\Message\ChatMemorySweepMessage;
+use App\Scheduler\Message\ChatStaleGenerationSweepMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule;
@@ -43,6 +44,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
             RecurringMessage::cron('0 */6 * * *', new AirQualityMessage()),
             RecurringMessage::cron('* * * * *', new ChatMemorySweepMessage()),
+            RecurringMessage::cron('* * * * *', new ChatStaleGenerationSweepMessage()),
             // Horaire décalé (minute 25) : l'API forecast.solar est limitée en
             // appels gratuits, et les minutes pleines concentrent les requêtes.
             RecurringMessage::cron('25 * * * *', new SolarForecastMessage()),
