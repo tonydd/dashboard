@@ -111,6 +111,10 @@ final class ChatOfficeCompletionsServiceTest extends TestCase
         self::assertSame('https://api.mistral.ai/v1/chat/completions', $url);
         self::assertSame('system', $payload['messages'][0]['role']);
         self::assertSame('user', $payload['messages'][1]['role']);
+        // Le raisonnement compte dans max_tokens : budget du plugin (défaut
+        // 1500) + marge dédiée, et effort de raisonnement « medium ».
+        self::assertSame(1500 + 8000, $payload['max_tokens']);
+        self::assertSame('medium', $payload['reasoning_effort']);
     }
 
     public function testCompleteLocalBusyReturnsReadableMessage(): void

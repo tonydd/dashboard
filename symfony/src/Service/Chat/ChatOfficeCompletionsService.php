@@ -29,6 +29,16 @@ final readonly class ChatOfficeCompletionsService
     private const DEFAULT_MAX_TOKENS = 1500;
     private const DEFAULT_TEMPERATURE = 0.2;
 
+    /**
+     * Mistral Large est un modèle de raisonnement : les tokens de thinking
+     * comptent dans max_tokens et peuvent consommer tout le budget d'une
+     * requête de sidebar (réponse vide). On ajoute une marge dédiée au
+     * raisonnement au-dessus du budget demandé par le plugin, pour qu'il
+     * puisse analyser de gros documents sans sacrifier le texte final.
+     */
+    private const PRO_REASONING_ALLOWANCE = 8000;
+    private const PRO_REASONING_EFFORT = 'medium';
+
     private const DEFAULT_SYSTEM_PROMPT = <<<'PROMPT'
 Tu es le Minichat, l'assistant IA du domicile, connecté à l'éditeur de documents Euro-Office.
 Réponds en français, sauf si les instructions en cours ou le contenu du document exigent une autre langue.
@@ -102,7 +112,12 @@ PROMPT;
     {
         if ($this->resolveBackend() === self::BACKEND_PRO) {
             try {
-                $reply = $this->mistral->chat($messages, $maxTokens, $temperature);
+                $reply = $this->mistral->chat(
+                    $messages,
+                    $maxTokens + self::PRO_REASONING_ALLOWANCE,
+                    $temperature,
+                    self::PRO_REASONING_EFFORT,
+                );
 
                 return [$reply['content'], $reply['usage']];
             } catch (MistralApiException $e) {

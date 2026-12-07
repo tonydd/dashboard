@@ -33,10 +33,12 @@ final readonly class MistralApiClient
 
     /**
      * @param array<int, array{role: string, content: string}> $messages
+     * @param string|null $reasoningEffort « low », « medium » ou « high » pour
+     *                                         les modèles de raisonnement ; null = défaut du modèle
      * @return array{content: string, usage: array{prompt_tokens: int, completion_tokens: int}}
      * @throws MistralApiException clé vide, 429 (rate-limit), réponse invalide ou injoignable
      */
-    public function chat(array $messages, int $maxTokens = 4000, float $temperature = 0.2): array
+    public function chat(array $messages, int $maxTokens = 4000, float $temperature = 0.2, ?string $reasoningEffort = null): array
     {
         if (trim($this->mistralApiKey) === '') {
             throw new MistralApiException(
@@ -45,18 +47,22 @@ final readonly class MistralApiClient
             );
         }
         try {
+            $payload = [
+                'model' => $this->mistralModel,
+                'messages' => $messages,
+                'max_tokens' => $maxTokens,
+                'temperature' => $temperature,
+                'stream' => false,
+            ];
+            if ($reasoningEffort !== null) {
+                $payload['reasoning_effort'] = $reasoningEffort;
+            }
             $response = $this->httpClient->request('POST', self::API_URL, [
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->mistralApiKey,
                     'Content-Type' => 'application/json',
                 ],
-                'json' => [
-                    'model' => $this->mistralModel,
-                    'messages' => $messages,
-                    'max_tokens' => $maxTokens,
-                    'temperature' => $temperature,
-                    'stream' => false,
-                ],
+                'json' => $payload,
                 'timeout' => self::TIMEOUT_SECONDS,
             ]);
             $status = $response->getStatusCode();

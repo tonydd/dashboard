@@ -59,6 +59,32 @@ final class MistralApiClientTest extends TestCase
         self::assertSame(31, $result['usage']['prompt_tokens']);
     }
 
+    public function testChatSendsReasoningEffortOnlyWhenProvided(): void
+    {
+        $bodies = [];
+        $client = new MistralApiClient(
+            new MockHttpClient(static function (string $method, string $url, array $options) use (&$bodies): MockResponse {
+                $bodies[] = json_decode((string) $options['body'], true);
+
+                return new MockResponse(json_encode([
+                    'choices' => [['message' => ['role' => 'assistant', 'content' => 'OK.']]],
+                    'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1],
+                ]));
+            }),
+            'sk-test',
+            'mistral-large-latest',
+        );
+
+        $messages = [['role' => 'user', 'content' => 'Question']];
+
+        $client->chat($messages);
+        self::assertArrayNotHasKey('reasoning_effort', $bodies[0]);
+
+        $client->chat($messages, 9500, 0.2, 'medium');
+        self::assertSame('medium', $bodies[1]['reasoning_effort']);
+        self::assertSame(9500, $bodies[1]['max_tokens']);
+    }
+
     public function testEmptyApiKeyIsRefusedBeforeAnyCall(): void
     {
         $calls = 0;
