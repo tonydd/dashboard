@@ -28,6 +28,15 @@
     return !STATUTS_EN_COURS.includes(status);
   }
 
+  /** Id du dernier message assistant en cours de génération, ou null. */
+  function pendingAssistantId(conversation) {
+    if (!conversation || !Array.isArray(conversation.messages)) return null;
+    const found = [...conversation.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && STATUTS_EN_COURS.includes(m.status));
+    return found && Number.isInteger(found.id) ? found.id : null;
+  }
+
   /** true si la conversation a un message assistant en attente de génération. */
   function hasPendingAssistant(conversation) {
     if (!conversation || !Array.isArray(conversation.messages)) return false;
@@ -303,11 +312,27 @@
     return `~${m} min ${r} s`;
   }
 
-  /** Libellé de la barre de progression : message + ETA indicative si connue. */
-  function formatProgressLabel(message, progress, etaSeconds) {
-    const eta = formatEta(etaSeconds);
+  /**
+   * Lissage exponentiel de l'ETA : le serveur estime un débit instantané
+   * bruité, l'affichage le moyenne pour éviter les sauts (null = inconnue).
+   */
+  function smoothEta(prev, next) {
+    if (next === null || next === undefined || !Number.isFinite(Number(next))) return null;
+    if (prev === null || prev === undefined || !Number.isFinite(Number(prev))) return Math.round(Number(next));
+    return Math.round(Number(prev) + 0.3 * (Number(next) - Number(prev)));
+  }
+
+  /**
+   * Libellé de la barre de progression : message + pourcentage, ETA lissée
+   * quand elle est connue, sinon temps écoulé (les étapes de recherche peuvent
+   * durer longtemps sans que la barre bouge).
+   */
+  function formatProgressLabel(message, progress, etaSeconds, elapsedSeconds) {
     const pct = Number.isFinite(Number(progress)) ? ` (${Math.round(Number(progress))} %)` : '';
-    return eta ? `${message}${pct} · ETA indicative : ${eta}` : `${message}${pct}`;
+    const eta = formatEta(etaSeconds);
+    if (eta) return `${message}${pct} · reste ${eta}`;
+    const elapsed = Math.round(Number(elapsedSeconds));
+    return Number.isFinite(elapsed) && elapsed >= 1 ? `${message}${pct} · ${elapsed} s écoulées` : `${message}${pct}`;
   }
 
   /**
@@ -333,6 +358,7 @@
     nextPollDelay,
     shouldStopPolling,
     hasPendingAssistant,
+    pendingAssistantId,
     formatMessage,
     parseModeSelection,
     formatRelativeDate,
@@ -351,6 +377,7 @@
     renderMarkdown,
     parseSseBuffer,
     formatEta,
+    smoothEta,
     formatProgressLabel,
   };
 });

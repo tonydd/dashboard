@@ -21,7 +21,7 @@ final class ChatStreamRelay
         private readonly ChatEventBus $eventBus,
         private readonly EntityManagerInterface $em,
         private readonly float $pollSeconds = 0.2,
-        private readonly int $heartbeatSeconds = 15,
+        private readonly int $heartbeatSeconds = 5,
         private readonly int $stateCheckSeconds = 2,
     ) {
     }

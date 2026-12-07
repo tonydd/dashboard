@@ -40,8 +40,13 @@ if (chatPage) {
   let sending = false;
   let creating = false;
   let showArchived = false;
-  // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds } ou null.
+  // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds, startedAt }
+  // ou null. startedAt sert au temps écoulé affiché quand l'ETA est inconnue.
   let liveStream = null;
+  // Le Stop détache volontairement le flux : le ré-attachement automatique
+  // (selectConversation) ne doit pas reprendre le stream aussitôt. Drapeau
+  // à consommation unique, réarmé à chaque sélection de conversation.
+  let detachRequested = false;
   // AbortController du flux SSE en cours (bouton Stop), ou null.
   let activeAbort = null;
   // Clés des messages déjà animés à l'apparition (voir enterClassFor) : la liste
@@ -278,6 +283,16 @@ if (chatPage) {
     wrap.append(list);
   }
 
+  /** Progression monotone + ETA lissée : la barre ne recule jamais, l'ETA est moyennée. */
+  function applyStreamProgress(progress, etaSeconds) {
+    if (Number.isFinite(Number(progress))) {
+      liveStream.progress = Math.max(liveStream.progress || 0, Number(progress));
+    }
+    if (etaSeconds !== undefined) {
+      liveStream.etaSeconds = logic.smoothEta(liveStream.etaSeconds, etaSeconds);
+    }
+  }
+
   function renderMessages() {
     messagesEl.replaceChildren();
     if (!activeConversation || !Array.isArray(activeConversation.messages) || activeConversation.messages.length === 0) {
@@ -321,6 +336,7 @@ if (chatPage) {
             liveStream.stageMessage || 'Génération en cours…',
             liveStream.progress,
             liveStream.etaSeconds,
+            liveStream.startedAt ? (Date.now() - liveStream.startedAt) / 1000 : undefined,
           );
           const bar = document.createElement('div');
           bar.className = 'chat-progress-bar';
@@ -545,6 +561,16 @@ if (chatPage) {
     setStatus('');
     renderActive();
     schedulePolling();
+    // Génération en cours sur cette conversation (changement de conversation,
+    // rechargement de page, flux interrompu) : reprise du flux en direct via
+    // le relais SSE, sauf détachement volontaire (Stop). Le polling reste en
+    // repli si le ré-attachement échoue.
+    const runningId = logic.pendingAssistantId(activeConversation);
+    const blocked = detachRequested;
+    detachRequested = false;
+    if (!blocked && !sending && liveStream === null && runningId !== null) {
+      attachRunningStream(runningId);
+    }
     // La conversation exclue de la recherche vient de changer : on réévalue.
     scheduleSimilar();
   }
@@ -695,6 +721,92 @@ if (chatPage) {
   }
 
   /**
+   * Gestionnaire commun des frames SSE (envoi, relance, ré-attachement) :
+   * `target` est le message affichant le texte en direct (bulle temporaire
+   * ou message réel). Pour le ré-attachement (target réel déjà affiché et
+   * possiblement remplacé par une autre sélection), les frames d'un stream
+   * obsolète sont ignorées.
+   */
+  function makeStreamHandler(target, guardedMessageId) {
+    return async (frame) => {
+      if (guardedMessageId !== undefined && (liveStream === null || liveStream.messageId !== guardedMessageId)) {
+        return;
+      }
+      if (frame.event === 'created') {
+        liveStream.messageId = frame.data.messageId ?? liveStream.messageId;
+        if (target && target.id == null) {
+          target.id = frame.data.messageId;
+          // Le message temporaire reçoit son id : pas de seconde animation.
+          animatedMessageKeys.add(`id-${frame.data.messageId}`);
+        }
+      } else if (frame.event === 'stage') {
+        liveStream.stageMessage = frame.data.message || 'Traitement…';
+        applyStreamProgress(frame.data.progress);
+        renderActive();
+      } else if (frame.event === 'token') {
+        liveStream.text += frame.data.text || '';
+        if (target) target.content = liveStream.text;
+        applyStreamProgress(frame.data.progress, frame.data.eta_seconds);
+        if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+        renderActive();
+      } else if (frame.event === 'waiting') {
+        const retry = Number(frame.data.retry_seconds);
+        liveStream.stageMessage = Number.isFinite(retry) && retry > 0
+          ? `${frame.data.message || 'Modèle indisponible, requête en attente…'} Nouvelle tentative dans ~${Math.round(retry)} s.`
+          : (frame.data.message || 'Modèle indisponible, requête en attente…');
+        liveStream.progress = 2;
+        liveStream.etaSeconds = null;
+        renderActive();
+      } else if (frame.event === 'done') {
+        liveStream = null;
+        await selectConversation(activeId);
+        setStatus('');
+      }
+    };
+  }
+
+  /**
+   * Ré-attachement SSE à une génération en cours : changement de conversation,
+   * rechargement de page ou flux interrompu. Le bus rejoue tous les événements
+   * depuis le début du message : la bulle retrouve le texte déjà généré puis
+   * suit la fin en direct, au lieu du polling qui n'affiche rien avant la fin.
+   * Échec silencieux : le polling de secours reprend le relais.
+   */
+  async function attachRunningStream(messageId) {
+    const conversationId = activeId;
+    stopPolling();
+    liveStream = { messageId, text: '', stageMessage: 'Reconnexion au flux…', progress: 2, etaSeconds: null, startedAt: Date.now() };
+    renderActive();
+    try {
+      const response = await fetch(`/api/chat/conversations/${conversationId}/messages/${messageId}/stream`, {
+        headers: { Accept: 'text/event-stream' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) throw new Error('attach-failed');
+      // Cible du rendu en direct : le message réel de la conversation
+      // sélectionnée (déjà affiché, contenu vide tant que la génération court).
+      const target = (activeConversation && activeConversation.messages || []).find((m) => m.id === messageId) || null;
+      await consumeSse(response, makeStreamHandler(target, messageId));
+    } catch (error) {
+      const wasLiveStream = liveStream !== null && liveStream.messageId === messageId;
+      if (wasLiveStream) {
+        liveStream = null;
+        renderActive();
+      }
+      if (error && error.name === 'AbortError') return;
+      // Frame « error » : la génération a échoué côté serveur, on rafraîchit
+      // pour afficher l'état réel du message.
+      if (error && error.message && error.message !== 'attach-failed' && activeId !== null) {
+        setStatus(error.message);
+        await selectConversation(activeId).catch(() => {});
+        return;
+      }
+      if (activeId === conversationId) schedulePolling();
+    }
+  }
+
+  /**
    * Envoie le message via l'endpoint SSE /messages/stream et met à jour la bulle
    * assistant en direct : barre de progression + ETA (events stage/token), puis
    * rechargement propre de la conversation à la fin (event done).
@@ -711,7 +823,7 @@ if (chatPage) {
     const tempUser = { id: null, role: 'user', content: payload.content, mode: payload.mode, level: payload.level, status: 'done', error: '', sources: [], createdAt: now };
     const tempAssistant = { id: null, role: 'assistant', content: '', mode: payload.mode, level: payload.level, status: 'running', error: '', sources: [], createdAt: now };
     activeConversation.messages.push(tempUser, tempAssistant);
-    liveStream = { messageId: null, text: '', stageMessage: 'Envoi…', progress: 2, etaSeconds: null };
+    liveStream = { messageId: null, text: '', stageMessage: 'Envoi…', progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     setStatus('Génération en cours…');
 
@@ -750,37 +862,13 @@ if (chatPage) {
     }
 
     try {
-      await consumeSse(response, async (frame) => {
-        if (frame.event === 'created') {
-          liveStream.messageId = frame.data.messageId;
-          tempAssistant.id = frame.data.messageId;
-          // Le message temporaire reçoit son id : pas de seconde animation.
-          animatedMessageKeys.add(`id-${frame.data.messageId}`);
-        } else if (frame.event === 'stage') {
-          liveStream.stageMessage = frame.data.message || 'Traitement…';
-          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-          renderActive();
-        } else if (frame.event === 'token') {
-          liveStream.text += frame.data.text || '';
-          tempAssistant.content = liveStream.text;
-          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-          liveStream.etaSeconds = frame.data.eta_seconds ?? null;
-          if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
-          renderActive();
-        } else if (frame.event === 'waiting') {
-          liveStream.stageMessage = frame.data.message || 'Modèle indisponible, requête en attente…';
-          liveStream.progress = 2;
-          renderActive();
-        } else if (frame.event === 'done') {
-          liveStream = null;
-          await selectConversation(activeId);
-          setStatus('');
-        }
-      });
+      await consumeSse(response, makeStreamHandler(tempAssistant));
     } catch (error) {
       liveStream = null;
       // Recharge l'état réel (message en erreur ou encore en cours côté serveur :
-      // schedulePolling relance alors le polling de secours).
+      // schedulePolling relance alors le polling de secours). Stop = détachement
+      // volontaire : le ré-attachement automatique ne doit pas reprendre le flux.
+      if (error && error.name === 'AbortError') detachRequested = true;
       if (activeId !== null) await selectConversation(activeId).catch(() => {});
       throw error;
     }
@@ -804,7 +892,7 @@ if (chatPage) {
       target.content = '';
       target.error = '';
     }
-    liveStream = { messageId, text: '', stageMessage: 'Relance…', progress: 2, etaSeconds: null };
+    liveStream = { messageId, text: '', stageMessage: 'Relance…', progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     try {
       const sessionResponse = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
@@ -825,32 +913,12 @@ if (chatPage) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || 'Relance impossible.');
       }
-      await consumeSse(response, async (frame) => {
-        if (frame.event === 'stage') {
-          liveStream.stageMessage = frame.data.message || 'Traitement…';
-          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-          renderActive();
-        } else if (frame.event === 'token') {
-          liveStream.text += frame.data.text || '';
-          if (target) target.content = liveStream.text;
-          if (Number.isFinite(Number(frame.data.progress))) liveStream.progress = Number(frame.data.progress);
-          liveStream.etaSeconds = frame.data.eta_seconds ?? null;
-          if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
-          renderActive();
-        } else if (frame.event === 'waiting') {
-          liveStream.stageMessage = frame.data.message || 'Modèle indisponible, requête en attente…';
-          liveStream.progress = 2;
-          renderActive();
-        } else if (frame.event === 'done') {
-          liveStream = null;
-          await selectConversation(activeId);
-          setStatus('');
-        }
-      });
+      await consumeSse(response, makeStreamHandler(target, messageId));
     } catch (error) {
       liveStream = null;
       // Recharge l'état réel du message : après un Stop le message reste en
       // cours côté serveur (génération asynchrone), le polling prend le relais.
+      if (error && error.name === 'AbortError') detachRequested = true;
       if (activeId !== null) await selectConversation(activeId).catch(() => {});
       if (error && error.name === 'AbortError') {
         setStatus('Génération détachée : elle continue en arrière-plan.');

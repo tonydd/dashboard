@@ -29,7 +29,6 @@ use Symfony\Component\Messenger\Stamp\DelayStamp;
 #[AsMessageHandler]
 final readonly class GenerateChatReplyHandler
 {
-    private const RETRY_DELAY_SECONDS = 30;
     private const MAX_ATTEMPTS = 30;
 
     public function __construct(
@@ -77,7 +76,7 @@ final readonly class GenerateChatReplyHandler
                 $message->chatMessageId,
                 $message->pushDeviceId,
                 $message->attempt + 1,
-            ), [new DelayStamp(self::RETRY_DELAY_SECONDS * 1000)]);
+            ), [new DelayStamp(GenerateChatReply::RETRY_DELAY_SECONDS * 1000)]);
 
             return;
         }

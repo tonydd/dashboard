@@ -69,5 +69,12 @@ donc re-vérifier avant de supposer où tourne un service.
   `php bin/console app:chat:summarize`). To test the "model unavailable"
   path, stop the middleware container mid-session: the message shows
   « Modèle indisponible, requête en attente, traitement automatique »
-  (status `waiting`) and completes by itself once the stub is back.
+  (status `waiting`) and completes by itself once the stub is back. Reloading
+  the page (or switching back to the conversation) mid-generation re-attaches
+  the SSE relay: the partial text is replayed and streaming continues live
+  (regression tests in `e2e/tests/chat.spec.js`, backed by a real Messenger
+  worker + Valkey bus inside the e2e stack). Two gotchas after code edits:
+  `docker compose restart messenger scheduler` (long-running workers keep old
+  PHP in memory) and `php bin/console asset-map:compile` (the page serves
+  compiled assets from `symfony/public/assets/`).
   Tear the stack down afterwards.

@@ -649,6 +649,110 @@ final class ChatControllerTest extends WebTestCase
         }
     }
 
+    public function testRelayEndpointReattachesRunningMessageWithoutDispatch(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-relay-ok-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Relay');
+            $assistant = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setMode('local')
+                ->setLevel(\App\Enum\ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Running);
+            $em->persist($conversation);
+            $em->persist($assistant);
+            $em->flush();
+            $id = $conversation->getId();
+            $messageId = $assistant->getId();
+
+            // Aucune génération ne doit être déclenchée : le ré-attachement
+            // ne fait que relire le bus.
+            $bus = $this->createMock(MessageBusInterface::class);
+            $bus->expects(self::never())->method('dispatch');
+            static::getContainer()->set(MessageBusInterface::class, $bus);
+
+            $eventBus = new class implements \App\Service\Chat\ChatEventBus {
+                public function publish(int $messageId, string $event, array $payload): void
+                {
+                }
+
+                public function fetch(int $messageId, int $cursor): array
+                {
+                    return $cursor === 0 ? [
+                        ['event' => 'created', 'payload' => ['messageId' => $messageId]],
+                        ['event' => 'done', 'payload' => ['messageId' => $messageId, 'status' => 'done', 'content' => 'Rejoué.', 'sources' => []]],
+                    ] : [];
+                }
+            };
+            static::getContainer()->set(\App\Service\Chat\ChatEventBus::class, $eventBus);
+
+            $client->loginUser($user);
+            $client->request('GET', "/api/chat/conversations/{$id}/messages/{$messageId}/stream");
+            $response = $client->getResponse();
+            self::assertSame(200, $response->getStatusCode());
+            self::assertSame('text/event-stream; charset=utf-8', $response->headers->get('Content-Type'));
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testRelayEndpointRejectsTerminalAndForeignMessages(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-relay-ko-');
+        $other = $this->createUser('chat-relay-other-');
+        try {
+            $em = $this->manager();
+            $conversation = (new ChatConversation())->setUser($user)->setTitle('Relay ko');
+            $foreign = (new ChatConversation())->setUser($other)->setTitle('Étrangère');
+            $running = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('')
+                ->setMode('local')
+                ->setLevel(\App\Enum\ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Running);
+            $done = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::Assistant)
+                ->setContent('Fini')
+                ->setMode('local')
+                ->setLevel(\App\Enum\ChatMessageLevel::Standard)
+                ->setStatus(ChatMessageStatus::Done);
+            $userMessage = (new ChatMessage())
+                ->setConversation($conversation)
+                ->setRole(ChatMessageRole::User)
+                ->setContent('q')
+                ->setStatus(ChatMessageStatus::Done);
+            $em->persist($conversation);
+            $em->persist($foreign);
+            $em->persist($running);
+            $em->persist($done);
+            $em->persist($userMessage);
+            $em->flush();
+
+            $client->loginUser($user);
+            // Message terminé : rien à relayer.
+            $client->request('GET', "/api/chat/conversations/{$conversation->getId()}/messages/{$done->getId()}/stream");
+            self::assertResponseStatusCodeSame(409);
+            // Message d'une autre conversation ou utilisateur : invisible.
+            $client->request('GET', "/api/chat/conversations/{$conversation->getId()}/messages/99999999/stream");
+            self::assertResponseStatusCodeSame(404);
+            $client->request('GET', "/api/chat/conversations/{$foreign->getId()}/messages/{$running->getId()}/stream");
+            self::assertResponseStatusCodeSame(404);
+            // Message utilisateur : pas relayable.
+            $client->request('GET', "/api/chat/conversations/{$conversation->getId()}/messages/{$userMessage->getId()}/stream");
+            self::assertResponseStatusCodeSame(404);
+        } finally {
+            $this->removeUser($user);
+            $this->removeUser($other);
+        }
+    }
+
     public function testStreamEndpointWithoutPushIdentityDispatchesWithoutDevice(): void
     {
         $client = static::createClient();

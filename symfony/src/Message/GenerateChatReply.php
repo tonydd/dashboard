@@ -11,6 +11,9 @@ namespace App\Message;
  */
 final readonly class GenerateChatReply
 {
+    /** Délai entre deux tentatives quand le modèle local est indisponible. */
+    public const RETRY_DELAY_SECONDS = 30;
+
     public function __construct(
         public int $chatMessageId,
         public ?int $pushDeviceId = null,

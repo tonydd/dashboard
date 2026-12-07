@@ -10,23 +10,23 @@ namespace App\Service\Chat;
  */
 final class ValkeyChatEventBus implements ChatEventBus
 {
-    private const KEY_PREFIX = 'chat:stream:';
+    public const KEY_PREFIX = 'chat:stream:';
     private const TTL_SECONDS = 600;
 
-    public function __construct(private readonly \Redis $redis)
+    public function __construct(private readonly \Redis $redis, private readonly string $keyPrefix = self::KEY_PREFIX)
     {
     }
 
     public function publish(int $messageId, string $event, array $payload): void
     {
-        $key = self::KEY_PREFIX.$messageId;
+        $key = $this->keyPrefix.$messageId;
         $this->redis->rPush($key, json_encode([$event, $payload], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $this->redis->expire($key, self::TTL_SECONDS);
     }
 
     public function fetch(int $messageId, int $cursor): array
     {
-        $raw = $this->redis->lRange(self::KEY_PREFIX.$messageId, $cursor, -1);
+        $raw = $this->redis->lRange($this->keyPrefix.$messageId, $cursor, -1);
         $events = [];
         foreach ($raw as $line) {
             $decoded = json_decode((string) $line, true, 8);

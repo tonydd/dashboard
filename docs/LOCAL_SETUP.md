@@ -239,8 +239,10 @@ renommage) :
    (`llm` et `searxng` vrais, génération en cours).
 
 La génération est asynchrone (worker `messenger`) : quitter la page ou cliquer
-Stop n'interrompt rien, le polling de la page reprend le relais au retour. Deux
-chemins faciles à tester sur cette stack :
+Stop n'interrompt rien. Revenir sur la conversation (ou recharger la page)
+**re-attache** le relais SSE : le texte déjà généré est rejoué puis la fin
+suivie en direct ; le polling 3 s ne reste qu'en repli. Trois chemins faciles
+à tester sur cette stack :
 
 - **Attente modèle indisponible** : `docker compose -f compose.yml -f
   compose.llm.yml stop middleware`, envoyer un message → la bulle affiche
@@ -252,6 +254,22 @@ chemins faciles à tester sur cette stack :
   instants plus tard. Un push « Réponse prête. » part vers l'appareil
   (enregistrez-le d'abord via la page notifications, et vérifiez la ligne
   `source_type = 'chat'` dans `notification_occurrence`).
+- **Ré-attachement après rechargement** : envoyer un message puis recharger
+  la page (F5) pendant la génération : la bulle retrouve le texte déjà généré
+  et continue de se remplir en direct jusqu'au bout (barre de progression et
+  ETA visible ; l'ETA est masquée tant que le débit n'est pas fiable, puis
+  plafonnée à 300 s).
+
+Deux pièges classiques après une modification de code sur cette stack :
+
+- les workers `messenger`/`scheduler` sont des processus longs : `up -d` ne
+  les recrée pas quand seul le volume change — `docker compose restart
+  messenger scheduler` après une édition PHP, sinon le worker garde l'ancien
+  code en mémoire ;
+- la page sert les assets compilés de `symfony/public/assets/` :
+  `docker compose exec -T php sh -c 'cd /var/www/html && php bin/console
+  asset-map:compile'` après une édition de `assets/*.js`, sinon le navigateur
+  charge l'ancien bundle.
 
 Le fichier du modèle vit dans `Docker/llm/models/` (ignoré par Git). Variables
 optionnelles dans `.env` : `LLM_MODEL_FILE`, `LLM_THREADS` (défaut 6),

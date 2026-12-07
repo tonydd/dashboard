@@ -6,6 +6,7 @@ use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
 use App\Enum\ChatMessageStatus;
+use App\Message\GenerateChatReply;
 use App\Exception\ChatMiddlewareException;
 use App\Exception\MistralApiException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -41,6 +42,7 @@ final readonly class ChatStreamService
         private ChatResearchService $researchService,
         private MistralApiClient $mistralClient,
         private ChatProUsageService $proUsage,
+        private ChatReplyTokensStats $replyTokens,
     ) {
     }
 
@@ -71,6 +73,12 @@ final readonly class ChatStreamService
             }
             $assistantMessage->setContent($content);
             $assistantMessage->setStatus(ChatMessageStatus::Done);
+            // Longueur réelle intégrée à la moyenne glissante du profil : la
+            // prochaine génération du même profil s'en sert d'attendu.
+            $this->replyTokens->record(
+                $assistantMessage->getMode() === 'pro' ? 'pro' : $assistantMessage->getLevel()->value,
+                max(1, intdiv(mb_strlen($content), 4)),
+            );
             $assistantMessage->setError(null);
             $this->em->flush();
             $emit('done', [
@@ -86,7 +94,11 @@ final readonly class ChatStreamService
                 $assistantMessage->setStatus(ChatMessageStatus::Waiting);
                 $assistantMessage->setError(self::WAITING_MESSAGE);
                 $this->em->flush();
-                $emit('waiting', ['messageId' => $assistantMessage->getId(), 'message' => self::WAITING_MESSAGE]);
+                $emit('waiting', [
+                    'messageId' => $assistantMessage->getId(),
+                    'message' => self::WAITING_MESSAGE,
+                    'retry_seconds' => GenerateChatReply::RETRY_DELAY_SECONDS,
+                ]);
 
                 return ChatMessageStatus::Waiting;
             }
@@ -136,11 +148,14 @@ final readonly class ChatStreamService
         ]);
         $parts = [];
         $startedAt = microtime(true);
+        $firstTokenAt = null;
+        $expectedTokens = $this->replyTokens->expected('pro', self::PRO_MAX_TOKENS);
         $usage = ['prompt_tokens' => 0, 'completion_tokens' => 0];
         foreach ($this->mistralClient->chatStream($prompt, self::PRO_MAX_TOKENS, 0.2) as $event) {
             if ($event['type'] === 'token') {
+                $firstTokenAt ??= microtime(true);
                 $parts[] = $event['content'];
-                $stats = ChatStreamProgress::compute(mb_strlen(implode('', $parts)), self::PRO_MAX_TOKENS, $startedAt);
+                $stats = ChatStreamProgress::compute(mb_strlen(implode('', $parts)), $expectedTokens, $startedAt, $firstTokenAt);
                 $emit('token', ['text' => $event['content'], ...$stats]);
             } elseif ($event['type'] === 'usage') {
                 $usage = [

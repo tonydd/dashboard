@@ -32,4 +32,5 @@ enum KeyValueKey: string
     case ChatPromptSynthesisDeep = 'chat_prompt_synthesis_deep';
     case ChatReplyLength = 'chat_reply_length';
     case ChatLlmProfiles = 'chat_llm_profiles';
+    case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
 }

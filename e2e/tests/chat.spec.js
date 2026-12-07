@@ -1,0 +1,75 @@
+const { test, expect } = require('@playwright/test');
+
+// La pile E2E fait tourner un vrai worker Messenger + bus Valkey : la
+// génération chat est asynchrone et streamée, comme en production. Le stub du
+// middleware émet des tokens espacés : ces tests vérifient que la page
+// affiche la réponse PROGRESSIVEMENT (régression du flux « rien puis tout
+// d'un coup ») et qu'un rechargement de page se ré-attache au flux.
+
+// Une conversation fraîchement créée est la plus récente : la page /chat la
+// sélectionne automatiquement au chargement (pickInitialConversation).
+async function createConversation(context) {
+  const response = await context.request.post('/api/chat/conversations');
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()).id;
+}
+
+async function deleteConversation(context, id) {
+  await context.request.delete(`/api/chat/conversations/${id}`);
+}
+
+test.describe('chat streaming', () => {
+  test('la réponse apparaît progressivement puis se termine', async ({ page, context }) => {
+    const conversationId = await createConversation(context);
+    try {
+      await page.goto('/chat');
+      await page.locator('[data-chat-input]').fill('Question e2e progressive');
+      await page.locator('[data-chat-send]').click();
+
+      // Barre de progression visible pendant la génération.
+      await expect(page.locator('.chat-progress-label').first()).toBeVisible({ timeout: 15_000 });
+
+      // Le texte doit croître AVANT la fin de la génération : au moins une
+      // mesure intermédiaire plus petite que la suivante (affichage progressif).
+      const lengths = [];
+      for (let i = 0; i < 25; i++) {
+        await page.waitForTimeout(400);
+        const bubble = page.locator('.chat-bubble-assistant').last();
+        lengths.push((await bubble.count()) > 0 ? ((await bubble.textContent()) || '').trim().length : -1);
+        if (lengths[lengths.length - 1] > 60) break;
+      }
+      const positives = lengths.filter((l) => l > 0);
+      expect(positives.length, `la bulle doit afficher du texte pendant le flux (${lengths})`).toBeGreaterThan(1);
+      expect(
+        positives.some((l, i) => positives[i + 1] > l),
+        `le texte doit croître progressivement (${lengths})`,
+      ).toBeTruthy();
+
+      // Fin : réponse complète rendue en markdown avec sa source.
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 30_000 });
+      await expect(page.locator('.chat-sources a').first()).toContainText('Source E2E');
+      await expect(page.locator('.chat-progress')).toHaveCount(0);
+    } finally {
+      await deleteConversation(context, conversationId);
+    }
+  });
+
+  test('un rechargement de page se ré-attache à la génération en cours', async ({ page, context }) => {
+    const conversationId = await createConversation(context);
+    try {
+      await page.goto('/chat');
+      await page.locator('[data-chat-input]').fill('Question e2e reprise');
+      await page.locator('[data-chat-send]').click();
+      // La génération démarre (tokens espacés de ~400 ms par le stub).
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse', { timeout: 15_000 });
+
+      // Rechargement brutal : la page doit retrouver le flux (ré-attachement
+      // via le relais SSE) et afficher la fin de la réponse sans action.
+      await page.reload();
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('démonstration du flux', { timeout: 30_000 });
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await deleteConversation(context, conversationId);
+    }
+  });
+});

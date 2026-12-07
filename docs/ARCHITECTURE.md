@@ -164,8 +164,10 @@ génération :
   l'état terminal est relu en base). **Modèle local indisponible** (503 ou
   409 middleware) : le message passe en statut `waiting` avec le message
   « Modèle indisponible, requête en attente, traitement automatique » et le
-  handler le redispatche toutes les 30 s (30 tentatives max ≈ 15 min, puis
-  erreur définitive) ; le statut `waiting` garde le verrou 409. **Push de
+  handler le redispatche toutes les 30 s (`GenerateChatReply::RETRY_DELAY_SECONDS`,
+  30 tentatives max ≈ 15 min, puis erreur définitive) — l'événement `waiting`
+  porte `retry_seconds` pour afficher le compte à rebours ; le statut
+  `waiting` garde le verrou 409. **Push de
   fin** : l'appareil push identifié par le header `X-Push-Installation`
   (identité locale `dashboard.push.identity`, partagée avec la page
   notifications) reçoit une notification « Minichat » à l'état terminal via
@@ -173,7 +175,12 @@ génération :
   identifié, aucune notification. **Retry** :
   `POST /api/chat/conversations/{id}/messages/{messageId}/retry` réinitialise
   et redispatche le dernier message assistant en erreur (middleware
-  indisponible, etc.), même flux SSE que l'envoi. **Questions de suivi** : la
+  indisponible, etc.), même flux SSE que l'envoi. **Ré-attachement** :
+  `GET /api/chat/conversations/{id}/messages/{messageId}/stream` rejoue le
+  relais SSE d'un message en cours (`pending`/`running`/`waiting`, 409 sinon)
+  sans déclencher de génération — changement de conversation, rechargement de
+  page ou flux interrompu retrouvent le texte déjà généré puis suivent la fin
+  en direct (le bus rejoue depuis le curseur 0). **Questions de suivi** : la
   synthèse reçoit l'historique de la conversation en vrais tours
   user/assistant (`ChatContextBuilder::buildSynthesis`, fenêtre glissante) et
   la planification des requêtes reçoit un contexte récent borné, pour que les
@@ -208,11 +215,24 @@ génération :
   (jamais supprimée) ; `PATCH /api/chat/conversations/{id}/archive` pour
   (dés)archiver depuis l'UI (onglets Actives/Archivées).
 - **UI** : page `/chat` (twig + `assets/chat.js`, logique pure testable dans
-  `assets/chatLogic.cjs`), sélecteur de mode Recherche/Réflexion/Pro, polling
-  3 s tant qu'un message assistant est `pending`/`running`/`waiting`
-  (le bouton Stop détache seulement le flux : la génération continue en
-  arrière-plan), contenu LLM rendu
-  en `textContent` uniquement.
+  `assets/chatLogic.cjs`), sélecteur de mode Recherche/Réflexion/Pro, contenu
+  LLM rendu en `textContent` uniquement. Sélectionner une conversation dont
+  le dernier message assistant est `pending`/`running`/`waiting` (changement
+  de conversation, rechargement de page, flux interrompu) **re-attache**
+  automatiquement le relais SSE : le texte déjà généré est rejoué puis la fin
+  suivie en direct ; le polling 3 s ne reste qu'en repli si le ré-attachement
+  échoue. Le bouton Stop détache seulement le flux (la génération continue en
+  arrière-plan ; pas de ré-attachement automatique immédiat, la sélection
+  explicite de la conversation le relance).
+- **Progression/ETA** : `ChatStreamProgress` cale la barre sur une longueur
+  ATTENDUE de réponse — moyenne glissante EWMA par profil (`standard`/`deep`/
+  `pro`, `KeyValue` `chat_reply_tokens_rolling`, plafonnée par `max_tokens`)
+  et non le plafond lui-même, que les réponses n'atteignent presque jamais.
+  L'ETA est calculée sur le débit depuis le PREMIER token (le temps de
+  première token faussait complètement l'estimation — des ETA de plusieurs
+  jours ont été observées), masquée sous 12 tokens estimés (débit instable),
+  plafonnée à 300 s ; côté client elle est lissée (EMA), la barre ne recule
+  jamais, et le temps écoulé s'affiche quand l'ETA est inconnue.
 - **Réglages (admin)** : page `/ornithorynque/chat-ia` (`ROLE_ADMIN` + CSRF)
   pilotant tous les paramètres LLM via `ChatAdminService`, avec un paragraphe
   d'aide par paramètre : profils par mode (effet immédiat), paramètres serveur

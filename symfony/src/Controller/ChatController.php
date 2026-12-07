@@ -397,6 +397,37 @@ class ChatController extends AbstractController
     }
 
     /**
+     * Ré-attachement à une génération en cours : flux SSE du relais pour un
+     * message déjà en Pending/Running/Waiting. Le bus rejoue les événements
+     * depuis le curseur 0 : la page retrouve le texte déjà généré puis suit
+     * la suite en direct (changement de conversation, rechargement de page,
+     * retour sur un onglet détaché). Ne déclenche aucune génération.
+     */
+    #[Route('/conversations/{id}/messages/{messageId}/stream', name: 'api_chat_message_relay', requirements: ['id' => '\d+', 'messageId' => '\d+'], methods: ['GET'])]
+    public function relayMessageStream(int $id, int $messageId, Request $request): StreamedResponse|JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $conversation = $this->conversations->findOneByUser($id, $user);
+        if ($conversation === null) {
+            return $this->json(['error' => 'Conversation introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $message = $this->messages->find($messageId);
+        if (!$message instanceof ChatMessage
+            || $message->getConversation()?->getId() !== $conversation->getId()
+            || $message->getRole() !== ChatMessageRole::Assistant) {
+            return $this->json(['error' => 'Message introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        if (!in_array($message->getStatus(), [ChatMessageStatus::Pending, ChatMessageStatus::Running, ChatMessageStatus::Waiting], true)) {
+            return $this->json(['error' => 'Aucune génération en cours pour ce message.'], Response::HTTP_CONFLICT);
+        }
+
+        return $this->relayStream($messageId, $request);
+    }
+
+    /**
      * Flux SSE de relais : retransmet au navigateur les événements publiés
      * par le worker Messenger (ChatStreamRelay). La génération elle-même ne
      * vit plus dans la requête : le navigateur peut partir à tout moment.

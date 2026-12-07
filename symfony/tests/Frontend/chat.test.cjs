@@ -227,6 +227,41 @@ test('formatEta et formatProgressLabel', () => {
   assert.equal(logic.formatEta(42), '~42 s');
   assert.equal(logic.formatEta(65), '~1 min 05 s');
   assert.equal(logic.formatEta(600), '~10 min 00 s');
+  // Sans ETA : temps écoulé à partir d'une seconde, sinon rien.
   assert.equal(logic.formatProgressLabel('Recherche web…', 18, null), 'Recherche web… (18 %)');
-  assert.equal(logic.formatProgressLabel('Génération…', 60, 42), 'Génération… (60 %) · ETA indicative : ~42 s');
+  assert.equal(logic.formatProgressLabel('Recherche web…', 18, null, 0.4), 'Recherche web… (18 %)');
+  assert.equal(logic.formatProgressLabel('Recherche web…', 18, null, 12), 'Recherche web… (18 %) · 12 s écoulées');
+  // Avec ETA lissée : l'ETA remplace le temps écoulé.
+  assert.equal(logic.formatProgressLabel('Génération…', 60, 42, 100), 'Génération… (60 %) · reste ~42 s');
 });
+
+test('smoothEta lisse exponentiellement les valeurs du serveur', () => {
+  assert.equal(logic.smoothEta(null, 100), 100);
+  assert.equal(logic.smoothEta(undefined, 55), 55);
+  assert.equal(logic.smoothEta(100, 40), 82); // 100 + 0.3 × (40 - 100)
+  assert.equal(logic.smoothEta(82, 60), 75); // 82 + 0.3 × (60 - 82)
+  // ETA inconnue ou perdue → null (affichage replié sur le temps écoulé).
+  assert.equal(logic.smoothEta(75, null), null);
+  assert.equal(logic.smoothEta(75, 'x'), null);
+});
+
+test('pendingAssistantId donne le message assistant en cours', () => {
+  assert.equal(logic.pendingAssistantId(null), null);
+  assert.equal(logic.pendingAssistantId({}), null);
+  assert.equal(logic.pendingAssistantId({ messages: [] }), null);
+  assert.equal(
+    logic.pendingAssistantId({ messages: [{ id: 3, role: 'user', status: 'done' }, { id: 4, role: 'assistant', status: 'done' }] }),
+    null,
+  );
+  assert.equal(
+    logic.pendingAssistantId({ messages: [{ id: 3, role: 'user', status: 'done' }, { id: 4, role: 'assistant', status: 'running' }] }),
+    4,
+  );
+  assert.equal(
+    logic.pendingAssistantId({ messages: [{ id: 4, role: 'assistant', status: 'waiting' }, { id: 5, role: 'user', status: 'done' }] }),
+    4,
+  );
+  // Message temporaire sans id (envoi en cours côté client) : pas de ré-attachement.
+  assert.equal(logic.pendingAssistantId({ messages: [{ id: null, role: 'assistant', status: 'pending' }] }), null);
+});
+

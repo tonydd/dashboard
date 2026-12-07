@@ -254,6 +254,7 @@ PROMPT;
         private ChatMessageRepository $messages,
         private KeyValueRepository $keyValues,
         private ChatContextBuilder $contextBuilder,
+        private ChatReplyTokensStats $replyTokens,
     ) {
     }
 
@@ -650,15 +651,18 @@ PROMPT;
     {
         $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level);
         $maxTokens = $this->effectiveMaxTokens($level);
+        $expectedTokens = $this->replyTokens->expected($level->value, $maxTokens);
         $parts = [];
         $startedAt = microtime(true);
+        $firstTokenAt = null;
         foreach ($this->middlewareClient->chatStream($messages, 2000, 0.15, $level->value) as $event) {
             if (($event['type'] ?? null) !== 'token') {
                 continue;
             }
+            $firstTokenAt ??= microtime(true);
             $parts[] = $event['content'];
             $text = implode('', $parts);
-            $stats = ChatStreamProgress::compute(mb_strlen($text), $maxTokens, $startedAt);
+            $stats = ChatStreamProgress::compute(mb_strlen($text), $expectedTokens, $startedAt, $firstTokenAt);
             $emit('token', ['text' => $event['content'], ...$stats]);
         }
 

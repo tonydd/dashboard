@@ -82,7 +82,8 @@ final class ChatStreamServiceTest extends KernelTestCase
             self::assertSame(' le monde', $tokens[1][1]['text']);
             foreach ($tokens as $token) {
                 self::assertGreaterThanOrEqual(35, $token[1]['progress']);
-                self::assertIsInt($token[1]['eta_seconds']);
+                // Trop peu de tokens pour un débit fiable : ETA masquée.
+                self::assertNull($token[1]['eta_seconds']);
                 self::assertArrayHasKey('tokens_estimated', $token[1]);
             }
 

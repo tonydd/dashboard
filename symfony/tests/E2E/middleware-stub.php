@@ -1,0 +1,60 @@
+<?php
+
+/**
+ * Stub du middleware LLM pour la pile E2E (servi par le conteneur php-e2e sur
+ * 127.0.0.1:8090). Implémente les quatre points d'API utilisés par le
+ * pipeline de recherche : planification (/v1/chat/completions stream:false),
+ * recherche (/search), extraction (/extract) et synthèse streamée
+ * (/v1/chat/completions stream:true). Les tokens sont espacés dans le temps
+ * pour rendre l'affichage progressif observable par Playwright.
+ */
+
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+
+if ($path === '/search') {
+    header('Content-Type: application/json');
+    echo json_encode(['results' => [
+        ['title' => 'Source E2E', 'url' => 'https://e2e.example/source', 'content' => 'Extrait e2e.', 'engine' => 'wikipedia'],
+        ['title' => 'Source E2E 2', 'url' => 'https://e2e.example/autre', 'content' => 'Autre extrait.', 'engine' => 'wikipedia'],
+    ]]);
+    return;
+}
+
+if ($path === '/extract') {
+    header('Content-Type: application/json');
+    echo json_encode(['extracts' => [
+        ['url' => 'https://e2e.example/source', 'ok' => true, 'text' => 'Texte principal de la source e2e.'],
+    ]]);
+    return;
+}
+
+if ($path === '/v1/chat/completions') {
+    $body = json_decode((string) file_get_contents('php://input'), true) ?: [];
+    if (($body['stream'] ?? false) !== true) {
+        // Planification des requêtes (profil interne « fast ») : JSON attendu.
+        header('Content-Type: application/json');
+        echo json_encode(['choices' => [['message' => ['content' => '{"queries":["requete e2e"]}']]]]);
+        return;
+    }
+
+    // Synthèse streamée : petits morceaux espacés, format OpenAI.
+    header('Content-Type: text/event-stream');
+    header('Cache-Control: no-cache');
+    $text = 'Réponse e2e complète et détaillée, citant sa source [1] pour la démonstration du flux.';
+    foreach (mb_str_split($text, 6) as $chunk) {
+        echo 'data: '.json_encode(['choices' => [['delta' => ['content' => $chunk]]]])."\n\n";
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+        flush();
+        usleep(400000);
+    }
+    echo "data: [DONE]\n\n";
+    if (ob_get_level() > 0) {
+        @ob_flush();
+    }
+    return;
+}
+
+http_response_code(404);
+echo json_encode(['error' => 'unknown path']);

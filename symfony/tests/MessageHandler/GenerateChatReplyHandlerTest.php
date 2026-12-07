@@ -17,6 +17,7 @@ use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProUsageService;
+use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatStreamService;
 use App\Service\Chat\InMemoryChatEventBus;
@@ -337,9 +338,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     $repository,
                     $researchKeyValues,
                     $contextBuilder,
+                    new ChatReplyTokensStats($researchKeyValues),
                 ),
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
+                new ChatReplyTokensStats($this->createMock(KeyValueRepository::class)),
             ),
             new InMemoryChatEventBus(),
             $bus ?? $this->createMock(MessageBusInterface::class),
