@@ -25,6 +25,7 @@ coverage
 .env.production.vue
 .env.phone.vue
 Docker/frontend/build-env/
+Docker/llm/models/*.gguf
 
 /cypress/videos/
 /cypress/screenshots/

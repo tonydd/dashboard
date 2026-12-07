@@ -56,3 +56,11 @@ donc re-vérifier avant de supposer où tourne un service.
   (`.github/workflows/tests.yml`): do not run entire suites at the end of a
   task. When a quick check is useful, run only the test files covering the
   change.
+- Chat IA pipeline (generation, memory/summarize, conversation rename) can be
+  tested locally end-to-end without the `.59` middleware: `scripts/fetch-llm-model.sh`
+  once, then `docker compose -f compose.yml -f compose.llm.yml up -d` (adds a
+  llama.cpp LFM3-1.7B container, a middleware emulation and the
+  messenger/scheduler workers — see docs/LOCAL_SETUP.md "Chat IA : stack LLM de
+  test locale"). Verify: a chat reply streams with sources, then the
+  conversation gets renamed within ~2 min (or force with
+  `php bin/console app:chat:summarize`). Tear the stack down afterwards.

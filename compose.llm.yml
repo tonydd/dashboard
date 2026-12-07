@@ -1,0 +1,109 @@
+# Stack LLM de test local — à superposer sur compose.yml, jamais seule :
+#   scripts/fetch-llm-model.sh
+#   docker compose -f compose.yml -f compose.llm.yml up -d
+#
+# Démarre :
+# - llm        : llama.cpp (même modèle LFM3-1.7B Q4_K_M que la production) ;
+# - middleware : émulation du research-middleware (Docker/llm/middleware_stub.py),
+#                recherche/extract en réponses déterministes, génération réelle ;
+# - messenger / scheduler : workers comme en production, pour tester le
+#   pipeline asynchrone complet (génération, sweep, summarize, renommage) ;
+# - php        : RESEARCH_MIDDLEWARE_URL pointé sur l'émulation.
+#
+# Tout est arrêté avec : docker compose -f compose.yml -f compose.llm.yml down
+
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: app_llm
+    volumes:
+      - ./Docker/llm/models:/models:ro
+    # Paramètres de démarrage alignés sur la section « server » du middleware
+    # de production (llm_config.py) ; ajustables via l'.env du dépôt.
+    command: >-
+      -m /models/${LLM_MODEL_FILE:-LFM3-1.7B-Q4_K_M.gguf}
+      --host 0.0.0.0
+      --port 8080
+      -c ${LLM_CTX:-32768}
+      -t ${LLM_THREADS:-6}
+      -tb ${LLM_THREADS:-6}
+      -np 1
+      --temp 0.1
+      --top-k 50
+      --repeat-penalty 1.1
+
+  middleware:
+    build:
+      context: Docker/llm
+      dockerfile: Dockerfile
+    container_name: app_middleware
+    environment:
+      MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+      LLM_BASE_URL: http://llm:8080
+      STUB_STATE_DIR: /var/lib/middleware-stub
+    volumes:
+      - middleware_stub_state:/var/lib/middleware-stub
+    ports:
+      # Accès direct depuis l'hôte pour le débogage ; éviter le conflit avec
+      # le tunnel SSH vers 192.168.1.59 (MIDDLEWARE_BIND_PORT pour le décaler).
+      - "127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}:8090"
+    depends_on:
+      - llm
+
+  php:
+    environment:
+      RESEARCH_MIDDLEWARE_URL: http://middleware:8090
+      RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+
+  messenger:
+    build:
+      context: Docker/php
+      dockerfile: Dockerfile
+    container_name: app_messenger
+    volumes:
+      - ./symfony:/var/www/html
+    working_dir: /var/www/html
+    environment:
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
+      DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-root}@db:3306/${MYSQL_DATABASE:-symfony}?serverVersion=8.0.39&charset=utf8mb4"
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN:-redis://valkey:6379/messages}
+      RESEARCH_MIDDLEWARE_URL: http://middleware:8090
+      RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+    command: >-
+      sh -c 'cd /var/www/html
+      && composer install --no-interaction --prefer-dist
+      && php bin/console messenger:consume async --time-limit=3600'
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  scheduler:
+    build:
+      context: Docker/php
+      dockerfile: Dockerfile
+    container_name: app_scheduler
+    volumes:
+      - ./symfony:/var/www/html
+    working_dir: /var/www/html
+    environment:
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
+      DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-root}@db:3306/${MYSQL_DATABASE:-symfony}?serverVersion=8.0.39&charset=utf8mb4"
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN:-redis://valkey:6379/messages}
+      RESEARCH_MIDDLEWARE_URL: http://middleware:8090
+      RESEARCH_MIDDLEWARE_TOKEN: ${RESEARCH_MIDDLEWARE_TOKEN:-dev-middleware-token}
+    command: >-
+      sh -c 'cd /var/www/html
+      && composer install --no-interaction --prefer-dist
+      && php bin/console messenger:consume scheduler_default --time-limit=3600'
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+volumes:
+  middleware_stub_state:

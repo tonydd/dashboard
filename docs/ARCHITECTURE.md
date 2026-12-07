@@ -142,7 +142,10 @@ génération :
   (planification des requêtes, résumés mémoire). En dev, tunnel SSH
   `ssh -N -L 8090:127.0.0.1:8090 anthony@192.168.1.59` ; le conteneur `php`
   de dev ne joint pas directement le réseau de l'hôte (pare-feu), les workers
-  Messenger manuels tournent en `--network host`. Un seul échange local à la
+  Messenger manuels tournent en `--network host`. Alternative sans tunnel :
+  stack de test locale `compose.llm.yml` (llama.cpp LFM3-1.7B sur CPU +
+  émulation du middleware dans `Docker/llm/`, recherche/extract en réponses
+  déterministes — voir LOCAL_SETUP.md). Un seul échange local à la
   fois (409 API par user + verrou middleware). **Pipeline recherche** :
   planification des requêtes → SearXNG (dédup par URL, max 2 sources par
   domaine, moteurs/domaines prioritaires d'abord) → **extraction plein texte**

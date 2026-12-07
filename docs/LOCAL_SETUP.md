@@ -201,6 +201,54 @@ Pour un lancement sans Docker, depuis `symfony/`, utilisez de même :
 php bin/console messenger:consume scheduler_default --time-limit=3600
 ```
 
+## Chat IA : stack LLM de test locale
+
+Le chat IA local (génération, mémoire, résumés, renommage des conversations)
+nécessite normalement le research-middleware de `192.168.1.59` via tunnel SSH.
+La stack `compose.llm.yml` permet de tout tester sur le poste de dev, sans
+tunnel et sans toucher au serveur home :
+
+```sh
+scripts/fetch-llm-model.sh                  # une fois : télécharge LFM3-1.7B Q4_K_M (~1,1 Go)
+docker compose -f compose.yml -f compose.llm.yml up -d
+```
+
+Services démarrés (les workers `messenger`/`scheduler` remplacent les
+consommateurs manuels de la section précédente tant que la stack tourne) :
+
+- `llm` : llama.cpp (image `ghcr.io/ggml-org/llama.cpp:server`) servant le même
+  modèle que la production (LFM3-1.7B Q4_K_M), sur CPU.
+- `middleware` : émulation locale du research-middleware
+  (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
+  (Bearer token, `level` fast/standard/deep, verrou 409, `/health`,
+  `/admin/config`). La génération est réelle ; la recherche web et l'extraction
+  renvoient des réponses déterministes en dur (pas de SearXNG local). Publié
+  sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le débogage — le décaler si
+  le tunnel SSH vers `.59` est actif.
+
+Vérification rapide du pipeline complet (génération → sweep mémoire → résumé →
+renommage) :
+
+1. Se connecter au dashboard (`/login`), ouvrir `/chat`, envoyer un message en
+   mode Recherche : la réponse arrive en SSE avec des sources.
+2. Attendre ~2 min (sweep chaque minute + délai d'1 min après la réponse) : la
+   conversation est renommée avec un titre court généré par le modèle.
+3. Pour court-circuiter le délai : `docker compose exec -T php sh -c 'cd
+   /var/www/html && php bin/console app:chat:summarize'`.
+4. La page admin `/ornithorynque/chat-ia` affiche l'état du middleware
+   (`llm` et `searxng` vrais, génération en cours).
+
+Le fichier du modèle vit dans `Docker/llm/models/` (ignoré par Git). Variables
+optionnelles dans `.env` : `LLM_MODEL_FILE`, `LLM_THREADS` (défaut 6),
+`LLM_CTX`, `MIDDLEWARE_BIND_PORT`, `RESEARCH_MIDDLEWARE_TOKEN` (défaut
+`dev-middleware-token` si absent).
+
+Arrêt complet :
+
+```sh
+docker compose -f compose.yml -f compose.llm.yml down
+```
+
 ## Lancement sans Docker
 
 Backend :
