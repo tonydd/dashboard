@@ -153,8 +153,28 @@ test('Puissance 4 : victoire horizontale, verticale et diagonale détectées', (
   assert.equal(game.p4.winner(none.cells), null);
 });
 
-test('Puissance 4 : l’IA conclut quand elle peut gagner', () => {
-  const state = p4Board([
+test('Puissance 4 : les quatre jetons gagnants sont localisés pour l’animation', () => {
+  const horizontal = p4Board([
+    '.......',
+    '.......',
+    '.......',
+    '.......',
+    '.......',
+    'XXXX...',
+  ]);
+  assert.deepEqual(game.p4.winningCells(horizontal.cells), [35, 36, 37, 38], 'rangée du bas, colonnes 1 à 4');
+  const none = p4Board([
+    '.......',
+    '.......',
+    '.......',
+    '.......',
+    '.......',
+    'XOXOX..',
+  ]);
+  assert.deepEqual(game.p4.winningCells(none.cells), [], 'aucun alignement');
+});
+
+test('Puissance 4 : l’IA conclut quand elle peut gagner', () => {  const state = p4Board([
     '.......',
     '.......',
     '..O....',

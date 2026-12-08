@@ -249,13 +249,14 @@ renommage) :
 
 1. Se connecter au dashboard (`/login`), ouvrir `/chat`, envoyer un message en
    mode Recherche : la réponse arrive en SSE avec des sources.
-1a. Jeu de l'attente : pendant une génération, une carte de jeu (2048,
-   Puissance 4, Pendu, Simon, Tap) s'ouvre sous la réponse en cours, après
-   ~1,5 s. Elle reste ouverte une fois la réponse terminée : seule la croix la
-   ferme (le bouton dé de l'en-tête la rouvre, la partie en cours est
-   conservée). Le nœud est réinséré dans le fil après chaque étape du flux —
-   logique dans `assets/chatGame.js`, rendu dans `assets/chatGameView.js`,
-   tests Node dans `tests/Frontend/chatGame.test.cjs`.
+1a. Jeu de l'attente : dès l'envoi d'un message, une carte de jeu (2048,
+   Puissance 4, Pendu, Simon, Tap) s'ouvre sous le message envoyé, avec
+   l'invitation « Un petit jeu en attendant votre réponse ? ». Elle reste
+   ouverte une fois la réponse terminée : seule la croix la ferme (le bouton dé
+   de l'en-tête la rouvre, la partie en cours est conservée). Le nœud est
+   réinséré dans le fil après chaque étape du flux — logique dans
+   `assets/chatGame.js`, rendu et animations dans `assets/chatGameView.js` et
+   `assets/styles/chat.css`, tests Node dans `tests/Frontend/chatGame.test.cjs`.
 1b. Mode **Assistant** (sélecteur de mode) : la réponse consulte d'abord les
    données réelles de la maison (étape « Consultation : … »), puis cite la
    valeur réelle (ou signale une donnée indisponible au lieu d'inventer). La

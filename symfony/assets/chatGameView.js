@@ -13,15 +13,18 @@
   // Jeu choisi (durable) et fermeture volontaire (valable pour la session).
   const STORAGE_GAME = 'minichat-game';
   const STORAGE_CLOSED = 'minichat-game-closed';
-  const SIMON_LIGHT_MS = 320;
-  const SIMON_STEP_MS = 460;
+  const SIMON_LIGHT_MS = 360;
+  const SIMON_STEP_MS = 520;
+  const INVITE = 'Un petit jeu en attendant votre réponse ?';
 
   const ICON_RESTART = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>';
   const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z"/></svg>';
 
   let card = null;
+  let inviteEl = null;
   let bodyEl = null;
   let scoreEl = null;
+  let actionsEl = null;
   let hintEl = null;
   let tabsEl = null;
   let onCloseCb = null;
@@ -125,6 +128,7 @@
       iconButton('chat-game-icon-btn', 'Rejouer', ICON_RESTART, restart, 'data-chat-game-restart'),
       iconButton('chat-game-icon-btn', 'Fermer le jeu', ICON_CLOSE, close, 'data-chat-game-close'),
     );
+    actionsEl = actions;
     head.append(tabsEl, actions);
 
     bodyEl = document.createElement('div');
@@ -135,7 +139,12 @@
     hintEl.className = 'chat-game-hint';
     hintEl.setAttribute('data-chat-game-hint', '');
 
-    card.append(head, bodyEl, hintEl);
+    inviteEl = document.createElement('p');
+    inviteEl.className = 'chat-game-invite';
+    inviteEl.setAttribute('data-chat-game-invite', '');
+    inviteEl.textContent = INVITE;
+
+    card.append(inviteEl, head, bodyEl, hintEl);
     card.addEventListener('keydown', onCardKeydown);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return card;
@@ -156,6 +165,7 @@
     if (host) host.append(card);
     renderActive();
     replayAnimation(card, 'is-entering');
+    replayAnimation(inviteEl, 'is-shown');
   }
 
   function close() {
@@ -231,6 +241,20 @@
     replayAnimation(scoreEl, 'is-updated');
   }
 
+  /**
+   * Gain flottant au-dessus du score (2048) : le nœud se retire tout seul, rien
+   * n'est conservé dans le DOM.
+   */
+  function showGain(text) {
+    if (actionsEl === null) return;
+    const badge = document.createElement('span');
+    badge.className = 'chat-game-gain';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = text;
+    actionsEl.append(badge);
+    badge.addEventListener('animationend', () => badge.remove());
+  }
+
   function renderActive() {
     if (card === null || card.hidden) return;
     clearTimers();
@@ -244,6 +268,8 @@
     delete refs[current];
     views[current].mount(ensureState(current));
     hintEl.textContent = views[current].hint;
+    // Les pièces du jeu arrivent en cascade (délai porté par `--i`).
+    replayAnimation(bodyEl, 'is-entering');
     updateScore();
   }
 
@@ -258,6 +284,7 @@
       const cell = document.createElement('div');
       cell.className = 'chat-game-cell';
       cell.dataset.chatGameCell = String(index);
+      cell.style.setProperty('--i', String(index));
       grid.append(cell);
       return cell;
     });
@@ -276,6 +303,7 @@
       button.dataset.chatGameDir = direction;
       button.setAttribute('aria-label', `Déplacer vers le ${label}`);
       button.textContent = glyph;
+      button.style.setProperty('--i', String(16 + pad.children.length));
       button.addEventListener('click', () => move2048View(direction));
       pad.append(button);
     }
@@ -283,7 +311,7 @@
     bodyEl.append(grid, pad);
     // `values` part de l'état courant : le premier rendu n'anime pas les
     // tuiles déjà présentes, seules les suivantes rebondissent.
-    refs['2048'] = { cells, values: state.cells.slice() };
+    refs['2048'] = { grid, cells, values: state.cells.slice() };
     patch2048(state);
   }
 
@@ -293,13 +321,15 @@
     state.cells.forEach((value, index) => {
       const cell = target.cells[index];
       if (!cell) return;
-      // Tuile apparue ou fusionnée : petit rebond, jamais rejoué sur les cases
-      // inchangées (le rendu est incrémental, pas une reconstruction).
-      const appeared = target.values[index] !== value && value !== 0;
+      const previous = target.values[index];
+      // Tuile apparue ou fusionnée : rebond sur les cases qui changent, jamais
+      // rejoué sur les cases inchangées (le rendu est incrémental).
       cell.className = 'chat-game-cell' + (value === 0 ? '' : ` is-tile is-tile-${value}`);
       cell.textContent = value === 0 ? '' : String(value);
       cell.setAttribute('aria-label', value === 0 ? 'Case vide' : `Tuile ${value}`);
-      if (appeared) replayAnimation(cell, 'is-pop');
+      if (value !== 0 && value !== previous) {
+        replayAnimation(cell, previous === 0 ? 'is-pop' : 'is-merged');
+      }
     });
     target.values = state.cells.slice();
     bodyEl.classList.toggle('is-over', state.over);
@@ -307,10 +337,16 @@
 
   function move2048View(direction) {
     const state = ensureState('2048');
+    const target = refs['2048'];
     const result = game.game2048.move(state, direction, rng);
+    // La grille encaisse le coup dans la direction jouée, y compris quand rien
+    // ne bouge (coup refusé) : le geste ne reste jamais sans réponse.
+    if (target) replayAnimation(target.grid, `is-nudged-${direction}`);
     if (!result.moved) return;
     states['2048'] = result.state;
     views['2048'].patch(result.state);
+    const gained = result.state.score - state.score;
+    if (gained > 0) showGain(`+${gained}`);
     updateScore();
   }
 
@@ -336,6 +372,7 @@
       button.className = 'chat-game-p4-col';
       button.dataset.chatGameCol = String(col);
       button.setAttribute('aria-label', `Jouer la colonne ${col + 1}`);
+      button.style.setProperty('--i', String(col));
       button.addEventListener('click', () => playP4(col));
       const cells = [];
       for (let row = 0; row < game.p4.ROWS; row++) {
@@ -348,13 +385,15 @@
       columns.push({ button, cells });
     }
     bodyEl.append(grid);
-    refs.puissance4 = { columns, values: state.cells.slice() };
+    refs.puissance4 = { columns, values: state.cells.slice(), won: [] };
     patchP4(state);
   }
 
   function patchP4(state) {
     const target = refs.puissance4;
     if (!target) return;
+    const won = game.p4.winningCells(state.cells);
+    const freshWin = won.length > 0 && won.join(',') !== target.won.join(',');
     for (let col = 0; col < game.p4.COLS; col++) {
       const column = target.columns[col];
       // Rangée 0 = haut de la grille : une colonne pleine a son sommet occupé.
@@ -364,13 +403,18 @@
         const index = row * game.p4.COLS + col;
         const value = state.cells[index];
         const cell = column.cells[row];
+        const aligned = won.includes(index);
         cell.className = 'chat-game-p4-cell'
-          + (value === game.p4.HUMAN ? ' is-human' : value === game.p4.AI ? ' is-ai' : '');
+          + (value === game.p4.HUMAN ? ' is-human' : value === game.p4.AI ? ' is-ai' : '')
+          + (aligned ? ' is-won' : '');
         // Jeton posé à ce coup : il tombe depuis le haut de sa case.
         if (value !== '' && target.values[index] !== value) replayAnimation(cell, 'is-dropped');
+        // Alignement gagnant : les quatre jetons pulsent ensemble.
+        if (aligned && freshWin) replayAnimation(cell, 'is-won');
       }
     }
     target.values = state.cells.slice();
+    target.won = won;
     bodyEl.classList.toggle('is-over', state.outcome !== null);
   }
 
@@ -392,10 +436,45 @@
 
   /* ---------- Pendu ---------- */
 
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // Décor fixe (sol, potence, corde) puis les six parties du corps, révélées une
+  // par une à chaque erreur (voir `.chat-game-gallows-part` dans chat.css).
+  const HANGMAN_FIGURE = [
+    '<path class="chat-game-gallows-stand" d="M8 70h30M17 70V9h25M42 9v8"/>',
+    '<circle class="chat-game-gallows-part" cx="42" cy="22" r="5"/>',
+    '<path class="chat-game-gallows-part" d="M42 27v14"/>',
+    '<path class="chat-game-gallows-part" d="M42 30l-8 9"/>',
+    '<path class="chat-game-gallows-part" d="M42 30l8 9"/>',
+    '<path class="chat-game-gallows-part" d="M42 41l-6 11"/>',
+    '<path class="chat-game-gallows-part" d="M42 41l6 11"/>',
+  ].join('');
+
   function mountHangman(state) {
+    const row = document.createElement('div');
+    row.className = 'chat-game-hangman';
+
+    const figure = document.createElementNS(SVG_NS, 'svg');
+    figure.setAttribute('class', 'chat-game-gallows');
+    figure.setAttribute('viewBox', '0 0 64 76');
+    figure.setAttribute('role', 'img');
+    figure.innerHTML = HANGMAN_FIGURE;
+    const parts = Array.from(figure.querySelectorAll('.chat-game-gallows-part'));
+
     const mask = document.createElement('p');
     mask.className = 'chat-game-mask';
     mask.setAttribute('data-chat-game-mask', '');
+    const tokens = [];
+    for (const letter of state.word) {
+      const token = document.createElement('span');
+      token.className = 'chat-game-mask-letter';
+      token.style.setProperty('--i', String(tokens.length));
+      token.textContent = '_';
+      token.dataset.letter = letter;
+      mask.append(token);
+      tokens.push(token);
+    }
+    row.append(figure, mask);
+
     const keyboard = document.createElement('div');
     keyboard.className = 'chat-game-letters';
     keyboard.setAttribute('role', 'group');
@@ -406,13 +485,14 @@
       button.type = 'button';
       button.className = 'chat-game-letter';
       button.textContent = letter;
+      button.style.setProperty('--i', String(letters.size));
       button.setAttribute('aria-label', `Lettre ${letter}`);
       button.addEventListener('click', () => guessHangmanView(letter));
       keyboard.append(button);
       letters.set(letter, button);
     }
-    bodyEl.append(mask, keyboard);
-    refs.pendu = { mask, letters, found: state.found.slice(), wrong: state.wrong.slice() };
+    bodyEl.append(row, keyboard);
+    refs.pendu = { figure, parts, mask, tokens, letters, found: state.found.slice(), wrong: state.wrong.slice() };
     patchHangman(state);
   }
 
@@ -420,13 +500,26 @@
     const target = refs.pendu;
     if (!target) return;
     // Perdu : le mot est dévoilé, sinon les lettres trouvées seulement.
-    const mask = state.outcome === 'lost'
-      ? state.word.split('').join(' ')
-      : game.hangman.mask(state);
-    if (target.mask.textContent !== mask) {
-      target.mask.textContent = mask;
-      // Le masque vient de changer : pulsation discrète du mot.
-      replayAnimation(target.mask, 'is-revealed');
+    const revealed = state.outcome === 'lost';
+    target.tokens.forEach((token, index) => {
+      const letter = state.word[index];
+      const shown = revealed || state.found.includes(letter);
+      const text = shown ? letter : '_';
+      const appeared = token.textContent !== text;
+      token.textContent = text;
+      token.className = 'chat-game-mask-letter' + (shown ? ' is-found' : '');
+      // Lettre nouvellement trouvée : elle éclot à sa place dans le mot.
+      if (appeared && shown) replayAnimation(token, 'is-revealed');
+    });
+    target.mask.setAttribute('aria-label', game.hangman.mask(state));
+    // Une erreur dessine une partie du bonhomme et fait trembler le mot.
+    target.parts.forEach((part, index) => {
+      const shown = index < state.wrong.length;
+      part.classList.toggle('is-shown', shown);
+    });
+    if (state.wrong.length > target.wrong.length) {
+      replayAnimation(target.figure, 'is-hurt');
+      replayAnimation(target.mask, 'is-shaken');
     }
     for (const [letter, button] of target.letters) {
       const found = state.found.includes(letter);
@@ -462,13 +555,14 @@
       const pad = document.createElement('button');
       pad.type = 'button';
       pad.className = `chat-game-simon-pad chat-game-simon-pad-${index}`;
+      pad.style.setProperty('--i', String(index));
       pad.setAttribute('aria-label', `Pastille ${index + 1}`);
       pad.addEventListener('click', () => simonClick(index));
       grid.append(pad);
       pads.push(pad);
     }
     bodyEl.append(grid);
-    refs.simon = { pads, locked: true };
+    refs.simon = { grid, pads, locked: true };
     patchSimon(ensureState('simon'));
     // La séquence est montrée dès l'ouverture, l'utilisateur reproduit ensuite.
     setTimer(playSimon, SIMON_STEP_MS);
@@ -518,7 +612,12 @@
     states.simon = result.state;
     views.simon.patch(result.state);
     updateScore();
-    if (result.status === 'round' && result.state.outcome === null) {
+    if (result.status === 'lost') {
+      // Mauvaise pastille : la grille tremble et se désature.
+      replayAnimation(target.grid, 'is-failed');
+    } else if (result.status === 'round' && result.state.outcome === null) {
+      // Séquence reproduite : la grille salue le tour suivant.
+      replayAnimation(target.grid, 'is-round');
       setTimer(playSimon, SIMON_STEP_MS);
     }
   }
@@ -558,6 +657,19 @@
     if (moved) replayAnimation(target.dot, 'is-appearing');
   }
 
+  /** Éclat éphémère à l'endroit touché : il se retire de lui-même. */
+  function burstTap(target) {
+    const arena = refs.tap && refs.tap.arena;
+    if (!arena || !target) return;
+    const burst = document.createElement('span');
+    burst.className = 'chat-game-tap-burst';
+    burst.setAttribute('aria-hidden', 'true');
+    burst.style.left = `${target.x * 100}%`;
+    burst.style.top = `${target.y * 100}%`;
+    burst.addEventListener('animationend', () => burst.remove());
+    arena.append(burst);
+  }
+
   /** La cible expirée compte comme un raté (trois ratés terminent la série). */
   function scheduleTapExpiry() {
     const state = ensureState('tap');
@@ -569,6 +681,8 @@
       if (next === null) return;
       states.tap = next;
       views.tap.patch(next);
+      const arena = refs.tap && refs.tap.arena;
+      if (arena) replayAnimation(arena, 'is-missed');
       updateScore();
       scheduleTapExpiry();
     }, Math.max(0, state.target.expiresAt - Date.now()) + 20);
@@ -576,10 +690,14 @@
 
   function tapClick() {
     clearTimers();
-    const next = game.tap.hit(ensureState('tap'), Date.now(), rng);
+    const state = ensureState('tap');
+    const from = state.target;
+    const next = game.tap.hit(state, Date.now(), rng);
     if (next === null) return;
     states.tap = next;
     views.tap.patch(next);
+    if (next.hits > state.hits) burstTap(from);
+    else if (refs.tap) replayAnimation(refs.tap.arena, 'is-missed');
     updateScore();
     scheduleTapExpiry();
   }

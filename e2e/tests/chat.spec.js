@@ -189,8 +189,10 @@ test.describe('chat streaming', () => {
       await page.locator('[data-chat-input]').fill('Question e2e jeu');
       await page.locator('[data-chat-send]').click();
 
-      // Proposée après le délai anti-clignotement, sans attendre la fin.
+      // La carte apparaît dès l'envoi du message ; elle est présente tant que
+      // la réponse s'écrit, sans attendre le premier événement du flux.
       await expect(page.locator('[data-chat-game]')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-chat-game-invite]')).toHaveText('Un petit jeu en attendant votre réponse ?');
       // 2048 par défaut : seize cases et un pad de quatre flèches.
       await expect(page.locator('.chat-game-cell')).toHaveCount(16);
       await expect(page.locator('.chat-game-pad-btn')).toHaveCount(4);
@@ -213,6 +215,9 @@ test.describe('chat streaming', () => {
       await page.locator('[data-chat-game-tab="pendu"]').click();
       await expect(page.locator('.chat-game-letter')).toHaveCount(26);
       await expect(page.locator('.chat-game-mask')).toContainText('_');
+      // Le bonhomme a six parties, toutes masquées tant qu'aucune erreur n'est faite.
+      await expect(page.locator('.chat-game-gallows-part')).toHaveCount(6);
+      await expect(page.locator('.chat-game-gallows-part.is-shown')).toHaveCount(0);
       await page.locator('[data-chat-game-tab="simon"]').click();
       await expect(page.locator('.chat-game-simon-pad')).toHaveCount(4);
       await page.locator('[data-chat-game-tab="tap"]').click();

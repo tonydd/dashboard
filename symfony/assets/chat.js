@@ -36,9 +36,6 @@ if (chatPage) {
 
   const MODE_STORAGE_KEY = 'minichat-mode';
   const SIMILAR_DEBOUNCE_MS = 400;
-  // Délai avant de proposer le jeu : une réponse immédiate ne doit pas faire
-  // clignoter une carte inutile.
-  const GAME_OFFER_DELAY_MS = 1500;
 
   let conversations = [];
   let activeId = null;
@@ -96,7 +93,6 @@ if (chatPage) {
   // dans le fil après chaque rendu. La fin de génération ne la referme pas,
   // seule la croix (ou le bouton d'en-tête) la ferme.
   const gameCard = gameView ? gameView.mount({ onClose: syncGameToggle }) : null;
-  let gameOfferTimer = null;
 
   /**
    * Identité push locale (dashboard.push.identity, partagée avec la page
@@ -236,27 +232,16 @@ if (chatPage) {
   }
 
   /**
-   * Propose le jeu pendant une génération, après un court délai. Proposée une
-   * fois, la carte reste ensuite ouverte : elle ne dépend plus de la
-   * génération. Fermée par l'utilisateur, elle n'est pas reproposée dans la
-   * session (d'où le bouton d'en-tête pour la rouvrir).
+   * Ouvre la carte dès qu'une génération démarre (à l'envoi du message, sans
+   * délai). Proposée une fois, elle reste ensuite ouverte : elle ne dépend plus
+   * de la génération. Fermée par l'utilisateur, elle n'est pas reproposée dans
+   * la session (d'où le bouton d'en-tête pour la rouvrir).
    */
   function syncGameOffer() {
     const busy = sending || generating !== null || liveStream !== null;
-    if (!busy) {
-      if (gameOfferTimer !== null) {
-        clearTimeout(gameOfferTimer);
-        gameOfferTimer = null;
-      }
-      return;
-    }
-    if (gameCard === null || gameOfferTimer !== null) return;
-    if (gameView.isOpen() || gameView.isDismissed()) return;
-    gameOfferTimer = setTimeout(() => {
-      gameOfferTimer = null;
-      if (!sending && generating === null) return;
-      openGame();
-    }, GAME_OFFER_DELAY_MS);
+    if (!busy) return;
+    if (gameCard === null || gameView.isOpen() || gameView.isDismissed()) return;
+    openGame();
   }
 
   function openGame() {
@@ -1331,6 +1316,9 @@ if (chatPage) {
     sending = true;
     stopRequested = false;
     setSendMode(true);
+    // La carte de jeu apparaît dès la saisie du message, sans attendre le
+    // premier événement du flux.
+    syncGameOffer();
     const controller = new AbortController();
     activeAbort = controller;
     setStatus('Envoi…');

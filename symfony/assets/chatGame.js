@@ -153,25 +153,31 @@
     return -1;
   }
 
-  function p4Winner(cells) {
+  /** Cases du premier alignement de quatre, vide si la grille n'a pas de gagnant. */
+  function p4WinningCells(cells) {
     for (let row = 0; row < P4_ROWS; row++) {
       for (let col = 0; col < P4_COLS; col++) {
         const player = cells[row * P4_COLS + col];
         if (player === '') continue;
         for (const [dr, dc] of P4_DIRS) {
-          let aligned = 1;
+          const aligned = [row * P4_COLS + col];
           for (let step = 1; step < 4; step++) {
             const nextRow = row + dr * step;
             const nextCol = col + dc * step;
             if (nextRow < 0 || nextRow >= P4_ROWS || nextCol < 0 || nextCol >= P4_COLS) break;
             if (cells[nextRow * P4_COLS + nextCol] !== player) break;
-            aligned++;
+            aligned.push(nextRow * P4_COLS + nextCol);
           }
-          if (aligned >= 4) return player;
+          if (aligned.length >= 4) return aligned.slice(0, 4);
         }
       }
     }
-    return null;
+    return [];
+  }
+
+  function p4Winner(cells) {
+    const aligned = p4WinningCells(cells);
+    return aligned.length === 0 ? null : cells[aligned[0]];
   }
 
   /** Joue un jeton ; null si la colonne est illégale, pleine ou la partie finie. */
@@ -409,6 +415,7 @@
       create: createP4,
       drop: dropP4,
       winner: p4Winner,
+      winningCells: p4WinningCells,
       aiMove: p4AiMove,
     },
     hangman: {
