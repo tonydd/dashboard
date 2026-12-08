@@ -15,11 +15,11 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
-use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
+use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
@@ -309,10 +309,10 @@ final class GenerateChatReplyHandlerTest extends TestCase
         return new ChatToolLoopService(
             $client,
             new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, $client),
-            $this->conversationSearch(),
-            new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), $this->conversationSearch()),
+            new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues)),
             $contextBuilder,
             new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
         );
     }
 
@@ -375,7 +375,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     $researchKeyValues,
                     $contextBuilder,
                     new ChatReplyTokensStats($researchKeyValues),
-                    $this->conversationSearch(),
+                    new ChatProgressStats($researchKeyValues),
                 ),
                 new ChatInvestigationService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
@@ -385,11 +385,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
                         $researchKeyValues,
                         $contextBuilder,
                         new ChatReplyTokensStats($researchKeyValues),
-                        $this->conversationSearch(),
+                        new ChatProgressStats($researchKeyValues),
                     ),
                     $contextBuilder,
                     new ChatReplyTokensStats($researchKeyValues),
-                    $this->conversationSearch(),
+                    new ChatProgressStats($researchKeyValues),
                 ),
                 // Mode Assistant non exercé par ces tests : le moteur d'outils
                 // maison est branché sur un transport indisponible.
@@ -397,31 +397,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new MistralApiClient($mistralHttp, 'sk-test', 'mistral-large-latest'),
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
                 new ChatReplyTokensStats($this->createMock(KeyValueRepository::class)),
+                new ChatProgressStats($this->createMock(KeyValueRepository::class)),
             ),
             new InMemoryChatEventBus(),
             $bus ?? $this->createMock(MessageBusInterface::class),
             $queue ?? $this->createMock(NotificationQueue::class),
         );
     }
-    /**
-     * Consultation des conversations passées : décision muette (middleware
-     * injoignable → aucune consultation) et recherche en base vide. Ces tests
-     * n'exercent pas la consultation de l'historique.
-     */
-    private function conversationSearch(): ChatConversationSearchService
-    {
-        return new ChatConversationSearchService(
-            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
-            $this->createMock(ChatMessageRepository::class),
-            $this->createMock(ChatConversationRepository::class),
-            new ChatMemoryService(
-                $this->createMock(EntityManagerInterface::class),
-                $this->createMock(ChatMessageRepository::class),
-                $this->createMock(ChatUserProfileRepository::class),
-                new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
-                new NullLogger(),
-            ),
-        );
-    }
-
 }

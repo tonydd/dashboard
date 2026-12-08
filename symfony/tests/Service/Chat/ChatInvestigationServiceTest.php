@@ -9,12 +9,10 @@ use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
-use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
-use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
@@ -82,9 +80,9 @@ final class ChatInvestigationServiceTest extends TestCase
     private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues): ChatInvestigationService
     {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
-        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
+        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
 
-        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
+        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
     }
 
     private function conversation(): array
@@ -206,15 +204,13 @@ final class ChatInvestigationServiceTest extends TestCase
             ['id' => 5, 'title' => 'Officiel E', 'url' => 'https://e.example/officiel'],
         ], $result['sources']);
 
-        // Étapes : intro Investigation, consultation des conversations passées
-        // (décision muette ici), deux tours complets, synthèse finale.
+        // Étapes : intro Investigation, deux tours complets, synthèse finale.
         $stages = array_values(array_map(
             static fn (array $e): array => [$e[1]['stage'], $e[1]['message']],
             array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
         ));
         self::assertSame([
             ['planning', 'Investigation : recherche multi-tours à haute fiabilité — comptez plusieurs minutes…'],
-            ['memory', 'Consultation des conversations passées…'],
             ['search', 'Tour 1/4 : recherche web (3 requête(s))…'],
             ['reading', 'Tour 1/4 : lecture des pages trouvées…'],
             ['assessment', 'Tour 1/4 : évaluation des éléments collectés…'],
@@ -558,25 +554,4 @@ final class ChatInvestigationServiceTest extends TestCase
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis);
         self::assertStringNotContainsString('{preferred_sources}', $synthesis);
     }
-    /**
-     * Consultation des conversations passées : décision muette (middleware
-     * injoignable → aucune consultation) et recherche en base vide. Ces tests
-     * n'exercent pas la consultation de l'historique.
-     */
-    private function conversationSearch(): ChatConversationSearchService
-    {
-        return new ChatConversationSearchService(
-            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
-            $this->createMock(ChatMessageRepository::class),
-            $this->createMock(ChatConversationRepository::class),
-            new ChatMemoryService(
-                $this->createMock(EntityManagerInterface::class),
-                $this->createMock(ChatMessageRepository::class),
-                $this->createMock(ChatUserProfileRepository::class),
-                new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
-                new NullLogger(),
-            ),
-        );
-    }
-
 }

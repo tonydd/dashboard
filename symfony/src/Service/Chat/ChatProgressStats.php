@@ -39,7 +39,6 @@ final readonly class ChatProgressStats
 
     /** Durées par défaut des étapes (secondes), avant toute mesure. */
     private const DEFAULT_STAGE_SECONDS = [
-        'memory' => 4.0,
         'planning' => 5.0,
         'search' => 10.0,
         'reading' => 12.0,
@@ -56,9 +55,9 @@ final readonly class ChatProgressStats
     private const PIPELINES = [
         'pro' => ['synthesis'],
         'standard' => ['planning', 'search', 'reading', 'synthesis'],
-        'deep' => ['memory', 'planning', 'search', 'reading', 'synthesis'],
+        'deep' => ['planning', 'search', 'reading', 'synthesis'],
         'assistant' => ['tools', 'synthesis'],
-        'research' => ['planning', 'memory', 'search', 'reading', 'assessment', 'synthesis'],
+        'research' => ['planning', 'search', 'reading', 'assessment', 'synthesis'],
     ];
 
     public function __construct(private KeyValueRepository $keyValues)

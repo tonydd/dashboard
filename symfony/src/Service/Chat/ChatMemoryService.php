@@ -243,9 +243,7 @@ final readonly class ChatMemoryService
 
     /**
      * Mots significatifs d'un texte : minuscules, au moins $minLength
-     * caractères (4 par défaut), hors stopwords FR, sans doublons. Public :
-     * réutilisé par ChatConversationSearchService, qui abaisse la longueur
-     * minimale pour laisser passer des mots courts (« eau », « gaz »).
+     * caractères (4 par défaut), hors stopwords FR, sans doublons.
      *
      * @return array<int, string>
      */
@@ -330,7 +328,6 @@ final readonly class ChatMemoryService
      * Bonus de récence du score mémoire : un échange de moins de 7 jours
      * vaut +2, de moins de 30 jours +1. Rend les souvenirs récents plus
      * susceptibles d'être pertinents que d'anciens à mots-clés égaux.
-     * Public : même pondération réutilisée par ChatConversationSearchService.
      */
     public function recencyBonus(?\DateTimeImmutable $finishedAt): int
     {

@@ -19,9 +19,8 @@ use App\Enum\ChatMessageLevel;
  *      soit {"tool": …, "args": …} pour consulter une donnée, soit
  *      {"answer": true} quand il peut répondre sans autre consultation ;
  *   2. l'outil est exécuté par ChatHomeToolsService (lecture des snapshots
- *      de la maison, création de règles de notification) ou par
- *      ChatConversationSearchService (consultation des conversations passées
- *      de l'utilisateur) et le résultat est réinjecté dans l'étape suivante ;
+ *      de la maison, création de règles de notification) et le résultat est
+ *      réinjecté dans l'étape suivante ;
  *   3. après au plus MAX_STEPS consultations (ou la décision « answer »),
  *      la réponse finale est streamée (événements token) avec la question et
  *      toutes les données collectées.
@@ -54,7 +53,6 @@ Règles de décision :
 - "answer" : la question est conversationnelle, générale, ou les données nécessaires figurent déjà dans les résultats fournis.
 - Ne demande jamais un outil dont le résultat figure déjà : utilise-le directement.
 - Pour créer une règle de notification, l'outil "create_notification_rule" est nécessaire ; propose-le même si la formulation est ambivalente, l'utilisateur confirmera.
-- Pour une question qui renvoie à un échange antérieur ou à une information déjà donnée par l'utilisateur, utilise "past_conversations" avec des mots-clés de recherche.
 OUTILS DISPONIBLES :
 {tools}
 PROMPT;
@@ -73,7 +71,6 @@ PROMPT;
     public function __construct(
         private ChatMiddlewareClient $middlewareClient,
         private ChatHomeToolsService $tools,
-        private ChatConversationSearchService $conversationSearch,
         private ChatResearchService $research,
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
@@ -118,9 +115,7 @@ PROMPT;
                 break;
             }
 
-            $outcome = $tool === ChatConversationSearchService::TOOL_NAME
-                ? $this->conversationSearch->execute($decision['args'], $conversation)
-                : $this->tools->execute($tool, $decision['args']);
+            $outcome = $this->tools->execute($tool, $decision['args']);
             $results[$key] = $outcome;
             $emit('stage', [
                 'stage' => 'tools',
@@ -259,16 +254,13 @@ PROMPT;
      * Outils proposés au modèle : la recherche shopping (product_search) n'est
      * listée que si elle est activée pour le mode Assistant (admin « Chat IA »,
      * défaut : active) — désactivée, le modèle ne peut pas la choisir et la
-     * boucle retombe sur les autres outils ou la réponse directe. La
-     * consultation des conversations passées (past_conversations) est toujours
-     * disponible : elle est scopée sur l'utilisateur de la conversation.
+     * boucle retombe sur les autres outils ou la réponse directe.
      *
      * @return array<string, string>
      */
     private function toolsDefinitions(): array
     {
         $definitions = $this->tools->definitions();
-        $definitions[ChatConversationSearchService::TOOL_NAME] = $this->conversationSearch->definition();
         if (!$this->research->shoppingEnabled(ChatMessageLevel::Assistant)) {
             unset($definitions['product_search']);
         }

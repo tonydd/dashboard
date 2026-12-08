@@ -41,11 +41,6 @@ use App\Enum\ChatMessageLevel;
  * (JSON invalide, décision inconnue, plus de requêtes) est la synthèse finale
  * avec section « Limites », jamais un blocage ni une invention.
  *
- * Avant le premier tour, la consultation des conversations passées de
- * l'utilisateur (ChatConversationSearchService::recall — le modèle décide si
- * la question renvoie à un échange antérieur) ajoute ses extraits à la
- * synthèse finale, jamais aux évaluations : elles ne servent pas de preuve.
- *
  * Les trois prompts système sont les constantes ci-dessous, non modifiables
  * depuis l'admin.
  * Progression : chaque tour occupe une tranche avant ChatStreamProgress::
@@ -142,7 +137,6 @@ PROMPT;
         private ChatResearchService $research,
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
-        private ChatConversationSearchService $conversationSearch,
         private ChatProgressStats $progressStats,
     ) {
     }
@@ -167,22 +161,11 @@ PROMPT;
             'progress' => 2,
         ]);
 
-        $emit('stage', [
-            'stage' => 'memory',
-            'message' => 'Consultation des conversations passées…',
-            'progress' => 3,
-        ]);
-
         $sources = [];
         $seenUrls = [];
         $allQueries = [];
         $nextQueries = [];
         $missing = [];
-
-        // Conversations passées de l'utilisateur : le modèle décide (JSON
-        // strict) si la question renvoie à un échange antérieur ; le bloc
-        // obtenu est ajouté à la synthèse finale, jamais aux évaluations.
-        $recall = $this->conversationSearch->recall($conversation, $question, $level);
 
         for ($turn = 1; $turn <= self::MAX_TURNS; ++$turn) {
             $turnPlan = 1 === $turn
@@ -275,7 +258,7 @@ PROMPT;
             'progress' => ChatStreamProgress::BASE_PROGRESS,
         ]);
         $content = $this->streamSynthesis(
-            $this->buildSynthesisMessages($question, $allQueries, $sources, $conversation, $recall),
+            $this->buildSynthesisMessages($question, $allQueries, $sources, $conversation),
             $level,
             $emit,
         );
@@ -402,7 +385,7 @@ PROMPT;
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{role: string, content: string}>
      */
-    private function buildSynthesisMessages(string $question, array $allQueries, array $sources, ChatConversation $conversation, string $recall = ''): array
+    private function buildSynthesisMessages(string $question, array $allQueries, array $sources, ChatConversation $conversation): array
     {
         // Limite de mots configurable par profil (défaut : illimité).
         $lengthRules = $this->research->replyLengthRules(ChatMessageLevel::Investigation);
@@ -418,7 +401,6 @@ PROMPT;
         $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(ChatResearchService::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."RECHERCHES EFFECTUÉES :\n- ".implode("\n- ", $allQueries === [] ? [$question] : $allQueries)."\n\n"
-            .($recall === '' ? '' : $recall."\n\n")
             ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source : dis-le explicitement, n\'invente rien)' : $this->sourceBlocks($sources))."\n\n"
             ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse.";
 

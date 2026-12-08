@@ -351,7 +351,6 @@ PROMPT;
         private KeyValueRepository $keyValues,
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
-        private ChatConversationSearchService $conversationSearch,
         private ChatProgressStats $progressStats,
     ) {
     }
@@ -418,7 +417,6 @@ PROMPT;
         $conversation = $assistantMessage->getConversation();
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
-        $recall = $this->recallPastConversations($conversation, $question, $level);
         $plan = $this->planQueries($question, $level, $conversation);
         if ($plan['web'] !== [] || $plan['shopping'] !== []) {
             $sources = $this->enrichWithFullText(
@@ -429,7 +427,7 @@ PROMPT;
             // Relance sans recherche : le modèle a jugé le contexte suffisant.
             $sources = [];
         }
-        $content = $this->synthesize($question, $plan['web'], $sources, $conversation, $level, $recall);
+        $content = $this->synthesize($question, $plan['web'], $sources, $conversation, $level);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
@@ -453,16 +451,6 @@ PROMPT;
         $level = $assistantMessage->getLevel();
         $question = $this->lastUserQuestion($conversation);
 
-        $recall = '';
-        if ($this->recallEnabled($level)) {
-            $emit('stage', [
-                'stage' => 'memory',
-                'message' => 'Consultation des conversations passées…',
-                'progress' => 3,
-            ]);
-            $recall = $this->conversationSearch->recall($conversation, $question, $level);
-        }
-
         $emit('stage', [
             'stage' => 'planning',
             'message' => 'Planification des requêtes de recherche…',
@@ -477,7 +465,7 @@ PROMPT;
                 'message' => 'Réponse directe à partir de la conversation…',
                 'progress' => ChatStreamProgress::BASE_PROGRESS,
             ]);
-            $content = $this->synthesizeStream($question, [], [], $conversation, $level, $emit, $recall);
+            $content = $this->synthesizeStream($question, [], [], $conversation, $level, $emit);
 
             return [
                 'content' => $this->cleanCitations($content, 0),
@@ -511,35 +499,12 @@ PROMPT;
             'message' => 'Analyse des sources et génération de la réponse…',
             'progress' => ChatStreamProgress::BASE_PROGRESS,
         ]);
-        $content = $this->synthesizeStream($question, $plan['web'], $sources, $conversation, $level, $emit, $recall);
+        $content = $this->synthesizeStream($question, $plan['web'], $sources, $conversation, $level, $emit);
 
         return [
             'content' => $this->cleanCitations($content, count($sources)),
             'sources' => $this->publicSources($sources),
         ];
-    }
-
-    /**
-     * Modes qui consultent automatiquement les conversations passées : la
-     * Réflexion (analyse approfondie d'un sujet déjà abordé). Le mode Recherche
-     * reste volontairement simple — planification puis synthèse, sans
-     * consultation de l'historique — et l'Investigation déclenche sa propre
-     * consultation dans ChatInvestigationService.
-     */
-    private function recallEnabled(ChatMessageLevel $level): bool
-    {
-        return $level === ChatMessageLevel::Deep;
-    }
-
-    /**
-     * Bloc « conversations passées » de la variante non streamée (run()) :
-     * même décision que la variante streamée, sans émission d'étape.
-     */
-    private function recallPastConversations(ChatConversation $conversation, string $question, ChatMessageLevel $level): string
-    {
-        return $this->recallEnabled($level)
-            ? $this->conversationSearch->recall($conversation, $question, $level)
-            : '';
     }
 
     /**
@@ -1021,12 +986,11 @@ PROMPT;
     /**
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
-     * @param string $recall bloc « conversations passées » (vide si aucune consultation)
      */
-    private function synthesize(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, string $recall = ''): string
+    private function synthesize(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): string
     {
         return $this->middlewareClient->chat(
-            $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $recall),
+            $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level),
             2000,
             0.15,
             $level->value,
@@ -1040,11 +1004,10 @@ PROMPT;
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @param callable(string, array<string, mixed>): void $emit
-     * @param string $recall bloc « conversations passées » (vide si aucune consultation)
      */
-    private function synthesizeStream(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, callable $emit, string $recall = ''): string
+    private function synthesizeStream(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, callable $emit): string
     {
-        $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $recall);
+        $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level);
         $maxTokens = $this->effectiveMaxTokens($level);
         $expectedTokens = $this->replyTokens->expected($level->value, $maxTokens);
         $calibration = $this->progressStats->calibration($level->value, ChatStreamProgress::promptChars($messages));
@@ -1100,10 +1063,9 @@ PROMPT;
      *
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
-     * @param string $recall bloc « conversations passées », placé devant les extraits web
      * @return array<int, array{role: string, content: string}>
      */
-    private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level, string $recall = ''): array
+    private function buildSynthesisMessages(string $question, array $queries, array $sources, ChatConversation $conversation, ChatMessageLevel $level): array
     {
         // Première réponse de la conversation : limite courte et synthétique ;
         // échanges suivants : la limite configurée « approfondissement ».
@@ -1114,8 +1076,7 @@ PROMPT;
             // Relance sans recherche : réponse directe, sans extraits ni citations.
             $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
                 ."QUESTION :\n".$question."\n\n"
-                ."Aucune recherche web n'a été effectuée pour cette réponse : réponds directement à partir de la conversation, sans citer de sources."
-                .($recall === '' ? '' : "\n\n".$recall);
+                ."Aucune recherche web n'a été effectuée pour cette réponse : réponds directement à partir de la conversation, sans citer de sources.";
 
             return $this->contextBuilder->buildSynthesis(
                 $this->synthesisSystemPrompt($level, $maxWords, direct: true),
@@ -1133,7 +1094,6 @@ PROMPT;
         $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
-            .($recall === '' ? '' : $recall."\n\n")
             ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
             ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse.";
 

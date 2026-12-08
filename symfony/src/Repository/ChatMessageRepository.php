@@ -194,44 +194,4 @@ class ChatMessageRepository extends ServiceEntityRepository
 
         return $qb->getQuery()->getResult();
     }
-
-    /**
-     * Candidats de la recherche dans les conversations passées de l'utilisateur :
-     * messages (user et assistant) dont le contenu, le résumé, les mots-clés ou
-     * le titre de la conversation contiennent au moins un des mots donnés (LIKE,
-     * scopé par user via la jointure conversation — aucune fuite cross-user).
-     * Le départage (score, extraits, dédoublonnage par conversation) est fait
-     * par ChatConversationSearchService.
-     *
-     * @param array<int, string> $words
-     * @return ChatMessage[] du message le plus récent au plus ancien
-     */
-    public function searchUserHistory(DashboardUser $user, array $words, ?int $excludeConversationId, int $limit): array
-    {
-        if ($words === []) {
-            return [];
-        }
-        $qb = $this->createQueryBuilder('m')
-            ->join('m.conversation', 'c')
-            ->andWhere('c.user = :user')
-            ->andWhere('m.status = :status')
-            ->setParameter('user', $user)
-            ->setParameter('status', ChatMessageStatus::Done);
-
-        if ($excludeConversationId !== null) {
-            $qb->andWhere('c.id <> :exclude')->setParameter('exclude', $excludeConversationId);
-        }
-
-        $conditions = [];
-        foreach (array_values($words) as $i => $word) {
-            $conditions[] = "(m.content LIKE :word{$i} OR m.summary LIKE :word{$i} OR m.keywords LIKE :word{$i} OR c.title LIKE :word{$i})";
-            $qb->setParameter("word{$i}", '%'.$word.'%');
-        }
-
-        return $qb->andWhere('('.implode(' OR ', $conditions).')')
-            ->orderBy('m.id', 'DESC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getResult();
-    }
 }
