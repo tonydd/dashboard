@@ -78,8 +78,9 @@ test('buildMessagesPayload valide le contenu et envoie mode + level', () => {
   // Sélection inconnue : ramenée à local/standard.
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'standard' });
   assert.throws(() => logic.buildMessagesPayload('', 'local:deep'), /vide/);
-  // Cohérent avec l'API S1 : pas de trim, seuls les espaces comptent comme du contenu.
-  assert.deepEqual(logic.buildMessagesPayload('   ', 'local'), { content: '   ', mode: 'local', level: 'standard' });
+  // Le contenu est détouré : un message fait d'espaces n'est pas envoyé au LLM.
+  assert.throws(() => logic.buildMessagesPayload('   ', 'local'), /vide/);
+  assert.deepEqual(logic.buildMessagesPayload('  bonjour  ', 'local'), { content: 'bonjour', mode: 'local', level: 'standard' });
   assert.throws(() => logic.buildMessagesPayload('x'.repeat(4001), 'local'), /4000/);
   assert.deepEqual(logic.buildMessagesPayload('x'.repeat(4000), 'local').content.length, 4000);
 });
@@ -326,3 +327,75 @@ test('pendingAssistantId donne le message assistant en cours', () => {
   assert.equal(logic.pendingAssistantId({ messages: [{ id: null, role: 'assistant', status: 'pending' }] }), null);
 });
 
+test('isLiveStreamFrame garde un flux dans sa conversation', () => {
+  const stream = { conversationId: 7, messageId: 42 };
+  assert.equal(logic.isLiveStreamFrame(null, 7), false);
+  assert.equal(logic.isLiveStreamFrame(stream, 8), false);
+  assert.equal(logic.isLiveStreamFrame(stream, 7), true);
+  assert.equal(logic.isLiveStreamFrame(stream, 7, 42), true);
+  assert.equal(logic.isLiveStreamFrame(stream, 7, 43), false);
+  // Avant l'événement « created », l'id du message n'est pas encore connu.
+  const pending = { conversationId: 7, messageId: null };
+  assert.equal(logic.isLiveStreamFrame(pending, 7), true);
+  assert.equal(logic.isLiveStreamFrame(pending, 7, 42), false);
+});
+
+test('shouldAttachStream ne ré-attache que la conversation affichée', () => {
+  const base = { activeId: 1, runningId: 9, streamingConversationId: null, detachRequested: false, sending: false };
+  assert.equal(logic.shouldAttachStream(base), true);
+  assert.equal(logic.shouldAttachStream({ ...base, activeId: null }), false);
+  assert.equal(logic.shouldAttachStream({ ...base, runningId: null }), false);
+  assert.equal(logic.shouldAttachStream({ ...base, detachRequested: true }), false);
+  // Requête de flux encore en cours (fin d'un flux, événement terminal) :
+  // pas de second attachement.
+  assert.equal(logic.shouldAttachStream({ ...base, sending: true }), false);
+  // Déjà attaché à cette conversation : pas de second flux.
+  assert.equal(logic.shouldAttachStream({ ...base, streamingConversationId: 1 }), false);
+  // Flux attaché ailleurs : on se ré-attache à la conversation affichée.
+  assert.equal(logic.shouldAttachStream({ ...base, streamingConversationId: 2 }), true);
+});
+
+test('stopTarget vise la génération, pas la conversation affichée', () => {
+  assert.equal(logic.stopTarget(null), null);
+  assert.equal(logic.stopTarget({ conversationId: 3, messageId: null }), null);
+  assert.equal(logic.stopTarget({ conversationId: null, messageId: 4 }), null);
+  assert.deepEqual(logic.stopTarget({ conversationId: 3, messageId: 4 }), { conversationId: 3, messageId: 4 });
+});
+
+test('sidebarSignature ignore un rendu inchangé', () => {
+  const list = [
+    { id: 1, archived: false, title: 'A', updatedAt: '2026-01-02T10:00:00+00:00', lastMessagePreview: 'x' },
+    { id: 2, archived: false, title: 'B', updatedAt: '2026-01-01T10:00:00+00:00', lastMessagePreview: null },
+  ];
+  const now = new Date('2026-01-02T10:05:00+00:00');
+  const reference = logic.sidebarSignature(list, 1, null, false, now);
+  assert.equal(logic.sidebarSignature(list, 1, null, false, now), reference);
+  // Conversation active, pastille « en cours », onglet, titre, date : rendu différent.
+  assert.notEqual(logic.sidebarSignature(list, 2, null, false, now), reference);
+  assert.notEqual(logic.sidebarSignature(list, 1, 2, false, now), reference);
+  assert.notEqual(logic.sidebarSignature(list, 1, null, true, now), reference);
+  assert.notEqual(logic.sidebarSignature([{ ...list[0], title: 'A2' }, list[1]], 1, null, false, now), reference);
+  assert.notEqual(logic.sidebarSignature(list, 1, null, false, new Date('2026-01-04T10:05:00+00:00')), reference);
+});
+
+test('clampPageHeight ignore les hauteurs transitoires', () => {
+  assert.equal(logic.clampPageHeight(null, 800), null);
+  // Clavier fermé : le CSS (100dvh) pilote.
+  assert.equal(logic.clampPageHeight({ height: 800, offsetTop: 0 }, 800), null);
+  // Clavier ouvert : on cale la page sur le viewport visuel.
+  assert.equal(logic.clampPageHeight({ height: 520.4, offsetTop: 0 }, 800), 520);
+  // Rubber-band / pull-to-refresh : valeur transitoire ignorée.
+  assert.equal(logic.clampPageHeight({ height: 900, offsetTop: 40 }, 800), null);
+  assert.equal(logic.clampPageHeight({ height: 0, offsetTop: 0 }, 800), null);
+  assert.equal(logic.clampPageHeight({ height: 'x', offsetTop: 0 }, 800), null);
+});
+
+test('buildMessagesPayload détoure le contenu et refuse les espaces', () => {
+  assert.deepEqual(logic.buildMessagesPayload('  bonjour  ', 'local:standard'), {
+    content: 'bonjour',
+    mode: 'local',
+    level: 'standard',
+  });
+  assert.throws(() => logic.buildMessagesPayload('   ', 'local:standard'), /vide/);
+  assert.throws(() => logic.buildMessagesPayload('\n\t ', 'pro'), /vide/);
+});

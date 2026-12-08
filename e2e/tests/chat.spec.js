@@ -19,6 +19,45 @@ async function deleteConversation(context, id) {
 }
 
 test.describe('chat streaming', () => {
+  test('changer de conversation pendant une génération ne casse pas le flux', async ({ page, context }) => {
+    const generatingId = await createConversation(context);
+    const otherId = await createConversation(context);
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    try {
+      await page.goto('/chat');
+      // Conversation explicite (deux conversations neuves ont des titres
+      // identiques et des updatedAt proches).
+      await page.locator(`li[data-conversation-id="${generatingId}"] button`).click();
+      // Le bloc de suggestions masqué ne doit pas laisser de bande vide.
+      await expect(page.locator('[data-chat-similar]')).toBeHidden();
+
+      await page.locator('[data-chat-input]').fill('Question e2e bascule');
+      await page.locator('[data-chat-send]').click();
+      // Le brouillon est consommé dès l'envoi, pas à la fin de la génération.
+      await expect(page.locator('[data-chat-input]')).toHaveValue('');
+      await expect(page.locator('.chat-typing')).toHaveCount(1, { timeout: 15_000 });
+
+      // Bascule vers l'autre conversation : elle ne doit rien hériter du flux.
+      await page.locator(`li[data-conversation-id="${otherId}"] button`).click();
+      await expect(page.locator('.chat-empty')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.chat-typing')).toHaveCount(0);
+      await expect(page.locator('.chat-progress')).toHaveCount(0);
+
+      // Retour : le flux se ré-attache et la réponse se termine normalement.
+      await page.locator(`li[data-conversation-id="${generatingId}"] button`).click();
+      await expect(page.locator('.chat-typing')).toHaveCount(1, { timeout: 15_000 });
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 40_000 });
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 40_000 });
+      await expect(page.locator('.chat-typing')).toHaveCount(0);
+      expect(pageErrors, `erreurs JS : ${pageErrors.join(' | ')}`).toEqual([]);
+    } finally {
+      await deleteConversation(context, generatingId);
+      await deleteConversation(context, otherId);
+    }
+  });
+
+
   test('la réponse apparaît progressivement puis se termine', async ({ page, context }) => {
     const conversationId = await createConversation(context);
     try {

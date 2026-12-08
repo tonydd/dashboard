@@ -45,6 +45,75 @@
     );
   }
 
+  /**
+   * true si une frame SSE appartient bien au flux affiché : garde unique des
+   * handlers de flux. `messageId` omis tant que l'id du message n'est pas connu
+   * (phase d'envoi, avant l'événement « created »).
+   */
+  function isLiveStreamFrame(liveStream, conversationId, messageId) {
+    if (!liveStream) return false;
+    if (liveStream.conversationId !== conversationId) return false;
+    return messageId === undefined || messageId === null || liveStream.messageId === messageId;
+  }
+
+  /**
+   * true quand la sélection doit (ré)attacher le flux SSE de la conversation :
+   * une génération tourne, on n'est pas déjà attaché à cette conversation,
+   * aucune requête de flux n'est en cours et aucun détachement volontaire
+   * n'est en attente (Stop). `sending` évite de ré-attacher juste après un
+   * événement terminal, pendant que le flux d'origine se termine encore.
+   */
+  function shouldAttachStream({ activeId, runningId, streamingConversationId, detachRequested, sending }) {
+    if (activeId === null || activeId === undefined) return false;
+    if (runningId === null || runningId === undefined) return false;
+    if (detachRequested || sending) return false;
+    return streamingConversationId !== activeId;
+  }
+
+  /**
+   * Cible du bouton Stop : la génération connue en cours (conversation +
+   * message), indépendamment de la conversation affichée. Null tant que
+   * l'identifiant du message n'est pas connu.
+   */
+  function stopTarget(generating) {
+    if (!generating || !Number.isInteger(generating.messageId)) return null;
+    if (!Number.isInteger(generating.conversationId)) return null;
+    return { conversationId: generating.conversationId, messageId: generating.messageId };
+  }
+
+  /**
+   * Signature du volet des conversations : identique ⇒ rendu inchangé. Évite
+   * de reconstruire la liste (clignotement, clics perdus, scroll remis à zéro)
+   * à chaque token.
+   */
+  function sidebarSignature(list, activeId, badgeConversationId, showArchived, now) {
+    const items = (Array.isArray(list) ? list : []).map((c) => [
+      c.id,
+      c.archived ? 1 : 0,
+      c.title,
+      c.updatedAt,
+      c.lastMessagePreview || '',
+      formatRelativeDate(c.updatedAt, now),
+      c.id === badgeConversationId ? 1 : 0,
+    ].join('\u0001'));
+    return [showArchived ? 1 : 0, activeId, items.join('\u0002')].join('\u0003');
+  }
+
+  /**
+   * Hauteur de page à appliquer depuis le viewport visuel (clavier virtuel),
+   * ou null pour laisser le CSS (100dvh) piloter. Ignore les valeurs
+   * transitoires : rubber-band (offsetTop > 0) et clavier fermé.
+   */
+  function clampPageHeight(visualViewport, innerHeight) {
+    if (!visualViewport) return null;
+    if (Number(visualViewport.offsetTop) > 0) return null;
+    const height = Number(visualViewport.height);
+    const layout = Number(innerHeight);
+    if (!Number.isFinite(height) || height <= 0) return null;
+    if (Number.isFinite(layout) && height >= layout) return null;
+    return Math.round(height);
+  }
+
   /** Normalise un message API pour le rendu (jamais de HTML, texte brut uniquement). */
   function formatMessage(msg) {
     const labels = {
@@ -122,10 +191,12 @@
   /**
    * Construit le payload POST /messages après validation.
    * `selection` est la valeur du sélecteur (« local:deep », « pro », …).
+   * Le contenu est détouré : un message fait uniquement d'espaces est refusé
+   * (le serveur, lui, ne valide que la longueur).
    * Lève une Error avec message en français si invalide.
    */
   function buildMessagesPayload(content, selection) {
-    const trimmed = typeof content === 'string' ? content : '';
+    const trimmed = (typeof content === 'string' ? content : '').trim();
     const length = [...trimmed].length;
     if (length < 1) {
       throw new Error('Le message ne peut pas être vide.');
@@ -456,6 +527,11 @@
     shouldStopPolling,
     hasPendingAssistant,
     pendingAssistantId,
+    isLiveStreamFrame,
+    shouldAttachStream,
+    stopTarget,
+    sidebarSignature,
+    clampPageHeight,
     formatMessage,
     parseModeSelection,
     formatRelativeDate,

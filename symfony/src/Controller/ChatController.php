@@ -550,10 +550,11 @@ class ChatController extends AbstractController
         if (!in_array($mode, self::MODES, true)) {
             return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
-        // Niveau de génération local (standard|deep, UI Recherche/Réflexion) ; sans effet en mode pro.
+        // Niveau de génération local (standard|research|assistant, UI Recherche/
+        // Investigation/Assistant) ; sans effet en mode pro.
         $level = ChatMessageLevel::tryFrom((string) ($data['level'] ?? ChatMessageLevel::Standard->value));
         if ($level === null) {
-            return $this->json(['error' => 'Niveau invalide (standard|deep).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->json(['error' => 'Niveau invalide (standard|research|assistant).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         return ['content' => $content, 'mode' => $mode, 'level' => $level];
