@@ -257,18 +257,25 @@ génération :
   fiabilité pour les questions complexes — le mode est **très lent**
   (plusieurs minutes), l'UI l'annonce explicitement et l'ETA de la génération
   est plafonnée à 30 min au lieu de 5. `ChatInvestigationService` (routé par
-  `ChatStreamService` pour ce niveau) boucle jusqu'à 4 tours : planification
+  `ChatStreamService` pour ce niveau) boucle de 2 à 4 tours : planification
   initiale (profil interne, la question brute en repli) → recherche
   SearXNG + extraction plein texte (sources dédupliquées par URL entre les
-  tours, 20 sources cumulées max) → **évaluation** (profil `research`,
-  raisonnement maximal, JSON strict `answer`/`research_more`/`ask_user` avec
-  `next_queries`/`missing`). `answer` (ou épuisement des tours, ou JSON
-  invalide — repli sûr) → synthèse finale streamée sur toutes les sources
+  tours, 8 sources nouvelles max par tour pour que le recoupement dispose
+  encore de matière, 20 sources cumulées max) → **évaluation** (profil
+  `research`, raisonnement maximal, JSON strict
+  `answer`/`research_more`/`ask_user` avec `next_queries`/`missing`).
+  **`answer` n'est acceptée qu'à partir du 2e tour** (`MIN_TURNS`) : le prompt
+  d'évaluation l'interdit au tour 1, et la boucle ignore une conclusion trop
+  précoce (repli sur les requêtes de l'évaluation, sinon sur des angles de
+  recoupement dérivés de la question) — le minimum est garanti côté code.
+  `answer` (ou épuisement des tours, ou JSON invalide après le tour minimal —
+  repli sûr) → synthèse finale streamée sur toutes les sources
   cumulées, section « Limites » obligatoire, pas de limite de mots ;
   `research_more` → nouveau tour avec les requêtes de l'évaluation ;
   `ask_user` → message streamé demandant à l'utilisateur les informations
   manquantes (les sources déjà collectées accompagnent la demande, la
-  réponse se fait dans la conversation en gardant le mode sélectionné).
+  réponse se fait dans la conversation en gardant le mode sélectionné) ; reste
+  valable à tout tour, ce n'est pas une conclusion.
   Les prompts (évaluation, synthèse, clarification) sont figés dans le
   service. Le profil `research` du middleware (max_tokens 8000,
   temperature 0.1, reasoning_effort high) doit exister côté middleware —

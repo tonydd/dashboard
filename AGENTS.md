@@ -77,7 +77,8 @@ services (Nextcloud, document server) ont basculé sur `.59`.
   conversation gets renamed within ~2 min (or force with
   `php bin/console app:chat:summarize`). The Investigation mode
   (`local:research`) is a multi-turn research loop (planning → SearXNG →
-  evaluation → final synthesis, up to 4 turns; it may answer by asking the
+  evaluation → final synthesis, 2 to 4 turns: the first turn can never
+  conclude, the loop enforces the recoupment turn; it may answer by asking the
   user for clarification) — it needs the `research` profile in the
   middleware, present in the local stub; on the home server it must exist in
   `llm-config.json`. To test the "model unavailable"

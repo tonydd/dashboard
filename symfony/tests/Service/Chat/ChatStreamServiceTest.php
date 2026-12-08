@@ -367,11 +367,15 @@ final class ChatStreamServiceTest extends KernelTestCase
                 static fn (array $e): string => $e[1]['message'],
                 array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
             ));
-            // Pipeline Investigation : intro, tour 1, évaluation, synthèse finale.
+            // Pipeline Investigation : intro, tour 1, tour de recoupement imposé
+            // (le tour 1 ne peut pas conclure ; ici aucune source nouvelle),
+            // évaluation, synthèse finale.
             self::assertStringContainsString('Investigation : recherche multi-tours', $stages[0]);
             self::assertStringContainsString('Tour 1/4', $stages[1]);
             self::assertStringContainsString('évaluation des éléments collectés', $stages[3]);
-            self::assertStringContainsString('Synthèse finale', $stages[4]);
+            self::assertStringContainsString('Tour 2/4 : recherche web', $stages[4]);
+            self::assertStringContainsString('évaluation des éléments collectés', $stages[5]);
+            self::assertStringContainsString('Synthèse finale', $stages[6]);
 
             $done = end($events);
             self::assertSame('done', $done[0]);
