@@ -217,8 +217,10 @@ génération :
   à 30 jours — moyennes, min/max, consommations et séries par jour, là où les
   outils ci-dessus ne renvoient que la valeur actuelle),
   **recherche de produits** (`product_search` — pipeline shopping,
-  voir plus bas) ou **création d'une règle de notification** (seul outil
-  d'écriture, validé par
+  voir plus bas), **consultation des conversations passées**
+  (`past_conversations` — extraits de l'historique de l'utilisateur, voir
+  « Consultation des conversations passées ») ou **création d'une règle de
+  notification** (seul outil d'écriture, validé par
   `NotificationRuleManager::prepare`, cible tous les appareils push actifs).
   Le résultat est réinjecté dans l'étape suivante (la déduplication porte sur
   l'outil **et** ses arguments : un même outil peut être consulté pour
@@ -328,6 +330,21 @@ génération :
   prompt. Les anciens résumés restent valides : seul le nouveau message est
   résumé (plus de ré-indexation de toute la conversation à chaque échange).
   Re-summarize forcé : `php bin/console app:chat:summarize [--message-id=N]`.
+- **Consultation des conversations passées** : `ChatConversationSearchService`
+  interroge l'historique de l'utilisateur courant (conversations actives et
+  archivées, conversation courante exclue, aucune fuite cross-user) : mots
+  significatifs de la requête en LIKE sur le contenu, le résumé, les mots-clés
+  et le titre (`ChatMessageRepository::searchUserHistory`), puis score (mots
+  trouvés + bonus de récence de la mémoire), deux extraits par conversation et
+  extrait court centré sur le premier mot. Le modèle ne voit que titre, date
+  et extrait. Deux déclencheurs selon le mode : outil `past_conversations` en
+  **mode Assistant** (c'est la boucle d'outils qui décide), et décision
+  automatique `ChatConversationSearchService::recall` en **Réflexion** et
+  **Investigation** (JSON strict `{"query": …}` ou `{"answer": true}`, profil
+  du mode) dont le bloc est ajouté à la synthèse. Le mode Recherche reste
+  volontairement simple : une seule planification, sans consultation de
+  l'historique. Une décision illisible ou un middleware indisponible n'est
+  jamais bloquant : la consultation est simplement omise.
 - **Archivage** : au-delà de 10 conversations actives par utilisateur, la
   plus ancienne est archivée automatiquement à la création d'une nouvelle
   (jamais supprimée) ; `PATCH /api/chat/conversations/{id}/archive` pour

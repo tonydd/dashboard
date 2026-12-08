@@ -10,10 +10,12 @@ use App\Enum\ChatMessageStatus;
 use App\Message\GenerateChatReply;
 use App\MessageHandler\GenerateChatReplyHandler;
 use App\Enum\KeyValueKey;
+use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
@@ -307,7 +309,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
         return new ChatToolLoopService(
             $client,
             new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, $client),
-            new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues)),
+            $this->conversationSearch(),
+            new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), $this->conversationSearch()),
             $contextBuilder,
             new ChatReplyTokensStats($keyValues),
         );
@@ -372,6 +375,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     $researchKeyValues,
                     $contextBuilder,
                     new ChatReplyTokensStats($researchKeyValues),
+                    $this->conversationSearch(),
                 ),
                 new ChatInvestigationService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
@@ -381,9 +385,11 @@ final class GenerateChatReplyHandlerTest extends TestCase
                         $researchKeyValues,
                         $contextBuilder,
                         new ChatReplyTokensStats($researchKeyValues),
+                        $this->conversationSearch(),
                     ),
                     $contextBuilder,
                     new ChatReplyTokensStats($researchKeyValues),
+                    $this->conversationSearch(),
                 ),
                 // Mode Assistant non exercé par ces tests : le moteur d'outils
                 // maison est branché sur un transport indisponible.
@@ -397,4 +403,25 @@ final class GenerateChatReplyHandlerTest extends TestCase
             $queue ?? $this->createMock(NotificationQueue::class),
         );
     }
+    /**
+     * Consultation des conversations passées : décision muette (middleware
+     * injoignable → aucune consultation) et recherche en base vide. Ces tests
+     * n'exercent pas la consultation de l'historique.
+     */
+    private function conversationSearch(): ChatConversationSearchService
+    {
+        return new ChatConversationSearchService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            $this->createMock(ChatMessageRepository::class),
+            $this->createMock(ChatConversationRepository::class),
+            new ChatMemoryService(
+                $this->createMock(EntityManagerInterface::class),
+                $this->createMock(ChatMessageRepository::class),
+                $this->createMock(ChatUserProfileRepository::class),
+                new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+                new NullLogger(),
+            ),
+        );
+    }
+
 }

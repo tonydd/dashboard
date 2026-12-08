@@ -242,14 +242,16 @@ final readonly class ChatMemoryService
     }
 
     /**
-     * Mots significatifs d'un texte : minuscules, au moins 4 caractères,
-     * hors stopwords FR, sans doublons.
+     * Mots significatifs d'un texte : minuscules, au moins $minLength
+     * caractères (4 par défaut), hors stopwords FR, sans doublons. Public :
+     * réutilisé par ChatConversationSearchService, qui abaisse la longueur
+     * minimale pour laisser passer des mots courts (« eau », « gaz »).
      *
      * @return array<int, string>
      */
-    public function extractSignificantWords(string $text): array
+    public function extractSignificantWords(string $text, int $minLength = 4): array
     {
-        return $this->significantWords($text)[0];
+        return $this->significantWords($text, $minLength)[0];
     }
 
     /**
@@ -259,12 +261,12 @@ final readonly class ChatMemoryService
      *
      * @return array{0: array<int, string>, 1: array<int, string>} [bruts, normalisés]
      */
-    private function significantWords(string $text): array
+    private function significantWords(string $text, int $minLength = 4): array
     {
         preg_match_all('/[a-zàâäéèêëîïôöùûüç]+/u', mb_strtolower($text), $matches);
         $words = array_filter(
             $matches[0],
-            static fn (string $word) => mb_strlen($word) >= 4 && !in_array($word, self::STOPWORDS, true),
+            static fn (string $word) => mb_strlen($word) >= $minLength && !in_array($word, self::STOPWORDS, true),
         );
         $raw = array_values(array_unique($words));
         $normalized = array_values(array_unique(array_map(
@@ -328,8 +330,9 @@ final readonly class ChatMemoryService
      * Bonus de récence du score mémoire : un échange de moins de 7 jours
      * vaut +2, de moins de 30 jours +1. Rend les souvenirs récents plus
      * susceptibles d'être pertinents que d'anciens à mots-clés égaux.
+     * Public : même pondération réutilisée par ChatConversationSearchService.
      */
-    private function recencyBonus(?\DateTimeImmutable $finishedAt): int
+    public function recencyBonus(?\DateTimeImmutable $finishedAt): int
     {
         if ($finishedAt === null) {
             return 0;

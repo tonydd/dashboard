@@ -179,6 +179,65 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         }
     }
 
+    public function testSearchUserHistoryIsScopedByUserAndSkipsCurrentConversation(): void
+    {
+        self::bootKernel();
+        $em = self::getContainer()->get(EntityManagerInterface::class);
+        /** @var ChatMessageRepository $repository */
+        $repository = $em->getRepository(ChatMessage::class);
+
+        $userA = $this->createUser($em, 'history-a-');
+        $userB = $this->createUser($em, 'history-b-');
+
+        $convA = (new ChatConversation())->setUser($userA)->setTitle('Entretien');
+        $convCurrent = (new ChatConversation())->setUser($userA)->setTitle('Conversation courante');
+        // Titre seul porteur du mot cherché : la recherche couvre le titre.
+        $convTitleOnly = (new ChatConversation())->setUser($userA)->setTitle('Chaudière');
+        $convB = (new ChatConversation())->setUser($userB)->setTitle('Entretien');
+        foreach ([$convA, $convCurrent, $convTitleOnly, $convB] as $conversation) {
+            $em->persist($conversation);
+        }
+
+        $messageA = $this->assistantDone($convA, 'Entretien de la chaudière : 150 € par an.', null);
+        $messageCurrent = $this->assistantDone($convCurrent, 'On parlait de la chaudière ici.', null);
+        $messageTitleOnly = $this->assistantDone($convTitleOnly, 'Aucun rapport dans le contenu.', null);
+        $messageB = $this->assistantDone($convB, 'Chaudière aussi, mais chez B.', null);
+        foreach ([$messageA, $messageCurrent, $messageTitleOnly, $messageB] as $message) {
+            $em->persist($message);
+        }
+        $em->flush();
+
+        try {
+            $ids = array_map(
+                static fn (ChatMessage $m): ?int => $m->getId(),
+                $repository->searchUserHistory($userA, ['chaudière'], null, 20),
+            );
+            self::assertContains($messageA->getId(), $ids, 'Contenu de l\'utilisateur : retenu.');
+            self::assertContains($messageTitleOnly->getId(), $ids, 'Titre de conversation : retenu.');
+            self::assertNotContains($messageB->getId(), $ids, 'Aucune fuite cross-user.');
+
+            $excluded = array_map(
+                static fn (ChatMessage $m): ?int => $m->getId(),
+                $repository->searchUserHistory($userA, ['chaudière'], $convCurrent->getId(), 20),
+            );
+            self::assertContains($messageA->getId(), $excluded, 'Autres conversations : retenues.');
+            self::assertNotContains($messageCurrent->getId(), $excluded, 'Conversation courante exclue.');
+
+            self::assertSame([], $repository->searchUserHistory($userA, [], null, 20), 'Aucun mot : aucun résultat.');
+            self::assertSame([], $repository->searchUserHistory($userA, ['introuvable'], null, 20), 'Aucun match : liste vide.');
+        } finally {
+            foreach ([$messageA, $messageCurrent, $messageTitleOnly, $messageB] as $message) {
+                $em->remove($message);
+            }
+            foreach ([$convA, $convCurrent, $convTitleOnly, $convB] as $conversation) {
+                $em->remove($conversation);
+            }
+            $this->removeUser($em, $userA);
+            $this->removeUser($em, $userB);
+            $em->flush();
+        }
+    }
+
     private function createUser(EntityManagerInterface $em, string $prefix): DashboardUser
     {
         $user = (new DashboardUser($prefix.bin2hex(random_bytes(6))))->setPassword('unused');

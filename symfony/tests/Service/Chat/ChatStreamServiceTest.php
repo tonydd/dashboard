@@ -371,11 +371,13 @@ final class ChatStreamServiceTest extends KernelTestCase
             // (le tour 1 ne peut pas conclure ; ici aucune source nouvelle),
             // évaluation, synthèse finale.
             self::assertStringContainsString('Investigation : recherche multi-tours', $stages[0]);
-            self::assertStringContainsString('Tour 1/4', $stages[1]);
-            self::assertStringContainsString('évaluation des éléments collectés', $stages[3]);
-            self::assertStringContainsString('Tour 2/4 : recherche web', $stages[4]);
-            self::assertStringContainsString('évaluation des éléments collectés', $stages[5]);
-            self::assertStringContainsString('Synthèse finale', $stages[6]);
+            // Consultation des conversations passées : décision sans consultation ici.
+            self::assertStringContainsString('Consultation des conversations passées', $stages[1]);
+            self::assertStringContainsString('Tour 1/4', $stages[2]);
+            self::assertStringContainsString('évaluation des éléments collectés', $stages[4]);
+            self::assertStringContainsString('Tour 2/4 : recherche web', $stages[5]);
+            self::assertStringContainsString('évaluation des éléments collectés', $stages[6]);
+            self::assertStringContainsString('Synthèse finale', $stages[7]);
 
             $done = end($events);
             self::assertSame('done', $done[0]);

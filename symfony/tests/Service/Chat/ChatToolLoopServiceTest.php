@@ -6,10 +6,12 @@ use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
+use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
@@ -20,6 +22,7 @@ use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
 use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -73,8 +76,12 @@ final class ChatToolLoopServiceTest extends TestCase
         return new ChatContextBuilder($messagesRepo, $memoryService);
     }
 
-    private function service(MockHttpClient $http, KeyValueRepository $keyValues, array $messages): ChatToolLoopService
-    {
+    private function service(
+        MockHttpClient $http,
+        KeyValueRepository $keyValues,
+        array $messages,
+        ?ChatConversationSearchService $conversationSearch = null,
+    ): ChatToolLoopService {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $messagesRepo->method('findByConversationOrdered')->willReturn($messages);
@@ -83,7 +90,8 @@ final class ChatToolLoopServiceTest extends TestCase
         return new ChatToolLoopService(
             $client,
             $this->tools($keyValues),
-            new ChatResearchService($client, $messagesRepo, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues)),
+            $conversationSearch ?? $this->conversationSearch(),
+            new ChatResearchService($client, $messagesRepo, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), $this->conversationSearch()),
             $contextBuilder,
             new ChatReplyTokensStats($keyValues),
         );
@@ -326,4 +334,90 @@ final class ChatToolLoopServiceTest extends TestCase
         $this->expectException(\App\Exception\ChatMiddlewareException::class);
         $this->service($http, $this->keyValues(), [$userMessage, $assistantMessage])->runWithEvents($assistantMessage, static function (): void {});
     }
+    /**
+     * Consultation des conversations passées : décision muette (middleware
+     * injoignable → aucune consultation) et recherche en base vide. Ces tests
+     * n'exercent pas la consultation de l'historique.
+     */
+    private function conversationSearch(): ChatConversationSearchService
+    {
+        return new ChatConversationSearchService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            $this->createMock(ChatMessageRepository::class),
+            $this->createMock(ChatConversationRepository::class),
+            new ChatMemoryService(
+                $this->createMock(EntityManagerInterface::class),
+                $this->createMock(ChatMessageRepository::class),
+                $this->createMock(ChatUserProfileRepository::class),
+                new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+                new NullLogger(),
+            ),
+        );
+    }
+
+    /** Consultation des conversations passées renvoyant un extrait de la conversation « Chaudière ». */
+    private function conversationSearchWithHit(): ChatConversationSearchService
+    {
+        $previous = (new ChatConversation())
+            ->setUser(new DashboardUser('tooler'))
+            ->setTitle('Chaudière')
+            ->setUpdatedAt(new \DateTimeImmutable('2024-05-01'));
+        $id = new \ReflectionProperty(ChatConversation::class, 'id');
+        $id->setAccessible(true);
+        $id->setValue($previous, 11);
+        $hit = (new ChatMessage())
+            ->setConversation($previous)
+            ->setRole(ChatMessageRole::Assistant)
+            ->setStatus(ChatMessageStatus::Done)
+            ->setContent("L'entretien de la chaudière coûte 150 € par an.")
+            ->setFinishedAt(new \DateTimeImmutable('2024-05-01'));
+
+        $messages = $this->createMock(ChatMessageRepository::class);
+        $messages->method('searchUserHistory')->willReturn([$hit]);
+
+        return new ChatConversationSearchService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            $messages,
+            $this->createMock(ChatConversationRepository::class),
+            new ChatMemoryService(
+                $this->createMock(EntityManagerInterface::class),
+                $this->createMock(ChatMessageRepository::class),
+                $this->createMock(ChatUserProfileRepository::class),
+                new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+                new NullLogger(),
+            ),
+        );
+    }
+
+    public function testPastConversationsToolInjectsExcerptsIntoTheAnswer(): void
+    {
+        $requests = [];
+        $responses = [
+            // 1re décision : consulter les conversations passées
+            $this->chatResponse('{"tool": "past_conversations", "args": {"query": "entretien chaudière"}}'),
+            // 2e décision : répondre
+            $this->chatResponse('{"answer": true}'),
+            // Réponse finale streamée
+            $this->streamResponse(['Voir ', "l'entretien évoqué en mai."]),
+        ];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, &$responses): MockResponse {
+            $requests[] = ['url' => $url, 'options' => $options];
+
+            return array_shift($responses);
+        });
+        [, $userMessage, $assistantMessage] = $this->conversation();
+
+        $result = $this->service($http, $this->keyValues(), [$userMessage, $assistantMessage], $this->conversationSearchWithHit())
+            ->runWithEvents($assistantMessage, static function (): void {});
+
+        $this->assertSame("Voir l'entretien évoqué en mai.", $result['content']);
+        $bodies = array_map(static fn (array $r): array => json_decode((string) $r['options']['body'], true), $requests);
+        $this->assertCount(3, $bodies);
+        // L'outil est proposé au modèle dans le prompt de décision…
+        $this->assertStringContainsString('past_conversations', json_encode($bodies[0]['messages'], JSON_UNESCAPED_UNICODE));
+        // … son résultat est réinjecté dans la décision suivante et dans la réponse finale.
+        $this->assertStringContainsString('150 € par an', json_encode($bodies[1]['messages'], JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString('150 € par an', json_encode($bodies[2]['messages'], JSON_UNESCAPED_UNICODE));
+    }
+
 }
