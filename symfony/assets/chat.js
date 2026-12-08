@@ -40,8 +40,10 @@ if (chatPage) {
   let sending = false;
   let creating = false;
   let showArchived = false;
-  // Flux SSE en cours : { messageId, text, stageMessage, progress, etaSeconds, startedAt }
-  // ou null. startedAt sert au temps écoulé affiché quand l'ETA est inconnue.
+  // Flux SSE en cours : { messageId, text, stageMessage, steps, progress, etaSeconds, startedAt }
+  // ou null. steps est le journal des étapes (une ligne par étape, la précédente
+  // marquée « terminé »), stageMessage le libellé de repli tant qu'aucune étape
+  // n'est arrivée, startedAt sert au temps écoulé quand l'ETA est inconnue.
   let liveStream = null;
   // Le Stop annule la génération côté serveur puis détache le flux : le
   // ré-attachement automatique (selectConversation) ne doit pas reprendre le
@@ -289,14 +291,56 @@ if (chatPage) {
     wrap.append(list);
   }
 
-  /** Progression monotone + ETA lissée : la barre ne recule jamais, l'ETA est moyennée. */
-  function applyStreamProgress(progress, etaSeconds) {
+  /**
+   * Progression monotone + ETA lissée : la barre ne recule jamais, l'ETA est
+   * moyennée. Au changement d'étape (reset), la nouvelle estimation du serveur
+   * est reprise telle quelle : lisser par-dessus fausserait la valeur.
+   */
+  function applyStreamProgress(progress, etaSeconds, resetEta = false) {
     if (Number.isFinite(Number(progress))) {
       liveStream.progress = Math.max(liveStream.progress || 0, Number(progress));
     }
     if (etaSeconds !== undefined) {
-      liveStream.etaSeconds = logic.smoothEta(liveStream.etaSeconds, etaSeconds);
+      const value = Number(etaSeconds);
+      liveStream.etaSeconds = resetEta
+        ? (Number.isFinite(value) ? Math.round(value) : null)
+        : logic.smoothEta(liveStream.etaSeconds, etaSeconds);
     }
+  }
+
+  /** Bloc « journal d'étapes » du flux en cours : une ligne par étape + liens. */
+  function buildStepsBlock(steps, elapsedSeconds) {
+    const list = document.createElement('ol');
+    list.className = 'chat-progress-steps';
+    for (const step of steps) {
+      const item = document.createElement('li');
+      item.className = 'chat-progress-step' + (step.done ? ' is-done' : '');
+      const line = document.createElement('span');
+      line.className = step.done ? 'chat-progress-step-label' : 'chat-progress-label';
+      line.textContent = logic.formatStepLabel(step, liveStream.progress, liveStream.etaSeconds, elapsedSeconds);
+      if (!step.done) line.setAttribute('role', 'status');
+      item.append(line);
+      const links = Array.isArray(step.links) ? step.links : [];
+      if (links.length > 0) {
+        // Liens consultés, affichés dès la sortie de SearXNG (texte brut : le
+        // libellé est l'URL, jamais d'HTML injecté).
+        const wrap = document.createElement('span');
+        wrap.className = 'chat-progress-links';
+        for (const link of links) {
+          const anchor = document.createElement('a');
+          anchor.href = link.url;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.title = link.title || link.url;
+          anchor.textContent = `[${link.id}] ${link.url}`;
+          wrap.append(anchor);
+        }
+        item.append(wrap);
+      }
+      list.append(item);
+    }
+
+    return list;
   }
 
   function renderMessages() {
@@ -335,21 +379,28 @@ if (chatPage) {
         if (isLive) {
           const progress = document.createElement('div');
           progress.className = 'chat-progress';
-          const label = document.createElement('div');
-          label.className = 'chat-progress-label';
-          label.setAttribute('role', 'status');
-          label.textContent = logic.formatProgressLabel(
-            liveStream.stageMessage || 'Génération en cours…',
-            liveStream.progress,
-            liveStream.etaSeconds,
-            liveStream.startedAt ? (Date.now() - liveStream.startedAt) / 1000 : undefined,
-          );
+          const elapsed = liveStream.startedAt ? (Date.now() - liveStream.startedAt) / 1000 : undefined;
+          const steps = Array.isArray(liveStream.steps) ? liveStream.steps : [];
+          if (steps.length > 0) {
+            progress.append(buildStepsBlock(steps, elapsed));
+          } else {
+            const label = document.createElement('div');
+            label.className = 'chat-progress-label';
+            label.setAttribute('role', 'status');
+            label.textContent = logic.formatProgressLabel(
+              liveStream.stageMessage || 'Génération en cours…',
+              liveStream.progress,
+              liveStream.etaSeconds,
+              elapsed,
+            );
+            progress.append(label);
+          }
           const bar = document.createElement('div');
           bar.className = 'chat-progress-bar';
           const fill = document.createElement('span');
           fill.style.width = `${Math.max(0, Math.min(100, Number(liveStream.progress) || 0))}%`;
           bar.append(fill);
-          progress.append(label, bar);
+          progress.append(bar);
           wrap.append(progress);
         }
         const typing = document.createElement('div');
@@ -746,20 +797,30 @@ if (chatPage) {
           animatedMessageKeys.add(`id-${frame.data.messageId}`);
         }
       } else if (frame.event === 'stage') {
+        // Nouvelle étape : la précédente reste affichée et passe « terminé ».
+        liveStream.steps = logic.appendStageStep(liveStream.steps, frame.data.message);
         liveStream.stageMessage = frame.data.message || 'Traitement…';
-        applyStreamProgress(frame.data.progress);
+        applyStreamProgress(frame.data.progress, frame.data.eta_seconds, true);
+        renderActive();
+      } else if (frame.event === 'links') {
+        // Liens consultés dès la sortie de SearXNG : rattachés à l'étape en cours.
+        liveStream.steps = logic.appendStepLinks(liveStream.steps, frame.data.links);
         renderActive();
       } else if (frame.event === 'token') {
         liveStream.text += frame.data.text || '';
         if (target) target.content = liveStream.text;
         applyStreamProgress(frame.data.progress, frame.data.eta_seconds);
-        if (!liveStream.stageMessage || liveStream.stageMessage === 'Traitement…') liveStream.stageMessage = 'Génération de la réponse…';
+        if (liveStream.steps.length === 0) {
+          liveStream.steps = logic.appendStageStep(liveStream.steps, 'Génération de la réponse…');
+        }
         renderActive();
       } else if (frame.event === 'waiting') {
         const retry = Number(frame.data.retry_seconds);
-        liveStream.stageMessage = Number.isFinite(retry) && retry > 0
+        const message = Number.isFinite(retry) && retry > 0
           ? `${frame.data.message || 'Modèle indisponible, requête en attente…'} Nouvelle tentative dans ~${Math.round(retry)} s.`
           : (frame.data.message || 'Modèle indisponible, requête en attente…');
+        liveStream.steps = logic.appendStageStep(liveStream.steps, message);
+        liveStream.stageMessage = message;
         liveStream.progress = 2;
         liveStream.etaSeconds = null;
         renderActive();
@@ -787,7 +848,7 @@ if (chatPage) {
   async function attachRunningStream(messageId) {
     const conversationId = activeId;
     stopPolling();
-    liveStream = { messageId, text: '', stageMessage: 'Reconnexion au flux…', progress: 2, etaSeconds: null, startedAt: Date.now() };
+    liveStream = { messageId, text: '', stageMessage: 'Reconnexion au flux…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     try {
       const response = await fetch(`/api/chat/conversations/${conversationId}/messages/${messageId}/stream`, {
@@ -835,7 +896,7 @@ if (chatPage) {
     const tempUser = { id: null, role: 'user', content: payload.content, mode: payload.mode, level: payload.level, status: 'done', error: '', sources: [], createdAt: now };
     const tempAssistant = { id: null, role: 'assistant', content: '', mode: payload.mode, level: payload.level, status: 'running', error: '', sources: [], createdAt: now };
     activeConversation.messages.push(tempUser, tempAssistant);
-    liveStream = { messageId: null, text: '', stageMessage: 'Envoi…', progress: 2, etaSeconds: null, startedAt: Date.now() };
+    liveStream = { messageId: null, text: '', stageMessage: 'Envoi…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     setStatus('Génération en cours…');
 
@@ -905,7 +966,7 @@ if (chatPage) {
       target.content = '';
       target.error = '';
     }
-    liveStream = { messageId, text: '', stageMessage: 'Relance…', progress: 2, etaSeconds: null, startedAt: Date.now() };
+    liveStream = { messageId, text: '', stageMessage: 'Relance…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     try {
       const sessionResponse = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });

@@ -99,11 +99,15 @@ final readonly class ChatMiddlewareClient
     /**
      * Variante streamée de chat() : POST avec stream:true, le middleware proxifie
      * telle quelle la réponse SSE de llama.cpp. Yield des événements :
-     *   ['type' => 'token', 'content' => string] pour chaque morceau de texte,
-     *   ['type' => 'finish', 'finish_reason' => string] à la fin de la génération.
+     *   ['type' => 'token', 'content' => string] pour chaque jeton de texte,
+     *   ['type' => 'finish', 'finish_reason' => string] à la fin de la génération,
+     *   ['type' => 'usage', 'completion_tokens' => int, 'prompt_tokens' => int,
+     *    'prompt_ms' => float, 'predicted_per_second' => float] en dernier, avec
+     *   les mesures du moteur (stream_options.include_usage) : elles calibrent
+     *   la progression et l'ETA des générations suivantes.
      *
      * @param array<int, array{role: string, content: string}> $messages
-     * @return \Generator<int, array<string, string>>
+     * @return \Generator<int, array<string, mixed>>
      * @throws ChatMiddlewareException sur 409 (occupé), 503 (indisponible), 502 ou réponse invalide
      */
     public function chatStream(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null): \Generator
@@ -115,6 +119,9 @@ final readonly class ChatMiddlewareClient
             'max_tokens' => $maxTokens,
             'temperature' => $temperature,
             'stream' => true,
+            // Dernier événement du flux : usage (jetons réels) et timings (débits
+            // mesurés) de llama.cpp — ignorés par les moteurs qui ne les gèrent pas.
+            'stream_options' => ['include_usage' => true],
         ];
         if ($level !== null) {
             $payload['level'] = $level;
@@ -162,9 +169,9 @@ final readonly class ChatMiddlewareClient
     }
 
     /**
-     * Transforme une frame « data » OpenAI streamée en événements token/finish.
+     * Transforme une frame « data » OpenAI streamée en événements token/finish/usage.
      *
-     * @return array<int, array<string, string>>
+     * @return array<int, array<string, mixed>>
      */
     private function parseCompletionFrame(string $data): array
     {
@@ -178,7 +185,7 @@ final readonly class ChatMiddlewareClient
         }
         $choices = $chunk['choices'] ?? [];
         if (!is_array($choices) || $choices === []) {
-            return [];
+            return $this->usageEvent(is_array($chunk) ? $chunk : []);
         }
         $choice = $choices[0];
         $events = [];
@@ -200,6 +207,30 @@ final readonly class ChatMiddlewareClient
         }
 
         return $events;
+    }
+
+    /**
+     * Événement « usage » du dernier morceau du flux (choix vide) : jetons réels
+     * et débits mesurés par llama.cpp. Vide si le moteur ne les renvoie pas.
+     *
+     * @param array<string, mixed> $chunk
+     * @return array<int, array<string, mixed>>
+     */
+    private function usageEvent(array $chunk): array
+    {
+        $usage = is_array($chunk['usage'] ?? null) ? $chunk['usage'] : [];
+        $timings = is_array($chunk['timings'] ?? null) ? $chunk['timings'] : [];
+        if (($usage['completion_tokens'] ?? null) === null && ($timings['predicted_n'] ?? null) === null) {
+            return [];
+        }
+
+        return [[
+            'type' => 'usage',
+            'completion_tokens' => (int) ($usage['completion_tokens'] ?? $timings['predicted_n'] ?? 0),
+            'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? $timings['prompt_n'] ?? 0),
+            'prompt_ms' => (float) ($timings['prompt_ms'] ?? 0.0),
+            'predicted_per_second' => (float) ($timings['predicted_per_second'] ?? 0.0),
+        ]];
     }
 
     /**

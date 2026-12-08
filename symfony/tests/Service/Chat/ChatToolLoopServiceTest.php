@@ -15,6 +15,7 @@ use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
+use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatToolLoopService;
@@ -91,9 +92,10 @@ final class ChatToolLoopServiceTest extends TestCase
             $client,
             $this->tools($keyValues),
             $conversationSearch ?? $this->conversationSearch(),
-            new ChatResearchService($client, $messagesRepo, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), $this->conversationSearch()),
+            new ChatResearchService($client, $messagesRepo, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues)),
             $contextBuilder,
             new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
         );
     }
 

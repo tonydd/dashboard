@@ -352,6 +352,7 @@ PROMPT;
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
         private ChatConversationSearchService $conversationSearch,
+        private ChatProgressStats $progressStats,
     ) {
     }
 
@@ -439,7 +440,8 @@ PROMPT;
     /**
      * Variante streamée de run() : émet les étapes du pipeline via $emit pour
      * alimenter un flux SSE côté client :
-     *   - ('stage', ['stage' => 'memory'|'planning'|'search'|'synthesis', 'message' => string, 'progress' => int])
+     *   - ('stage', ['stage' => 'memory'|'planning'|'search'|'reading'|'synthesis', 'message' => string, 'progress' => int])
+     *   - ('links', ['links' => array<int, array{id: int, title: string, url: string}>]) dès la sortie de SearXNG
      *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
      *
      * @param callable(string, array<string, mixed>): void $emit
@@ -493,6 +495,9 @@ PROMPT;
             'progress' => 18,
         ]);
         $sources = $this->searchWeb($plan['web'], $level, $plan['shopping']);
+        // Liens consultés affichés dès qu'ils sont connus, sans attendre la
+        // fin de la lecture des pages.
+        $emit('links', ['links' => $this->publicSources($sources)]);
 
         $emit('stage', [
             'stage' => 'reading',
@@ -1042,21 +1047,50 @@ PROMPT;
         $messages = $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level, $recall);
         $maxTokens = $this->effectiveMaxTokens($level);
         $expectedTokens = $this->replyTokens->expected($level->value, $maxTokens);
+        $calibration = $this->progressStats->calibration($level->value, ChatStreamProgress::promptChars($messages));
         $parts = [];
+        $tokens = 0;
         $startedAt = microtime(true);
         $firstTokenAt = null;
+        $usage = null;
         foreach ($this->middlewareClient->chatStream($messages, 2000, 0.15, $level->value) as $event) {
+            if (($event['type'] ?? null) === 'usage') {
+                $usage = $event;
+                continue;
+            }
             if (($event['type'] ?? null) !== 'token') {
                 continue;
             }
             $firstTokenAt ??= microtime(true);
+            ++$tokens;
             $parts[] = $event['content'];
-            $text = implode('', $parts);
-            $stats = ChatStreamProgress::compute(mb_strlen($text), $expectedTokens, $startedAt, $firstTokenAt);
+            $stats = $calibration->compute($tokens, $expectedTokens, $startedAt, $firstTokenAt);
             $emit('token', ['text' => $event['content'], ...$stats]);
         }
+        $this->recordGeneration($level->value, implode('', $parts), $tokens, $usage);
 
         return implode('', $parts);
+    }
+
+    /**
+     * Mesures d'une génération terminée (moyenne glissante du profil) : longueur
+     * réelle de la réponse, et débits `timings` du moteur quand il les renvoie.
+     * Public : réutilisé par les modes Investigation et Assistant.
+     *
+     * @param array<string, mixed>|null $usage événement « usage » du flux (jetons réels + timings)
+     */
+    public function recordGeneration(string $profile, string $content, int $tokens, ?array $usage): void
+    {
+        $completionTokens = is_numeric($usage['completion_tokens'] ?? null) ? (int) $usage['completion_tokens'] : $tokens;
+        $this->replyTokens->record($profile, max(1, $completionTokens));
+        $this->progressStats->recordGeneration(
+            $profile,
+            mb_strlen($content),
+            $completionTokens > 0 ? $completionTokens : null,
+            is_numeric($usage['prompt_tokens'] ?? null) ? (int) $usage['prompt_tokens'] : null,
+            is_numeric($usage['prompt_ms'] ?? null) ? (float) $usage['prompt_ms'] : null,
+            is_numeric($usage['predicted_per_second'] ?? null) ? (float) $usage['predicted_per_second'] : null,
+        );
     }
 
     /**

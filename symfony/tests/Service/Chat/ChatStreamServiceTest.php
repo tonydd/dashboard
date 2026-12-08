@@ -77,14 +77,42 @@ final class ChatStreamServiceTest extends KernelTestCase
             ));
             self::assertSame(['planning', 'search', 'reading', 'synthesis'], $stages);
 
+            // Chaque étape porte un ETA du temps restant, calculé par le service
+            // (durées observées du profil + génération attendue).
+            foreach (array_filter($events, static fn ($e) => $e[0] === 'stage') as $stage) {
+                self::assertIsInt($stage[1]['eta_seconds']);
+                self::assertGreaterThanOrEqual(0, $stage[1]['eta_seconds']);
+            }
+
+            // Liens consultés émis dès la sortie de SearXNG : entre l'étape de
+            // recherche et celle de lecture des pages.
+            $links = [];
+            $linkPosition = null;
+            $stagePositions = [];
+            foreach ($events as $index => [$event, $payload]) {
+                if ($event === 'links') {
+                    $links[] = $payload['links'];
+                    $linkPosition = $index;
+                } elseif ($event === 'stage') {
+                    $stagePositions[$payload['stage']] ??= $index;
+                }
+            }
+            self::assertSame([[['id' => 1, 'title' => 'Doc A', 'url' => 'https://a.example']]], $links);
+            self::assertNotNull($linkPosition);
+            self::assertGreaterThan($stagePositions['search'], $linkPosition);
+            self::assertLessThan($stagePositions['reading'], $linkPosition);
+
             $tokens = array_values(array_filter($events, static fn ($e) => $e[0] === 'token'));
             self::assertCount(2, $tokens);
             self::assertSame('Bonjour', $tokens[0][1]['text']);
             self::assertSame(' le monde', $tokens[1][1]['text']);
             foreach ($tokens as $token) {
                 self::assertGreaterThanOrEqual(35, $token[1]['progress']);
-                // Trop peu de tokens pour un débit fiable : ETA masquée.
-                self::assertNull($token[1]['eta_seconds']);
+                // Deux jetons seulement : le débit appris du profil (défaut tant
+                // qu'aucune mesure n'existe) fournit quand même une ETA, au lieu
+                // de laisser l'affichage sans estimation.
+                self::assertIsInt($token[1]['eta_seconds']);
+                self::assertGreaterThan(0, $token[1]['eta_seconds']);
                 self::assertArrayHasKey('tokens_estimated', $token[1]);
             }
 

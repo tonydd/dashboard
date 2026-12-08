@@ -379,13 +379,33 @@ génération :
   peut relancer la réponse (endpoint `retry`, réservé aux messages en erreur).
 - **Progression/ETA** : `ChatStreamProgress` cale la barre sur une longueur
   ATTENDUE de réponse — moyenne glissante EWMA par profil (`standard`/`deep`/
-  `pro`, `KeyValue` `chat_reply_tokens_rolling`, plafonnée par `max_tokens`)
-  et non le plafond lui-même, que les réponses n'atteignent presque jamais.
-  L'ETA est calculée sur le débit depuis le PREMIER token (le temps de
-  première token faussait complètement l'estimation — des ETA de plusieurs
-  jours ont été observées), masquée sous 12 tokens estimés (débit instable),
-  plafonnée à 300 s ; côté client elle est lissée (EMA), la barre ne recule
-  jamais, et le temps écoulé s'affiche quand l'ETA est inconnue.
+  `research`/`assistant`/`pro`, `KeyValue` `chat_reply_tokens_rolling`,
+  plafonnée par `max_tokens`) et non le plafond lui-même, que les réponses
+  n'atteignent presque jamais. Les jetons comptés sont ceux réellement reçus
+  (un événement SSE = un jeton), plus l'estimation `caractères / 4`.
+  L'ETA est calibrée sur les mesures du moteur : le client demande
+  `stream_options.include_usage`, llama.cpp renvoie `usage` (jetons de prompt
+  et de sortie) et `timings` (débits pré-remplissage/génération) dans le
+  dernier événement du flux, que le middleware transmet tel quel.
+  `ChatProgressStats` en déduit, par profil, le débit de génération, le débit
+  de pré-remplissage et le ratio caractères/jeton (`KeyValue`
+  `chat_throughput_stats`) : l'ETA existe donc dès la PREMIÈRE seconde
+  (attente du premier jeton + génération attendue) au lieu d'apparaître après
+  12 jetons, et le débit appris prend le relais tant que le débit observé n'est
+  pas fiable. Chaque étape du pipeline est chronométrée par `ChatStreamService`
+  (mêmes clés par profil, `KeyValue` `chat_stage_timings`) : l'événement
+  `stage` porte un `eta_seconds` couvrant le reste de l'étape courante puis les
+  étapes suivantes (durée de synthèse = longueur attendue / débit appris), si
+  bien que l'attente est chiffrée pendant la recherche et la lecture des pages,
+  pas seulement pendant la génération. Plafonds : 300 s (30 min en
+  Investigation) ; côté client l'ETA est lissée (EMA), reprise telle quelle au
+  changement d'étape, la barre ne recule jamais, et le temps écoulé s'affiche
+  quand l'ETA est inconnue.
+- **Journal d'étapes et liens consultés** : le flux émet `stage`
+  (message + progression + ETA) et, dès la sortie de SearXNG, `links` (sources
+  trouvées, numérotées) — le mode Investigation en émet un par tour. L'UI
+  empile une ligne par étape, la précédente restant affichée et marquée
+  « terminé », avec les liens consultés sous l'étape de recherche.
 - **Réglages (admin)** : page `/ornithorynque/chat-ia` (`ROLE_ADMIN` + CSRF)
   pilotant tous les paramètres LLM via `ChatAdminService`, avec un paragraphe
   d'aide par paramètre : profils par mode (effet immédiat), paramètres serveur

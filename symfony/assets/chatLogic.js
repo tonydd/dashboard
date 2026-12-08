@@ -390,6 +390,49 @@
   }
 
   /**
+   * Journal d'étapes d'une génération : une ligne par étape, la précédente
+   * reste affichée et marquée « terminé » quand la suivante commence.
+   * Une étape = { message, done, links: [{ id, title, url }] }.
+   */
+  function appendStageStep(steps, message) {
+    const label = String(message || '').trim() || 'Traitement…';
+    const list = Array.isArray(steps) ? steps.slice() : [];
+    const last = list[list.length - 1];
+    // Message identique répété (même étape émise deux fois) : pas de doublon.
+    if (last && !last.done && last.message === label) return list;
+    if (last && !last.done) list[list.length - 1] = { ...last, done: true };
+    list.push({ message: label, done: false, links: [] });
+    return list;
+  }
+
+  /** Rattache les liens consultés à l'étape en cours (dédoublonnés par URL). */
+  function appendStepLinks(steps, links) {
+    const items = (Array.isArray(links) ? links : []).filter(
+      (link) => link && typeof link.url === 'string' && link.url !== '',
+    );
+    const list = Array.isArray(steps) ? steps.slice() : [];
+    if (items.length === 0) return list;
+    if (list.length === 0) list.push({ message: 'Recherche web…', done: false, links: [] });
+    const last = list[list.length - 1];
+    const known = new Set((last.links || []).map((link) => link.url));
+    const added = [];
+    for (const item of items) {
+      if (known.has(item.url)) continue;
+      known.add(item.url);
+      added.push(item);
+    }
+    list[list.length - 1] = { ...last, links: (last.links || []).concat(added) };
+    return list;
+  }
+
+  /** Libellé d'une étape : « … — terminé » pour les étapes finies, sinon progression. */
+  function formatStepLabel(step, progress, etaSeconds, elapsedSeconds) {
+    const message = String((step && step.message) || 'Traitement…');
+    if (step && step.done) return `${message.replace(/[\s.…]+$/u, '')} — terminé`;
+    return formatProgressLabel(message, progress, etaSeconds, elapsedSeconds);
+  }
+
+  /**
    * Libellé d'usage cumulé du mode pro (suivi par nos soins, pas un crédit
    * côté Mistral) : « Pro : 12 requêtes, 34 500 tokens utilisés ».
    */
@@ -433,5 +476,8 @@
     formatEta,
     smoothEta,
     formatProgressLabel,
+    appendStageStep,
+    appendStepLinks,
+    formatStepLabel,
   };
 });

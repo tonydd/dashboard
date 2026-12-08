@@ -29,6 +29,16 @@ test.describe('chat streaming', () => {
       // Barre de progression visible pendant la génération.
       await expect(page.locator('.chat-progress-label').first()).toBeVisible({ timeout: 15_000 });
 
+      // Journal d'étapes : les étapes franchies restent affichées, marquées
+      // « terminé », et les liens consultés apparaissent dès la sortie de
+      // SearXNG, avant la synthèse.
+      await expect(page.locator('.chat-progress-step.is-done').first()).toContainText('terminé', { timeout: 20_000 });
+      await expect(page.locator('.chat-progress-links a').first()).toHaveAttribute(
+        'href',
+        /e2e\.example/,
+        { timeout: 20_000 },
+      );
+
       // Le texte doit croître AVANT la fin de la génération : au moins une
       // mesure intermédiaire plus petite que la suivante (affichage progressif).
       const lengths = [];

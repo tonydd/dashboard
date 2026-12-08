@@ -20,12 +20,18 @@ use Doctrine\ORM\EntityManagerInterface;
  * autres niveaux : pipeline recherche du ChatResearchService) en émettant un
  * flux d'événements via $emit :
  *   - ('created', ['messageId' => int])
- *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int])
+ *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int, 'eta_seconds' => int])
+ *   - ('links', ['links' => array<int, array{id: int, title: string, url: string}>])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
  *   - ('waiting', ['messageId' => int, 'message' => string])
  *   - ('done', ['messageId' => int, 'status' => 'done', 'content' => string, 'sources' => array])
  *   - ('error', ['messageId' => int, 'message' => string])
  *   - ('stopped', ['messageId' => int, 'status' => 'stopped', 'message' => string, 'content' => string])
+ *
+ * Chaque étape porte un ETA du temps restant de la génération entière
+ * (ChatProgressStats : durées réelles des étapes du profil + génération
+ * attendue), et les étapes qui le savent émettent les liens consultés dès
+ * qu'ils sont connus (sortie de SearXNG).
  *
  * Unique implémentation de la génération, appelée dans le worker Messenger
  * (GenerateChatReplyHandler) : l'émetteur publie sur le ChatEventBus, que le
@@ -45,6 +51,13 @@ final readonly class ChatStreamService
     private const PRO_MAX_TOKENS = 4000;
 
     /**
+     * Plafond utilisé pour la longueur attendue de l'ETA des étapes : les
+     * moyennes glissantes restent très en dessous, le plafond ne sert que de
+     * borne haute (profils locaux comme pro).
+     */
+    private const EXPECTED_MAX_TOKENS = 4000;
+
+    /**
      * Vérification de l'annulation : une lecture DB toutes les N événements —
      * les tokens affluent, la requête de rafraîchissement doit rester rare.
      */
@@ -61,6 +74,7 @@ final readonly class ChatStreamService
         private MistralApiClient $mistralClient,
         private ChatProUsageService $proUsage,
         private ChatReplyTokensStats $replyTokens,
+        private ChatProgressStats $progressStats,
     ) {
     }
 
@@ -77,12 +91,32 @@ final readonly class ChatStreamService
         $this->em->flush();
 
         // Wrapper du canal d'événements : accumule le texte partiel (pour
-        // l'annulation) et détecte le statut Stopped posé par l'endpoint de
-        // stop — l'exception déroule la pile de génération, la fermeture du
-        // flux HTTP vers le middleware libère son verrou de génération.
+        // l'annulation), détecte le statut Stopped posé par l'endpoint de stop
+        // (l'exception déroule la pile de génération, la fermeture du flux HTTP
+        // vers le middleware libère son verrou), et chronomètre les étapes pour
+        // calibrer l'ETA des générations suivantes.
         $partial = '';
         $events = 0;
-        $wrappedEmit = function (string $event, array $payload) use ($emit, &$partial, &$events, $assistantMessage): null {
+        $profile = $assistantMessage->getMode() === 'pro' ? 'pro' : $assistantMessage->getLevel()->value;
+        $expectedTokens = $this->replyTokens->expected($profile, self::EXPECTED_MAX_TOKENS);
+        $etaMaxSeconds = $assistantMessage->getLevel() === ChatMessageLevel::Investigation && $assistantMessage->getMode() !== 'pro'
+            ? ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION
+            : ChatStreamProgress::ETA_MAX_SECONDS;
+        $stage = null;
+        $stageStartedAt = null;
+        // Dernière étape chronométrée en fin de génération : les événements
+        // terminaux (done/error/stopped) passent par l'émetteur d'origine, pas
+        // par le wrapper, et un abandon (Stop, erreur) ne doit pas perdre la
+        // mesure de l'étape en cours.
+        $closeStage = function () use (&$stage, &$stageStartedAt, $profile): void {
+            if ($stage === null || $stageStartedAt === null) {
+                return;
+            }
+            $this->progressStats->recordStage($profile, $stage, microtime(true) - $stageStartedAt);
+            $stage = null;
+            $stageStartedAt = null;
+        };
+        $wrappedEmit = function (string $event, array $payload) use ($emit, &$partial, &$events, &$stage, &$stageStartedAt, $assistantMessage, $profile, $expectedTokens, $etaMaxSeconds): null {
             if (++$events % self::STOP_CHECK_INTERVAL === 0) {
                 $this->em->refresh($assistantMessage);
                 if ($assistantMessage->getStatus() === ChatMessageStatus::Stopped) {
@@ -93,6 +127,21 @@ final readonly class ChatStreamService
             // exactement aux événements réellement émis.
             if ($event === 'token' && is_string($payload['text'] ?? null)) {
                 $partial .= $payload['text'];
+            }
+            $now = microtime(true);
+            if ($event === 'stage') {
+                // Étape suivante : la précédente est terminée, sa durée réelle
+                // enrichit la moyenne du profil.
+                if ($stage !== null && $stageStartedAt !== null) {
+                    $this->progressStats->recordStage($profile, $stage, $now - $stageStartedAt);
+                }
+                $stage = is_string($payload['stage'] ?? null) ? $payload['stage'] : null;
+                $stageStartedAt = $now;
+                if ($stage !== null) {
+                    // ETA du temps restant : fin de l'étape courante puis étapes
+                    // suivantes du pipeline (dont la génération attendue).
+                    $payload['eta_seconds'] = $this->progressStats->remainingSeconds($profile, $stage, 0.0, $expectedTokens, $etaMaxSeconds);
+                }
             }
             $emit($event, $payload);
 
@@ -125,12 +174,6 @@ final readonly class ChatStreamService
             }
             $assistantMessage->setContent($content);
             $assistantMessage->setStatus(ChatMessageStatus::Done);
-            // Longueur réelle intégrée à la moyenne glissante du profil : la
-            // prochaine génération du même profil s'en sert d'attendu.
-            $this->replyTokens->record(
-                $assistantMessage->getMode() === 'pro' ? 'pro' : $assistantMessage->getLevel()->value,
-                max(1, intdiv(mb_strlen($content), 4)),
-            );
             $assistantMessage->setError(null);
             $this->em->flush();
             $emit('done', [
@@ -186,7 +229,14 @@ final readonly class ChatStreamService
 
             return ChatMessageStatus::Error;
         } finally {
-            if ($assistantMessage->getStatus() !== ChatMessageStatus::Waiting) {
+            $status = $assistantMessage->getStatus();
+            // Seules les générations menées à terme alimentent les moyennes :
+            // une attente du modèle ou une étape interrompue (Stop, erreur)
+            // fausserait la durée observée de l'étape.
+            if ($status !== ChatMessageStatus::Waiting) {
+                if ($status === ChatMessageStatus::Done) {
+                    $closeStage();
+                }
                 $assistantMessage->setFinishedAt(new \DateTimeImmutable());
                 $this->em->flush();
             }
@@ -218,13 +268,18 @@ final readonly class ChatStreamService
         $parts = [];
         $startedAt = microtime(true);
         $firstTokenAt = null;
+        $lastTokenAt = null;
+        $tokens = 0;
         $expectedTokens = $this->replyTokens->expected('pro', self::PRO_MAX_TOKENS);
+        $calibration = $this->progressStats->calibration('pro', ChatStreamProgress::promptChars($prompt));
         $usage = ['prompt_tokens' => 0, 'completion_tokens' => 0];
         foreach ($this->mistralClient->chatStream($prompt, self::PRO_MAX_TOKENS, 0.2) as $event) {
             if ($event['type'] === 'token') {
-                $firstTokenAt ??= microtime(true);
+                $lastTokenAt = microtime(true);
+                $firstTokenAt ??= $lastTokenAt;
+                ++$tokens;
                 $parts[] = $event['content'];
-                $stats = ChatStreamProgress::compute(mb_strlen(implode('', $parts)), $expectedTokens, $startedAt, $firstTokenAt);
+                $stats = $calibration->compute($tokens, $expectedTokens, $startedAt, $firstTokenAt);
                 $emit('token', ['text' => $event['content'], ...$stats]);
             } elseif ($event['type'] === 'usage') {
                 $usage = [
@@ -237,6 +292,20 @@ final readonly class ChatStreamService
         if ($usage['prompt_tokens'] > 0 || $usage['completion_tokens'] > 0) {
             $this->proUsage->record($usage['prompt_tokens'], $usage['completion_tokens']);
         }
+        // Débit observé côté client (Mistral ne renvoie pas de `timings`) :
+        // alimente l'ETA des générations pro suivantes.
+        $observedRate = $usage['completion_tokens'] > 0 && $firstTokenAt !== null && $lastTokenAt !== null && $lastTokenAt > $firstTokenAt
+            ? $usage['completion_tokens'] / ($lastTokenAt - $firstTokenAt)
+            : null;
+        $this->progressStats->recordGeneration(
+            'pro',
+            mb_strlen(implode('', $parts)),
+            $usage['completion_tokens'] > 0 ? $usage['completion_tokens'] : $tokens,
+            $usage['prompt_tokens'] > 0 ? $usage['prompt_tokens'] : null,
+            null,
+            $observedRate,
+        );
+        $this->replyTokens->record('pro', max(1, $usage['completion_tokens'] > 0 ? $usage['completion_tokens'] : $tokens));
 
         return implode('', $parts);
     }

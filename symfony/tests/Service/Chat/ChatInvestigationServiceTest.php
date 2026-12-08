@@ -18,6 +18,7 @@ use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
+use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -81,9 +82,9 @@ final class ChatInvestigationServiceTest extends TestCase
     private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues): ChatInvestigationService
     {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
-        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
-        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
     }
 
     private function conversation(): array
@@ -222,6 +223,22 @@ final class ChatInvestigationServiceTest extends TestCase
             ['assessment', 'Tour 2/4 : évaluation des éléments collectés…'],
             ['synthesis', 'Synthèse finale à haute fiabilité…'],
         ], $stages);
+
+        // Liens consultés émis dès la sortie de SearXNG, tour par tour, avec la
+        // numérotation cumulée des sources.
+        $links = array_values(array_map(
+            static fn (array $e): array => array_column($e[1]['links'], 'url'),
+            array_filter($events, static fn (array $e): bool => $e[0] === 'links'),
+        ));
+        self::assertSame([
+            ['https://a.example/guide', 'https://b.example/forum', 'https://c.example/actu'],
+            ['https://d.example/test', 'https://e.example/officiel'],
+        ], $links);
+        $ids = array_column(
+            array_values(array_filter($events, static fn (array $e): bool => $e[0] === 'links'))[1][1]['links'],
+            'id',
+        );
+        self::assertSame([4, 5], $ids);
 
         // Tokens de la synthèse finale émis.
         self::assertSame(['Réponse fiable ', 'citée [1] et [9] ?'], array_map(

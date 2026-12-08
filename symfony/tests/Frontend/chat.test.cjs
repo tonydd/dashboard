@@ -240,6 +240,62 @@ test('formatEta et formatProgressLabel', () => {
   assert.equal(logic.formatProgressLabel('Génération…', 60, 42, 100), 'Génération… (60 %) · reste ~42 s');
 });
 
+test('appendStageStep journalise une ligne par étape et clôt la précédente', () => {
+  let steps = logic.appendStageStep([], 'Planification des requêtes de recherche…');
+  assert.deepEqual(steps, [{ message: 'Planification des requêtes de recherche…', done: false, links: [] }]);
+
+  // Message identique (même étape émise deux fois) : pas de doublon.
+  assert.deepEqual(logic.appendStageStep(steps, 'Planification des requêtes de recherche…'), steps);
+
+  // Étape suivante : la précédente reste affichée, marquée terminée.
+  steps = logic.appendStageStep(steps, 'Recherche web (2 requête(s))…');
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].done, true);
+  assert.equal(steps[1].done, false);
+  assert.equal(steps[1].message, 'Recherche web (2 requête(s))…');
+
+  // Libellé vide : repli neutre plutôt qu'une ligne vide.
+  assert.equal(logic.appendStageStep([], '  ')[0].message, 'Traitement…');
+});
+
+test('appendStepLinks rattache les liens consultés à l’étape en cours', () => {
+  let steps = logic.appendStageStep([], 'Recherche web…');
+  steps = logic.appendStepLinks(steps, [
+    { id: 1, title: 'Doc A', url: 'https://a.example' },
+    { id: 2, title: 'Doc B', url: 'https://b.example' },
+    { id: 2, title: 'Doc B', url: 'https://b.example' },
+    { id: 3, title: 'Sans URL' },
+    null,
+  ]);
+  assert.deepEqual(steps[0].links, [
+    { id: 1, title: 'Doc A', url: 'https://a.example' },
+    { id: 2, title: 'Doc B', url: 'https://b.example' },
+  ]);
+
+  // Tour suivant : les liens s'ajoutent au dernier tour, sans doublon d'URL.
+  steps = logic.appendStageStep(steps, 'Tour 2/4 : recherche web…');
+  steps = logic.appendStepLinks(steps, [{ id: 3, title: 'Doc C', url: 'https://c.example' }]);
+  assert.equal(steps[0].links.length, 2);
+  assert.deepEqual(steps[1].links, [{ id: 3, title: 'Doc C', url: 'https://c.example' }]);
+
+  // Sans étape ouverte, une ligne « Recherche web… » est créée.
+  const lone = logic.appendStepLinks([], [{ id: 1, title: 'Doc A', url: 'https://a.example' }]);
+  assert.equal(lone.length, 1);
+  assert.equal(lone[0].message, 'Recherche web…');
+  // Aucun lien exploitable : journal inchangé.
+  assert.deepEqual(logic.appendStepLinks(steps, []), steps);
+});
+
+test('formatStepLabel marque les étapes terminées et garde la progression', () => {
+  assert.equal(logic.formatStepLabel({ message: 'Recherche web…', done: true }), 'Recherche web — terminé');
+  assert.equal(logic.formatStepLabel({ message: 'Lecture des pages.', done: true }), 'Lecture des pages — terminé');
+  assert.equal(
+    logic.formatStepLabel({ message: 'Génération de la réponse…', done: false }, 60, 42, 100),
+    'Génération de la réponse… (60 %) · reste ~42 s',
+  );
+  assert.equal(logic.formatStepLabel({ message: 'Recherche web…', done: false }, 18, null, 12), 'Recherche web… (18 %) · 12 s écoulées');
+});
+
 test('smoothEta lisse exponentiellement les valeurs du serveur', () => {
   assert.equal(logic.smoothEta(null, 100), 100);
   assert.equal(logic.smoothEta(undefined, 55), 55);

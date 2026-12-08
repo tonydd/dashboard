@@ -17,6 +17,7 @@ use App\Service\Chat\ChatContextBuilder;
 use App\Service\Chat\ChatConversationSearchService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
+use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -114,7 +115,7 @@ final class ChatResearchServiceTest extends TestCase
         ];
         $http = $this->httpMock($requests, $responses);
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
-        $service = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         $result = $service->run($assistantMessage);
 
@@ -220,7 +221,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         $result = $service->run($assistantMessage);
 
@@ -262,7 +263,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Paris [1].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         $result = $service->run($assistantMessage);
 
@@ -296,7 +297,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse courte.']]]])),
         ]);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
         $assistant = $firstHistory[1];
         $service->run($assistant);
         $body = json_decode((string) $requests[count($requests) - 1]['options']['body'], true);
@@ -319,7 +320,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse approfondie.']]]])),
         ]);
-        $service2 = new ChatResearchService(new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'), $messagesRepo2, $keyValues, $this->contextBuilder($messagesRepo2), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service2 = new ChatResearchService(new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'), $messagesRepo2, $keyValues, $this->contextBuilder($messagesRepo2), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
         $service2->run($followupHistory[3]);
         $body2 = json_decode((string) $requests2[count($requests2) - 1]['options']['body'], true);
         self::assertStringContainsString('Réponds directement en 500 mots maximum', $body2['messages'][0]['content']);
@@ -344,7 +345,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['extracts' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK']]]])),
         ]);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
         $service->run($assistantMessage);
 
         // Prompts figés dans le code : placeholders substitués, aucune surcharge.
@@ -369,7 +370,7 @@ final class ChatResearchServiceTest extends TestCase
     {
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $keyValues = $this->keyValues();
-        $service = new ChatResearchService(new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         self::assertSame(
             'La ouate de cellulose est la moins chère [1].',
@@ -405,7 +406,7 @@ final class ChatResearchServiceTest extends TestCase
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $keyValues = $this->keyValues();
         $http = new MockHttpClient(static fn (): MockResponse => new MockResponse('{}'));
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         self::assertSame(['wikipedia.org', 'reddit.com'], $service->priorityEngines());
     }
@@ -446,6 +447,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($keyValues),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues),
         );
 
         $service->run($history[3]);
@@ -518,7 +520,7 @@ final class ChatResearchServiceTest extends TestCase
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK [1][2].']]]])),
         ];
         $http = $this->httpMock($requests, $responses);
-        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch());
+        $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), $this->conversationSearch(), new ChatProgressStats($keyValues));
 
         $result = $service->run($assistantMessage);
 
@@ -559,6 +561,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($keyValues),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues),
         );
 
         $service->run($history[3]);
@@ -610,6 +613,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo2),
             new ChatReplyTokensStats($keyValues2),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues2),
         );
 
         $service2->run($history2[1]);
@@ -649,6 +653,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($keyValues),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues),
         );
 
         $result = $service->run($history[3]);
@@ -711,6 +716,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($keyValues),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues),
         );
 
         $result = $service->run($history[3]);
@@ -776,6 +782,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($this->keyValues()),
             $this->conversationSearch(),
+            new ChatProgressStats($this->keyValues()),
         );
 
         $result = $service->run($assistantMessage);
@@ -824,6 +831,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($this->keyValues()),
             $this->conversationSearch(),
+            new ChatProgressStats($this->keyValues()),
         );
 
         $result = $service->run($assistantMessage);
@@ -852,6 +860,7 @@ final class ChatResearchServiceTest extends TestCase
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($keyValues),
             $this->conversationSearch(),
+            new ChatProgressStats($keyValues),
         );
 
         // Défaut : actif partout.
@@ -965,6 +974,7 @@ final class ChatResearchServiceTest extends TestCase
                 $this->contextBuilder($messagesRepo),
                 new ChatReplyTokensStats($keyValues),
                 $this->recallingConversationSearch(),
+                new ChatProgressStats($keyValues),
             );
             $service->run($assistantMessage);
 

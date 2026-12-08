@@ -567,6 +567,50 @@
   color: var(--muted);
 }
 
+/* Journal d'étapes : une ligne par étape, la précédente reste affichée avec
+   son marqueur « terminé ». */
+.chat-progress-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.75rem;
+  max-width: 46ch;
+}
+
+.chat-progress-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.chat-progress-step-label {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.chat-progress-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  margin-left: 0.7rem;
+  font-size: 0.7rem;
+}
+
+.chat-progress-links a {
+  color: var(--chat-accent);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-progress-links a:hover {
+  text-decoration: underline;
+}
+
 .chat-progress-bar {
   height: 6px;
   border-radius: 999px;

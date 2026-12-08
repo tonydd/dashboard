@@ -77,6 +77,7 @@ PROMPT;
         private ChatResearchService $research,
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
+        private ChatProgressStats $progressStats,
     ) {
     }
 
@@ -218,18 +219,27 @@ PROMPT;
     private function streamAnswer(array $messages, ChatMessageLevel $level, callable $emit): string
     {
         $expectedTokens = $this->replyTokens->expected($level->value, self::ANSWER_MAX_TOKENS);
+        $calibration = $this->progressStats->calibration($level->value, ChatStreamProgress::promptChars($messages));
         $parts = [];
+        $tokens = 0;
         $startedAt = microtime(true);
         $firstTokenAt = null;
+        $usage = null;
         foreach ($this->middlewareClient->chatStream($messages, self::ANSWER_MAX_TOKENS, 0.15, $level->value) as $event) {
+            if (($event['type'] ?? null) === 'usage') {
+                $usage = $event;
+                continue;
+            }
             if (($event['type'] ?? null) !== 'token') {
                 continue;
             }
             $firstTokenAt ??= microtime(true);
+            ++$tokens;
             $parts[] = $event['content'];
-            $stats = ChatStreamProgress::compute(mb_strlen(implode('', $parts)), $expectedTokens, $startedAt, $firstTokenAt);
+            $stats = $calibration->compute($tokens, $expectedTokens, $startedAt, $firstTokenAt);
             $emit('token', ['text' => $event['content'], ...$stats]);
         }
+        $this->research->recordGeneration($level->value, implode('', $parts), $tokens, $usage);
 
         return implode('', $parts);
     }

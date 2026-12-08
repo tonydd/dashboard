@@ -143,6 +143,7 @@ PROMPT;
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
         private ChatConversationSearchService $conversationSearch,
+        private ChatProgressStats $progressStats,
     ) {
     }
 
@@ -216,6 +217,9 @@ PROMPT;
                 ]);
                 $new = $this->research->enrichWithFullText($new, $level);
                 $sources = $this->renumber(array_merge($sources, $new));
+                // Liens du tour, numérotés comme les sources cumulées : ils
+                // s'affichent dès la sortie de SearXNG, tour par tour.
+                $emit('links', ['links' => $this->research->publicSources(array_slice($sources, -count($new)))]);
             }
 
             if (count($sources) >= self::MAX_TOTAL_SOURCES) {
@@ -469,25 +473,33 @@ PROMPT;
     {
         $maxTokens = $this->research->effectiveMaxTokens($level);
         $expectedTokens = $this->replyTokens->expected($level->value, $maxTokens);
+        $calibration = $this->progressStats->calibration($level->value, ChatStreamProgress::promptChars($messages));
         $parts = [];
+        $tokens = 0;
         $startedAt = microtime(true);
         $firstTokenAt = null;
+        $usage = null;
         foreach ($this->middlewareClient->chatStream($messages, self::SYNTHESIS_MAX_TOKENS, 0.15, $level->value) as $event) {
+            if (($event['type'] ?? null) === 'usage') {
+                $usage = $event;
+                continue;
+            }
             if (($event['type'] ?? null) !== 'token') {
                 continue;
             }
             $firstTokenAt ??= microtime(true);
+            ++$tokens;
             $parts[] = $event['content'];
-            $stats = ChatStreamProgress::compute(
-                mb_strlen(implode('', $parts)),
+            $stats = $calibration->compute(
+                $tokens,
                 $expectedTokens,
                 $startedAt,
                 $firstTokenAt,
-                null,
                 ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION,
             );
             $emit('token', ['text' => $event['content'], ...$stats]);
         }
+        $this->research->recordGeneration($level->value, implode('', $parts), $tokens, $usage);
 
         return implode('', $parts);
     }
