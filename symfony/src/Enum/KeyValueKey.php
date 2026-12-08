@@ -27,17 +27,6 @@ enum KeyValueKey: string
     case AirQuality = 'air_quality';
     case ChatProUsage = 'chat_pro_usage';
     case ChatPriorityEngines = 'chat_priority_engines';
-    case ChatPromptPlanning = 'chat_prompt_planning';
-    case ChatPromptPlanningFollowup = 'chat_prompt_planning_followup';
-    case ChatPromptSynthesisStandard = 'chat_prompt_synthesis_standard';
-    case ChatPromptSynthesisDeep = 'chat_prompt_synthesis_deep';
-    case ChatPromptSynthesisStandardDirect = 'chat_prompt_synthesis_standard_direct';
-    case ChatPromptSynthesisDeepDirect = 'chat_prompt_synthesis_deep_direct';
-    case ChatPromptInvestigationAssessment = 'chat_prompt_investigation_assessment';
-    case ChatPromptInvestigationSynthesis = 'chat_prompt_investigation_synthesis';
-    case ChatPromptInvestigationClarify = 'chat_prompt_investigation_clarify';
-    case ChatPromptAssistantTools = 'chat_prompt_assistant_tools';
-    case ChatPromptAssistantAnswer = 'chat_prompt_assistant_answer';
     case ChatReplyLength = 'chat_reply_length';
     case ChatReplyLengthProfiles = 'chat_reply_length_profiles';
     case ChatShoppingLevels = 'chat_shopping_levels';

@@ -167,7 +167,11 @@ génération :
   domaine, moteurs/domaines prioritaires d'abord) → **extraction plein texte**
   des meilleures pages via `POST /extract` du middleware (trafilatura, cache
   sqlite 7 j, repli sur l'extrait SearXNG en cas d'échec) → synthèse citée,
-  citations `[n]` hors bornes retirées du texte final. La génération (locale
+  citations `[n]` hors bornes retirées du texte final et liste de sources
+  terminale retirée (`ChatResearchService::cleanCitations`) : les sources
+  numérotées sont déjà affichées sous la réponse, les répéter dans le texte ne
+  coûte que des tokens de sortie (même règle dans les prompts de synthèse
+  Recherche/Réflexion/Investigation). La génération (locale
   comme pro) est **100 % asynchrone** : tous les endpoints d'envoi
   (`POST .../messages` 202 et `POST .../messages/stream` SSE) dispatchent un
   message `GenerateChatReply` au worker Messenger ; `ChatStreamService`
@@ -222,7 +226,7 @@ génération :
   est streamée. Tout JSON invalide, réponse vide ou outil inconnu est un repli
   sûr sur la réponse directe (jamais de blocage) ; indisponibilité/verrou du
   middleware → statut `waiting` comme les autres modes. Les prompts (décision
-  d'outils, réponse finale) sont éditables dans l'admin « Chat IA ». Le profil
+  d'outils, réponse finale) sont figés dans le service. Le profil
   `assistant` doit exister côté middleware (défaut : max_tokens 2000,
   temperature 0.15, reasoning_effort low) — un niveau inconnu du middleware
   est toléré (paramètres par défaut du serveur).
@@ -265,8 +269,8 @@ génération :
   `ask_user` → message streamé demandant à l'utilisateur les informations
   manquantes (les sources déjà collectées accompagnent la demande, la
   réponse se fait dans la conversation en gardant le mode sélectionné).
-  Les prompts (évaluation, synthèse, clarification) sont éditables dans
-  l'admin « Chat IA ». Le profil `research` du middleware (max_tokens 8000,
+  Les prompts (évaluation, synthèse, clarification) sont figés dans le
+  service. Le profil `research` du middleware (max_tokens 8000,
   temperature 0.1, reasoning_effort high) doit exister côté middleware —
   l'admin l'édite via `PUT /admin/config`.
 - **Middleware (config dynamique)** : les paramètres des profils et du serveur
@@ -361,11 +365,12 @@ génération :
 - **Réglages (admin)** : page `/ornithorynque/chat-ia` (`ROLE_ADMIN` + CSRF)
   pilotant tous les paramètres LLM via `ChatAdminService`, avec un paragraphe
   d'aide par paramètre : profils par mode (effet immédiat), paramètres serveur
-  (redémarrage auto), prompts système éditables (`KeyValue`, placeholders
-  `{language}` — toujours « français », le Minichat étant exclusivement
-  francophone —, `{french_context}`, `{preferred_sources}`, `{length_rule}`)
-  et limites de longueur de réponse (première réponse courte — défaut 120
-  mots, échanges suivants — défaut 300, 0 = illimité). Snapshot des profils
+  (redémarrage auto), recherche shopping par mode et limites de longueur de
+  réponse (première réponse courte — défaut 120 mots, échanges suivants —
+  défaut 300, 0 = illimité). Les prompts système ne sont **pas** éditables :
+  ils vivent dans le code des services de chat, avec les placeholders
+  `{language}` (toujours « français », le Minichat étant exclusivement
+  francophone), `{french_context}`, `{preferred_sources}`, `{length_rule}`. Snapshot des profils
   en `KeyValue` (`chat_llm_profiles`) pour l'estimation de progression du flux.
   Affiche aussi l'état du middleware (`GET /health` : LLM/SearXNG/génération
   en cours) et les profils mémorisés des utilisateurs, réinitialisables

@@ -309,7 +309,6 @@ final class GenerateChatReplyHandlerTest extends TestCase
             new ChatHomeToolsService($keyValues, $transport, $waste, $sources, new NotificationRuleManager($connection, $sources), $connection, $client),
             new ChatResearchService($client, $repository, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues)),
             $contextBuilder,
-            $keyValues,
             new ChatReplyTokensStats($keyValues),
         );
     }
@@ -384,7 +383,6 @@ final class GenerateChatReplyHandlerTest extends TestCase
                         new ChatReplyTokensStats($researchKeyValues),
                     ),
                     $contextBuilder,
-                    $researchKeyValues,
                     new ChatReplyTokensStats($researchKeyValues),
                 ),
                 // Mode Assistant non exercé par ces tests : le moteur d'outils

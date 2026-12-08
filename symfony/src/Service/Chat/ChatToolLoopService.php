@@ -6,8 +6,6 @@ use App\Entity\ChatConversation;
 use App\Exception\ChatMiddlewareException;
 use App\Entity\ChatMessage;
 use App\Enum\ChatMessageLevel;
-use App\Enum\KeyValueKey;
-use App\Repository\KeyValueRepository;
 
 /**
  * Mode « Assistant » du Minichat (niveau `assistant`, UI « Assistant ») :
@@ -75,7 +73,6 @@ PROMPT;
         private ChatHomeToolsService $tools,
         private ChatResearchService $research,
         private ChatContextBuilder $contextBuilder,
-        private KeyValueRepository $keyValues,
         private ChatReplyTokensStats $replyTokens,
     ) {
     }
@@ -149,7 +146,7 @@ PROMPT;
      */
     private function decide(string $question, array $results, ChatConversation $conversation): array
     {
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptAssistantTools, self::DEFAULT_TOOLS_PROMPT), [
+        $system = strtr(self::DEFAULT_TOOLS_PROMPT, [
             '{tools}' => $this->toolsList(),
         ]);
         $user = $this->questionBlock($question)
@@ -195,7 +192,7 @@ PROMPT;
         // Limite de mots configurable par profil (défaut : illimité).
         $lengthRules = $this->research->replyLengthRules(ChatMessageLevel::Assistant);
         $maxWords = $this->research->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptAssistantAnswer, self::DEFAULT_ANSWER_PROMPT), [
+        $system = strtr(self::DEFAULT_ANSWER_PROMPT, [
             '{length_rule}' => $maxWords > 0
                 ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
                 : 'Pas de limite de taille.',
@@ -289,36 +286,5 @@ PROMPT;
         }
 
         return $trimmed;
-    }
-
-    /** Prompt enregistré en KeyValue, ou le défaut si absent/vide. */
-    private function promptTemplate(KeyValueKey $key, string $default): string
-    {
-        $stored = $this->keyValues->getValue($key);
-
-        return is_string($stored) && trim($stored) !== '' ? $stored : $default;
-    }
-
-    /**
-     * Prompts système effectifs du mode Assistant (admin « Chat IA »).
-     *
-     * @return array{assistantTools: string, assistantAnswer: string}
-     */
-    public function effectivePrompts(): array
-    {
-        return [
-            'assistantTools' => $this->promptTemplate(KeyValueKey::ChatPromptAssistantTools, self::DEFAULT_TOOLS_PROMPT),
-            'assistantAnswer' => $this->promptTemplate(KeyValueKey::ChatPromptAssistantAnswer, self::DEFAULT_ANSWER_PROMPT),
-        ];
-    }
-
-    /**
-     * Enregistre les prompts du mode Assistant (admin « Chat IA »).
-     * Un prompt vide signifie « revenir au défaut ».
-     */
-    public function savePrompts(string $tools, string $answer): void
-    {
-        $this->keyValues->setValue(KeyValueKey::ChatPromptAssistantTools, trim($tools));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptAssistantAnswer, trim($answer));
     }
 }

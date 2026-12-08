@@ -26,8 +26,9 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 final class ChatResearchServiceTest extends TestCase
 {
     /**
-     * KeyValue mocké : priorités de sources configurables, le reste (prompts,
-     * limites de longueur, snapshot) par défaut (null).
+     * KeyValue mocké : priorités de sources configurables, le reste (limites de
+     * longueur, snapshot) par défaut (null). Les prompts système ne sont plus
+     * lus en KeyValue : ils sont figés dans le service.
      */
     private function keyValues(array $values = []): KeyValueRepository
     {
@@ -322,7 +323,7 @@ final class ChatResearchServiceTest extends TestCase
         self::assertStringContainsString('Réponds directement en 500 mots maximum', $body2['messages'][0]['content']);
     }
 
-    public function testConfiguredPromptsOverrideDefaultsViaKeyValue(): void
+    public function testBuiltInPromptsSubstitutePlaceholders(): void
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('prompt-user'));
         $userMessage = $this->message($conversation, ChatMessageRole::User, 'Question test ?', ChatMessageStatus::Done);
@@ -330,10 +331,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
-        $keyValues = $this->keyValues([
-            'ChatPromptPlanning' => "Planifie en {language}, format JSON strict.",
-            'ChatPromptSynthesisStandard' => "SYNTHÈSE PERSONNALISÉE en {language} ({preferred_sources}). {french_context}{length_rule}",
-        ]);
+        $keyValues = $this->keyValues();
 
         $requests = [];
         $http = $this->httpMock($requests, [
@@ -347,20 +345,57 @@ final class ChatResearchServiceTest extends TestCase
         $service = new ChatResearchService(new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues));
         $service->run($assistantMessage);
 
-        $planBody = json_decode((string) $requests[0]['options']['body'], true);
-        self::assertSame('Planifie en français, format JSON strict.', $planBody['messages'][0]['content'], 'Prompt de planification éditable, placeholder {language} remplacé.');
+        // Prompts figés dans le code : placeholders substitués, aucune surcharge.
+        $plan = json_decode((string) $requests[0]['options']['body'], true)['messages'][0]['content'];
+        self::assertStringStartsWith('Tu prépares des recherches web', $plan);
+        self::assertStringContainsString('en français', $plan, '{language} substitué.');
+        self::assertStringNotContainsString('{language}', $plan);
 
-        $synthesisBody = json_decode((string) $requests[3]['options']['body'], true);
-        self::assertStringContainsString('SYNTHÈSE PERSONNALISÉE en français', $synthesisBody['messages'][0]['content']);
-        self::assertStringContainsString('wikipedia.org, reddit.com', $synthesisBody['messages'][0]['content']);
-        self::assertStringContainsString('sources françaises', $synthesisBody['messages'][0]['content'], '{french_context} rempli pour une question en français.');
+        $synthesis = json_decode((string) $requests[3]['options']['body'], true)['messages'][0]['content'];
+        self::assertStringStartsWith('Tu es un assistant de recherche web.', $synthesis);
+        self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis, '{preferred_sources} substitué.');
+        self::assertStringContainsString('sources françaises', $synthesis, '{french_context} rempli pour une question en français.');
         self::assertStringContainsString(
             sprintf('Réponds directement en %d mots maximum', ChatResearchService::DEFAULT_MAX_WORDS_FIRST),
-            $synthesisBody['messages'][0]['content'],
+            $synthesis,
             '{length_rule} rempli avec la limite de première réponse.',
         );
-        self::assertStringNotContainsString('{language}', $synthesisBody['messages'][0]['content']);
-        self::assertStringNotContainsString('{length_rule}', $synthesisBody['messages'][0]['content']);
+        self::assertStringNotContainsString('{length_rule}', $synthesis);
+    }
+
+    public function testCleanCitationsStripsTrailingSourceListAlreadyDisplayedUnderTheReply(): void
+    {
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $keyValues = $this->keyValues();
+        $service = new ChatResearchService(new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues));
+
+        self::assertSame(
+            'La ouate de cellulose est la moins chère [1].',
+            $service->cleanCitations(
+                "La ouate de cellulose est la moins chère [1].\n\n**Sources :**\n- [1] Wikipédia — Isolant — https://fr.wikipedia.org/wiki/Isolant\n- [2] Blog — Prix — https://blog.example/prix",
+                2,
+            ),
+        );
+
+        // Variante condensée sur une seule ligne.
+        self::assertSame(
+            'Réponse [1].',
+            $service->cleanCitations("Réponse [1].\n\nSources : [1] Wikipédia — https://fr.wikipedia.org/wiki/Isolant", 2),
+        );
+
+        // Une fin de réponse en prose ou une section « Limites » n'est pas touchée.
+        foreach ([
+            'Réponse [1].',
+            "Réponse [1].\n\n## Limites et points à vérifier\n- Le prix varie selon la région.",
+        ] as $kept) {
+            self::assertSame($kept, $service->cleanCitations($kept, 2));
+        }
+
+        // Aucune source affichée (réponse directe) : rien n'est retiré.
+        self::assertSame(
+            "Réponse.\n\nSources : mes connaissances",
+            $service->cleanCitations("Réponse.\n\nSources : mes connaissances", 0),
+        );
     }
 
     public function testPriorityEnginesDefaultsWhenNothingStored(): void

@@ -5,8 +5,6 @@ namespace App\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Enum\ChatMessageLevel;
-use App\Enum\KeyValueKey;
-use App\Repository\KeyValueRepository;
 
 /**
  * Mode « Investigation » du Minichat (niveau `research`, UI Investigation) :
@@ -34,7 +32,8 @@ use App\Repository\KeyValueRepository;
  * (JSON invalide, décision inconnue, plus de requêtes) est la synthèse finale
  * avec section « Limites », jamais un blocage ni une invention.
  *
- * Les trois prompts système sont éditables via KeyValue (admin « Chat IA »).
+ * Les trois prompts système sont les constantes ci-dessous, non modifiables
+ * depuis l'admin.
  * Progression : chaque tour occupe une tranche avant ChatStreamProgress::
  * BASE_PROGRESS, l'ETA de la génération finale est plafonnée à 30 min (le mode
  * peut durer plusieurs minutes avant même de commencer à écrire).
@@ -81,7 +80,7 @@ PROMPT;
     private const DEFAULT_SYNTHESIS_PROMPT = <<<'PROMPT'
 Tu es un assistant de recherche web de haute fiabilité. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
 - Plusieurs tours de recherche ont été menés : rédige la réponse définitive en t'appuyant uniquement sur les extraits fournis.
-- Cite les sources utilisées entre crochets, par ex. [1] ou [2][3].
+- Cite les sources utilisées dans le texte entre crochets, par ex. [1] ou [2][3] ; n'ajoute aucune liste de sources (ni section « Sources » ou « Références », ni titre de page, ni URL) en fin de réponse : les sources numérotées sont déjà affichées automatiquement sous ta réponse.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
 - Distingue faits établis, affirmations des sources et déductions.
@@ -105,7 +104,6 @@ PROMPT;
         private ChatMiddlewareClient $middlewareClient,
         private ChatResearchService $research,
         private ChatContextBuilder $contextBuilder,
-        private KeyValueRepository $keyValues,
         private ChatReplyTokensStats $replyTokens,
     ) {
     }
@@ -270,7 +268,7 @@ PROMPT;
             return $answer;
         }
 
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptInvestigationAssessment, self::DEFAULT_ASSESSMENT_PROMPT), [
+        $system = strtr(self::DEFAULT_ASSESSMENT_PROMPT, [
             '{language}' => ChatResearchService::LANGUAGE_NAME,
             '{max_next_queries}' => (string) self::MAX_NEXT_QUERIES,
         ]);
@@ -318,7 +316,7 @@ PROMPT;
         // Limite de mots configurable par profil (défaut : illimité).
         $lengthRules = $this->research->replyLengthRules(ChatMessageLevel::Investigation);
         $maxWords = $this->research->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptInvestigationSynthesis, self::DEFAULT_SYNTHESIS_PROMPT), [
+        $system = strtr(self::DEFAULT_SYNTHESIS_PROMPT, [
             '{language}' => ChatResearchService::LANGUAGE_NAME,
             '{french_context}' => ChatResearchService::FRENCH_CONTEXT_RULE,
             '{preferred_sources}' => implode(', ', $this->research->priorityEngines()),
@@ -330,7 +328,7 @@ PROMPT;
             ."QUESTION :\n".$question."\n\n"
             ."RECHERCHES EFFECTUÉES :\n- ".implode("\n- ", $allQueries === [] ? [$question] : $allQueries)."\n\n"
             ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source : dis-le explicitement, n\'invente rien)' : $this->sourceBlocks($sources))."\n\n"
-            ."Cite les sources utiles entre crochets.";
+            ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse.";
 
         return $this->contextBuilder->buildSynthesis(
             $system,
@@ -350,7 +348,7 @@ PROMPT;
      */
     private function buildClarifyMessages(string $question, array $sources, array $missing, ChatConversation $conversation): array
     {
-        $system = strtr($this->promptTemplate(KeyValueKey::ChatPromptInvestigationClarify, self::DEFAULT_CLARIFY_PROMPT), [
+        $system = strtr(self::DEFAULT_CLARIFY_PROMPT, [
             '{language}' => ChatResearchService::LANGUAGE_NAME,
             '{french_context}' => ChatResearchService::FRENCH_CONTEXT_RULE,
         ]);
@@ -505,39 +503,5 @@ PROMPT;
         }
 
         return $trimmed;
-    }
-
-    /** Prompt enregistré en KeyValue, ou le défaut si absent/vide. */
-    private function promptTemplate(KeyValueKey $key, string $default): string
-    {
-        $stored = $this->keyValues->getValue($key);
-
-        return is_string($stored) && trim($stored) !== '' ? $stored : $default;
-    }
-
-    /**
-     * Prompts système effectifs (enregistrés en KeyValue, sinon défauts),
-     * affichés dans l'admin « Chat IA ». Un prompt vide retombe sur le défaut.
-     *
-     * @return array{investigationAssessment: string, investigationSynthesis: string, investigationClarify: string}
-     */
-    public function effectivePrompts(): array
-    {
-        return [
-            'investigationAssessment' => $this->promptTemplate(KeyValueKey::ChatPromptInvestigationAssessment, self::DEFAULT_ASSESSMENT_PROMPT),
-            'investigationSynthesis' => $this->promptTemplate(KeyValueKey::ChatPromptInvestigationSynthesis, self::DEFAULT_SYNTHESIS_PROMPT),
-            'investigationClarify' => $this->promptTemplate(KeyValueKey::ChatPromptInvestigationClarify, self::DEFAULT_CLARIFY_PROMPT),
-        ];
-    }
-
-    /**
-     * Enregistre les prompts du mode Investigation (admin « Chat IA »).
-     * Un prompt vide signifie « revenir au défaut ».
-     */
-    public function savePrompts(string $assessment, string $synthesis, string $clarify): void
-    {
-        $this->keyValues->setValue(KeyValueKey::ChatPromptInvestigationAssessment, trim($assessment));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptInvestigationSynthesis, trim($synthesis));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptInvestigationClarify, trim($clarify));
     }
 }

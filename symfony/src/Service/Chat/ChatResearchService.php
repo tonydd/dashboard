@@ -35,9 +35,9 @@ use App\Repository\KeyValueRepository;
  *   - deep (Réflexion)     : ≤ 5 requêtes, sources non limitées (borne
  *                            technique de contexte), raisonnement activé.
  *
- * Les prompts système (planification, synthèse par mode) sont éditables via
- * KeyValue (admin « Chat IA ») ; à défaut, les constantes ci-dessous
- * s'appliquent. Placeholders : {language} (toujours « français » : le
+ * Les prompts système (planification, synthèse par mode) sont les constantes
+ * ci-dessous, non modifiables depuis l'admin. Placeholders : {language}
+ * (toujours « français » : le
  * Minichat est exclusivement francophone), {french_context} (règle « sources
  * françaises »), {preferred_sources} (moteurs/domaines prioritaires),
  * {length_rule} (limite de mots : première réponse vs échanges suivants,
@@ -158,8 +158,8 @@ PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_STANDARD = <<<'PROMPT'
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
-- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule, ne fais pas de liste des sources avant la réponse.
-- Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
+- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule.
+- Cite les sources utilisées dans le texte entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis ; n'ajoute aucune liste de sources (ni section « Sources » ou « Références », ni titre de page, ni URL) en fin de réponse : les sources numérotées sont déjà affichées automatiquement sous ta réponse.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
 - Distingue faits établis, affirmations des sources et déductions.
@@ -172,8 +172,8 @@ PROMPT;
 
     private const DEFAULT_SYNTHESIS_PROMPT_DEEP = <<<'PROMPT'
 Tu es un assistant de recherche web. Tu réponds IMPÉRativement en {language}, sans jamais changer de langue.
-- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule, ne fais pas de liste des sources avant la réponse.
-- Cite les sources utilisées entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis.
+- Commence directement par la réponse à la question : ne recopie pas et ne résume pas les extraits de sources en préambule.
+- Cite les sources utilisées dans le texte entre crochets, par ex. [1] ou [2][3], en t'appuyant uniquement sur les extraits fournis ; n'ajoute aucune liste de sources (ni section « Sources » ou « Références », ni titre de page, ni URL) en fin de réponse : les sources numérotées sont déjà affichées automatiquement sous ta réponse.
 - Privilégie les sources prioritaires configurées : {preferred_sources}.
 - Si les sources se contredisent, expose clairement la contradiction et cite les deux côtés.
 - Distingue faits établis, affirmations des sources et déductions.
@@ -210,25 +210,23 @@ Donne une synthèse structurée, puis une courte section « Limites et points à
 PROMPT;
 
     /**
-     * Template du prompt de planification (éditable via KeyValue), toujours
-     * en français. Les requêtes doivent conserver le contexte géographique
-     * (ex. « France »). Les relances utilisent la variante « followup » qui
-     * autorise une liste vide (aucune recherche nécessaire).
+     * Template du prompt de planification, toujours en français. Les requêtes
+     * doivent conserver le contexte géographique (ex. « France »). Les relances
+     * utilisent la variante « followup » qui autorise une liste vide (aucune
+     * recherche nécessaire).
      */
     private function planSystemPrompt(bool $followup): string
     {
-        return strtr($this->promptTemplate(
-            $followup ? KeyValueKey::ChatPromptPlanningFollowup : KeyValueKey::ChatPromptPlanning,
+        return strtr(
             $followup ? self::DEFAULT_PLAN_PROMPT_FOLLOWUP : self::DEFAULT_PLAN_PROMPT,
-        ), [
-            '{language}' => self::LANGUAGE_NAME,
-        ]);
+            ['{language}' => self::LANGUAGE_NAME],
+        );
     }
 
     /**
-     * Prompt système de synthèse du mode (éditable via KeyValue), toujours
-     * en français, avec la règle « sources françaises », les
-     * moteurs/domaines prioritaires et la règle de longueur injectés.
+     * Prompt système de synthèse du mode, toujours en français, avec la règle
+     * « sources françaises », les moteurs/domaines prioritaires et la règle de
+     * longueur injectés.
      *
      * Placeholders : {language}, {french_context}, {preferred_sources},
      * {length_rule} (phrase de longueur calculée : limite de mots de la
@@ -239,10 +237,10 @@ PROMPT;
     private function synthesisSystemPrompt(ChatMessageLevel $level, int $maxWords, bool $direct = false): string
     {
         $template = match (true) {
-            $direct && $level === ChatMessageLevel::Deep => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeepDirect, self::DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT),
-            $direct => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandardDirect, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT),
-            $level === ChatMessageLevel::Deep => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP),
-            default => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandard, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD),
+            $direct && $level === ChatMessageLevel::Deep => self::DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT,
+            $direct => self::DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT,
+            $level === ChatMessageLevel::Deep => self::DEFAULT_SYNTHESIS_PROMPT_DEEP,
+            default => self::DEFAULT_SYNTHESIS_PROMPT_STANDARD,
         };
         $lengthRule = $maxWords > 0
             ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
@@ -321,55 +319,15 @@ PROMPT;
         return $settings;
     }
 
-    /** Prompt enregistré en KeyValue, ou le défaut si absent/vide. */
-    private function promptTemplate(KeyValueKey $key, string $default): string
-    {
-        $stored = $this->keyValues->getValue($key);
-
-        return is_string($stored) && trim($stored) !== '' ? $stored : $default;
-    }
-
     /**
-     * Prompts système effectifs (enregistrés en KeyValue, sinon défauts),
-     * affichés dans l'admin « Chat IA ». Un prompt vide retombe sur le défaut.
-     *
-     * @return array{planning: string, planningFollowup: string, synthesisStandard: string, synthesisDeep: string, synthesisStandardDirect: string, synthesisDeepDirect: string}
-     */
-    public function effectivePrompts(): array
-    {
-        return [
-            'planning' => $this->promptTemplate(KeyValueKey::ChatPromptPlanning, self::DEFAULT_PLAN_PROMPT),
-            'planningFollowup' => $this->promptTemplate(KeyValueKey::ChatPromptPlanningFollowup, self::DEFAULT_PLAN_PROMPT_FOLLOWUP),
-            'synthesisStandard' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandard, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD),
-            'synthesisDeep' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeep, self::DEFAULT_SYNTHESIS_PROMPT_DEEP),
-            'synthesisStandardDirect' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisStandardDirect, self::DEFAULT_SYNTHESIS_PROMPT_STANDARD_DIRECT),
-            'synthesisDeepDirect' => $this->promptTemplate(KeyValueKey::ChatPromptSynthesisDeepDirect, self::DEFAULT_SYNTHESIS_PROMPT_DEEP_DIRECT),
-        ];
-    }
-
-    /**
-     * Enregistre les prompts système et les limites de longueur par profil
-     * (admin « Chat IA »). Un prompt vide signifie « revenir au défaut » ;
-     * une limite null signifie « hériter du repli » (valeur globale pour
+     * Enregistre les limites de longueur par profil (admin « Chat IA »).
+     * Une limite null signifie « hériter du repli » (valeur globale pour
      * Recherche/Réflexion, illimité pour Investigation/Assistant).
      *
      * @param array<string, array{first: int|null, followup: int|null}> $replyLengths clés = valeurs de ChatMessageLevel
      */
-    public function savePrompts(
-        string $planning,
-        string $planningFollowup,
-        string $synthesisStandard,
-        string $synthesisDeep,
-        string $synthesisStandardDirect,
-        string $synthesisDeepDirect,
-        array $replyLengths,
-    ): void {
-        $this->keyValues->setValue(KeyValueKey::ChatPromptPlanning, trim($planning));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptPlanningFollowup, trim($planningFollowup));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisStandard, trim($synthesisStandard));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeep, trim($synthesisDeep));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisStandardDirect, trim($synthesisStandardDirect));
-        $this->keyValues->setValue(KeyValueKey::ChatPromptSynthesisDeepDirect, trim($synthesisDeepDirect));
+    public function saveReplyLengths(array $replyLengths): void
+    {
         $this->keyValues->setValue(KeyValueKey::ChatReplyLengthProfiles, $replyLengths);
     }
 
@@ -939,6 +897,9 @@ PROMPT;
      * Hygiène des citations : un petit modèle peut citer une source inexistante
      * ([7] alors qu'il n'y a que 3 sources). Les citations hors bornes sont
      * retirées du texte ; les sources affichées sous la réponse restent exactes.
+     * Une liste de sources ajoutée en fin de réponse est aussi retirée quand des
+     * sources sont affichées : elle double l'affichage automatique sous le
+     * message et coûte des tokens de sortie.
      * Public : réutilisé par le mode Investigation.
      */
     public function cleanCitations(string $content, int $sourceCount): string
@@ -948,7 +909,7 @@ PROMPT;
             return preg_replace('/\[(\d{1,3})\]/', '', $content) ?? $content;
         }
 
-        return preg_replace_callback(
+        $content = preg_replace_callback(
             '/\[(\d{1,3})\]/',
             static function (array $m) use ($sourceCount): string {
                 $n = (int) $m[1];
@@ -957,6 +918,64 @@ PROMPT;
             },
             $content,
         ) ?? $content;
+
+        return $this->stripTrailingSourceList($content);
+    }
+
+    /**
+     * Retire une liste de sources terminant la réponse (« Sources : [1] … — url »,
+     * « ## Références » + entrées) : les sources numérotées sont déjà affichées
+     * sous la réponse. Conservateur : le bloc n'est retiré que si le titre
+     * « Sources »/« Références »/« Bibliographie » est suivi uniquement d'entrées
+     * de liste, donc une fin de prose, une section « Limites et points à
+     * vérifier » ou une liste d'étapes numérotées sans titre sont préservées.
+     */
+    private function stripTrailingSourceList(string $content): string
+    {
+        $lines = preg_split('/\R/', $content) ?: [];
+        $last = count($lines) - 1;
+        while ($last >= 0 && trim($lines[$last]) === '') {
+            $last--;
+        }
+        if ($last < 0) {
+            return $content;
+        }
+
+        $tail = trim($lines[$last]);
+
+        // Variante condensée sur une ligne : « Sources : [1] … — https://… ».
+        if (preg_match('/^(?:\*\*)?(?:sources?|références?|bibliographie)(?:\*\*)?\s*:/iu', $tail) === 1
+            && (preg_match('/\[\d{1,3}\]/u', $tail) === 1 || preg_match('#https?://#u', $tail) === 1)) {
+            return rtrim(implode("\n", array_slice($lines, 0, $last)));
+        }
+
+        // Bloc : titre de section puis uniquement des entrées de liste.
+        $start = $last;
+        while ($start >= 0 && $this->isSourceListEntry(trim($lines[$start]))) {
+            $start--;
+        }
+        if ($start === $last || $start < 0 || !$this->isSourceListHeading(trim($lines[$start]))) {
+            return $content;
+        }
+
+        return rtrim(implode("\n", array_slice($lines, 0, $start)));
+    }
+
+    /** Entrée d'une liste de sources : « [1] … », « - [1] … », « 1. … », URL seule. */
+    private function isSourceListEntry(string $line): bool
+    {
+        if ($line === '') {
+            return true; // lignes vides entre deux entrées
+        }
+
+        return preg_match('/^(?:[-*•]\s*)?(?:\[\d{1,3}\]|\d{1,3}[.)])\s*\S/u', $line) === 1
+            || preg_match('#^<?https?://\S+>?$#u', $line) === 1;
+    }
+
+    /** Titre d'une liste de sources : « Sources », « **Références** », « ## Sources utilisées : ». */
+    private function isSourceListHeading(string $line): bool
+    {
+        return preg_match('/^(?:#{1,6}\s*|\*\*)?(?:sources?|références?|bibliographie)(?:\s*utilisées?)?\s*:?(?:\*\*)?$/iu', $line) === 1;
     }
 
     /**
@@ -1042,7 +1061,7 @@ PROMPT;
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
             ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
-            ."Cite les sources utiles entre crochets.";
+            ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse.";
 
         return $this->contextBuilder->buildSynthesis(
             $this->synthesisSystemPrompt($level, $maxWords),

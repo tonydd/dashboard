@@ -27,8 +27,9 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 final class ChatInvestigationServiceTest extends TestCase
 {
     /**
-     * KeyValue mocké : priorités de sources configurables, le reste (prompts,
-     * limites de longueur, snapshot) par défaut (null).
+     * KeyValue mocké : priorités de sources configurables, le reste (limites de
+     * longueur, snapshot) par défaut (null). Les prompts système ne sont plus
+     * lus en KeyValue : ils sont figés dans le service.
      */
     private function keyValues(array $values = []): KeyValueRepository
     {
@@ -80,7 +81,7 @@ final class ChatInvestigationServiceTest extends TestCase
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
         $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues));
 
-        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), $keyValues, new ChatReplyTokensStats($keyValues));
+        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues));
     }
 
     private function conversation(): array
@@ -379,15 +380,11 @@ final class ChatInvestigationServiceTest extends TestCase
         self::assertSame([1, 2, 3, 4], array_column($result['sources'], 'id'));
     }
 
-    public function testConfiguredInvestigationPromptsOverrideDefaults(): void
+    public function testBuiltInPromptsSubstitutePlaceholders(): void
     {
         [$conversation, $userMessage, $assistantMessage] = $this->conversation();
         $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
-        $keyValues = $this->keyValues([
-            'ChatPromptInvestigationAssessment' => "ÉVALUATION PERSONNALISÉE {language} {max_next_queries}",
-            'ChatPromptInvestigationSynthesis' => 'SYNTHÈSE PERSONNALISÉE {preferred_sources}',
-            'ChatPromptInvestigationClarify' => 'CLARIFICATION PERSONNALISÉE',
-        ]);
+        $keyValues = $this->keyValues();
 
         $requests = [];
         $responses = [
@@ -407,9 +404,17 @@ final class ChatInvestigationServiceTest extends TestCase
             static fn (array $r): array => json_decode((string) $r['options']['body'], true),
             array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
         );
-        // Évaluation : prompt personnalisé avec placeholders substitués.
-        self::assertSame('ÉVALUATION PERSONNALISÉE français 5', $chatBodies[1]['messages'][0]['content']);
-        // Synthèse : prompt personnalisé, {preferred_sources} substitué.
-        self::assertSame('SYNTHÈSE PERSONNALISÉE wikipedia.org, reddit.com', $chatBodies[2]['messages'][0]['content']);
+        // Évaluation : prompt figé dans le code, placeholders substitués.
+        $assessment = $chatBodies[1]['messages'][0]['content'];
+        self::assertStringStartsWith('Tu évalues si des extraits de recherche web suffisent', $assessment);
+        self::assertStringContainsString('en français', $assessment, '{language} substitué.');
+        self::assertStringContainsString('entre 1 et 5 requêtes', $assessment, '{max_next_queries} substitué.');
+        self::assertStringNotContainsString('{max_next_queries}', $assessment);
+
+        // Synthèse : prompt figé, {preferred_sources} substitué.
+        $synthesis = $chatBodies[2]['messages'][0]['content'];
+        self::assertStringStartsWith('Tu es un assistant de recherche web de haute fiabilité.', $synthesis);
+        self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis);
+        self::assertStringNotContainsString('{preferred_sources}', $synthesis);
     }
 }

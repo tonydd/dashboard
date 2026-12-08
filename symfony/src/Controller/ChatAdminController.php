@@ -7,10 +7,8 @@ use App\Enum\KeyValueKey;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatAdminService;
-use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatOfficeCompletionsService;
 use App\Service\Chat\ChatResearchService;
-use App\Service\Chat\ChatToolLoopService;
 use App\Service\Chat\MistralApiClient;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -28,8 +26,9 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  *   middleware (PUT /admin/config). Un changement de paramètre de démarrage
  *   (contexte, threads, modèle…) déclenche un redémarrage de llama-server
  *   côté middleware ; les profils s'appliquent dès la requête suivante.
- * - Prompts système et longueurs de réponse : stockés en KeyValue côté
- *   dashboard (injection à la génération).
+ * - Longueurs de réponse et recherche shopping par mode : stockées en KeyValue
+ *   côté dashboard (injection à la génération). Les prompts système ne sont
+ *   plus éditables : ils sont fixés dans le code des services de chat.
  */
 class ChatAdminController extends AbstractController
 {
@@ -72,8 +71,6 @@ class ChatAdminController extends AbstractController
     public function __construct(
         private readonly ChatAdminService $adminService,
         private readonly ChatResearchService $researchService,
-        private readonly ChatInvestigationService $investigationService,
-        private readonly ChatToolLoopService $toolLoopService,
         private readonly ChatOfficeCompletionsService $officeCompletions,
         private readonly MistralApiClient $mistral,
         private readonly KeyValueRepository $keyValues,
@@ -94,7 +91,6 @@ class ChatAdminController extends AbstractController
             'profiles' => $config['profiles'] ?? self::DEFAULT_PROFILES,
             'server' => $config['server'] ?? self::DEFAULT_SERVER,
             'profileLabels' => self::PROFILE_LABELS,
-            'prompts' => [...$this->researchService->effectivePrompts(), ...$this->investigationService->effectivePrompts(), ...$this->toolLoopService->effectivePrompts()],
             'replyLengths' => $this->researchService->replyLengthProfileSettings(),
             'shoppingLevels' => $this->researchService->shoppingLevels(),
             'middlewareUnreachable' => $middlewareUnreachable,
@@ -180,10 +176,10 @@ class ChatAdminController extends AbstractController
         return $this->redirectToIndex(error: $result['message']);
     }
 
-    #[Route('/ornithorynque/chat-ia/prompts', name: 'admin_chat_ia_prompts', methods: ['POST'])]
+    #[Route('/ornithorynque/chat-ia/generation', name: 'admin_chat_ia_generation', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
-    #[IsCsrfTokenValid('admin_chat_prompts', tokenKey: '_csrf_token')]
-    public function savePrompts(Request $request): Response
+    #[IsCsrfTokenValid('admin_chat_generation', tokenKey: '_csrf_token')]
+    public function saveGenerationSettings(Request $request): Response
     {
         // Limites de mots par profil : 8 champs reply_length[niveau][first|followup],
         // vide = hériter du repli (globale pour Recherche/Réflexion, illimité sinon).
@@ -201,24 +197,7 @@ class ChatAdminController extends AbstractController
             return $this->redirectToIndex(error: $error);
         }
 
-        $this->researchService->savePrompts(
-            (string) $request->request->get('prompt_planning', ''),
-            (string) $request->request->get('prompt_planning_followup', ''),
-            (string) $request->request->get('prompt_synthesis_standard', ''),
-            (string) $request->request->get('prompt_synthesis_deep', ''),
-            (string) $request->request->get('prompt_synthesis_standard_direct', ''),
-            (string) $request->request->get('prompt_synthesis_deep_direct', ''),
-            $replyLengths,
-        );
-        $this->investigationService->savePrompts(
-            (string) $request->request->get('prompt_investigation_assessment', ''),
-            (string) $request->request->get('prompt_investigation_synthesis', ''),
-            (string) $request->request->get('prompt_investigation_clarify', ''),
-        );
-        $this->toolLoopService->savePrompts(
-            (string) $request->request->get('prompt_assistant_tools', ''),
-            (string) $request->request->get('prompt_assistant_answer', ''),
-        );
+        $this->researchService->saveReplyLengths($replyLengths);
         $this->researchService->saveShoppingLevels(
             $request->request->getBoolean('shopping_standard'),
             $request->request->getBoolean('shopping_deep'),
@@ -226,7 +205,7 @@ class ChatAdminController extends AbstractController
             $request->request->getBoolean('shopping_assistant'),
         );
 
-        return $this->redirectToIndex(message: 'Prompts système, longueurs de réponse et recherche shopping enregistrés (effet au prochain échange).');
+        return $this->redirectToIndex(message: 'Longueurs de réponse et recherche shopping enregistrées (effet au prochain échange).');
     }
 
     /**

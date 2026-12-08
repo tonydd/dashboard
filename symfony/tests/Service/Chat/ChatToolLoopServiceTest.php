@@ -85,7 +85,6 @@ final class ChatToolLoopServiceTest extends TestCase
             $this->tools($keyValues),
             new ChatResearchService($client, $messagesRepo, $keyValues, $contextBuilder, new ChatReplyTokensStats($keyValues)),
             $contextBuilder,
-            $keyValues,
             new ChatReplyTokensStats($keyValues),
         );
     }
