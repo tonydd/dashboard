@@ -31,6 +31,11 @@ Idées proposées le 2026-11-26 (session caméra / revamp-front). Ordre non enga
 
 ## Fait
 
+- **Jeu de l'attente du Minichat** — implémenté : carte de jeu dans le fil des
+  messages pendant une génération (2048, Puissance 4 contre une IA alpha-bêta,
+  Pendu, Simon, Tap), sélecteur intégré, familles de scores, partie conservée
+  quand la réponse se termine. Fermeture par l'utilisateur uniquement
+  (`assets/chatGame.js` + `chatGameView.js`).
 - **Tool-calling dans le Minichat** (mode Assistant, niveau `assistant`) —
   implémenté : boucle d'outils bornée (`ChatToolLoopService` +
   `ChatHomeToolsService`) qui consulte les données réelles de la maison

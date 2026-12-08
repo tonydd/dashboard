@@ -1,7 +1,10 @@
 import './styles/chat.css';
 import './chatLogic.js';
+import './chatGame.js';
+import './chatGameView.js';
 
 const logic = globalThis.ChatLogic;
+const gameView = globalThis.ChatGameView;
 const chatPage = document.querySelector('[data-chat-page]');
 
 if (chatPage) {
@@ -23,6 +26,7 @@ if (chatPage) {
   const prioritySave = chatPage.querySelector('[data-chat-priority-save]');
   const priorityStatus = chatPage.querySelector('[data-chat-priority-status]');
   const similarEl = chatPage.querySelector('[data-chat-similar]');
+  const gameToggle = chatPage.querySelector('[data-chat-game-toggle]');
   const menuButton = chatPage.querySelector('[data-chat-menu]');
   const scrimEl = chatPage.querySelector('[data-chat-scrim]');
   const modePicker = form.querySelector('[data-chat-mode-picker]');
@@ -32,6 +36,9 @@ if (chatPage) {
 
   const MODE_STORAGE_KEY = 'minichat-mode';
   const SIMILAR_DEBOUNCE_MS = 400;
+  // Délai avant de proposer le jeu : une réponse immédiate ne doit pas faire
+  // clignoter une carte inutile.
+  const GAME_OFFER_DELAY_MS = 1500;
 
   let conversations = [];
   let activeId = null;
@@ -85,6 +92,11 @@ if (chatPage) {
   // séquence pour ne rendre que la réponse la plus récente.
   let similarTimer = null;
   let similarSeq = 0;
+  // Carte de jeu de l'attente : le nœud est construit une fois, puis réinséré
+  // dans le fil après chaque rendu. La fin de génération ne la referme pas,
+  // seule la croix (ou le bouton d'en-tête) la ferme.
+  const gameCard = gameView ? gameView.mount({ onClose: syncGameToggle }) : null;
+  let gameOfferTimer = null;
 
   /**
    * Identité push locale (dashboard.push.identity, partagée avec la page
@@ -136,6 +148,16 @@ if (chatPage) {
   });
 
   scrimEl.addEventListener('click', () => setSidebarOpen(false));
+
+  if (gameToggle !== null) {
+    gameToggle.addEventListener('click', () => {
+      if (gameView.isOpen()) {
+        gameView.close();
+        return;
+      }
+      openGame();
+    });
+  }
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
@@ -196,6 +218,52 @@ if (chatPage) {
    */
   function syncSendMode() {
     setSendMode(generating !== null);
+    syncGameOffer();
+  }
+
+  /** Reflète l'état ouvert/fermé de la carte sur le bouton d'en-tête. */
+  function syncGameToggle() {
+    if (gameToggle === null || gameCard === null) return;
+    const open = gameView.isOpen();
+    gameToggle.classList.toggle('is-active', open);
+    gameToggle.setAttribute('aria-pressed', String(open));
+  }
+
+  /** Réinsère la carte en fin de fil : le fil est reconstruit à chaque étape. */
+  function mountGameCard() {
+    if (gameCard === null || !gameView.isOpen()) return;
+    messagesEl.append(gameCard);
+  }
+
+  /**
+   * Propose le jeu pendant une génération, après un court délai. Proposée une
+   * fois, la carte reste ensuite ouverte : elle ne dépend plus de la
+   * génération. Fermée par l'utilisateur, elle n'est pas reproposée dans la
+   * session (d'où le bouton d'en-tête pour la rouvrir).
+   */
+  function syncGameOffer() {
+    const busy = sending || generating !== null || liveStream !== null;
+    if (!busy) {
+      if (gameOfferTimer !== null) {
+        clearTimeout(gameOfferTimer);
+        gameOfferTimer = null;
+      }
+      return;
+    }
+    if (gameCard === null || gameOfferTimer !== null) return;
+    if (gameView.isOpen() || gameView.isDismissed()) return;
+    gameOfferTimer = setTimeout(() => {
+      gameOfferTimer = null;
+      if (!sending && generating === null) return;
+      openGame();
+    }, GAME_OFFER_DELAY_MS);
+  }
+
+  function openGame() {
+    if (gameCard === null || gameView.isOpen()) return;
+    gameView.open(messagesEl);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    syncGameToggle();
   }
 
   /** Enregistre la génération connue en cours (conversation + message). */
@@ -428,6 +496,12 @@ if (chatPage) {
     // Le défilement n'est forcé que si l'utilisateur était déjà en bas : un
     // rendu ne doit pas lui reprendre la main pendant qu'il relit plus haut.
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+    // Le fil est vidé, donc la carte de jeu en est détachée : elle perd le
+    // focus s'il était dedans. Le nœud survit, on le réinsère et on rend le
+    // focus au même élément.
+    const focused = gameCard !== null && gameCard.contains(document.activeElement)
+      ? document.activeElement
+      : null;
     messagesEl.replaceChildren();
     liveBubble = null;
     liveProgressLabel = null;
@@ -437,6 +511,8 @@ if (chatPage) {
       empty.className = 'chat-empty';
       empty.textContent = 'Posez votre question : une recherche web est effectuée, puis une réponse synthétisée avec ses sources.';
       messagesEl.append(empty);
+      mountGameCard();
+      if (focused !== null) focused.focus({ preventScroll: true });
       return;
     }
     for (const raw of activeConversation.messages) {
@@ -540,6 +616,8 @@ if (chatPage) {
       row.append(avatar, wrap);
       messagesEl.append(row);
     }
+    mountGameCard();
+    if (focused !== null) focused.focus({ preventScroll: true });
     if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -1346,6 +1424,7 @@ if (chatPage) {
   restoreModeSelection();
   updateModeTrigger();
   updateCounter();
+  syncGameToggle();
   syncVisualViewport();
   loadConversations().then(ensureInitialSelection).catch(() => {});
   loadQuota().catch(() => {});

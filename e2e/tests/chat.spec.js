@@ -177,4 +177,62 @@ test.describe('chat streaming', () => {
       await deleteConversation(context, conversationId);
     }
   });
+  test('le jeu de l’attente s’ouvre pendant la génération et reste ouvert', async ({ page, context }) => {
+    const conversationId = await createConversation(context);
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    try {
+      await page.goto('/chat');
+      // Carte construite mais pas affichée tant qu'aucune génération ne court.
+      await expect(page.locator('[data-chat-game]')).toHaveCount(0);
+
+      await page.locator('[data-chat-input]').fill('Question e2e jeu');
+      await page.locator('[data-chat-send]').click();
+
+      // Proposée après le délai anti-clignotement, sans attendre la fin.
+      await expect(page.locator('[data-chat-game]')).toBeVisible({ timeout: 15_000 });
+      // 2048 par défaut : seize cases et un pad de quatre flèches.
+      await expect(page.locator('.chat-game-cell')).toHaveCount(16);
+      await expect(page.locator('.chat-game-pad-btn')).toHaveCount(4);
+
+      // Une flèche déplace réellement des tuiles (le jeu est jouable pendant
+      // que la réponse s'écrit).
+      const before = await page.locator('.chat-game-grid-2048').innerText();
+      await page.locator('.chat-game-pad-btn-left').click();
+      await expect(page.locator('.chat-game-grid-2048')).not.toHaveText(before, { timeout: 5_000 });
+
+      // Le sélecteur change de jeu sans refermer la carte.
+      await page.locator('[data-chat-game-tab="puissance4"]').click();
+      await expect(page.locator('.chat-game-p4-col')).toHaveCount(7);
+      await page.locator('.chat-game-p4-col').nth(3).click();
+      // Le jeton humain et la réponse de l'IA sont posés.
+      await expect(page.locator('.chat-game-p4-cell.is-human')).toHaveCount(1);
+      await expect(page.locator('.chat-game-p4-cell.is-ai')).toHaveCount(1);
+
+      // Les autres jeux se montent sans erreur : sélecteur, puis partie conservée.
+      await page.locator('[data-chat-game-tab="pendu"]').click();
+      await expect(page.locator('.chat-game-letter')).toHaveCount(26);
+      await expect(page.locator('.chat-game-mask')).toContainText('_');
+      await page.locator('[data-chat-game-tab="simon"]').click();
+      await expect(page.locator('.chat-game-simon-pad')).toHaveCount(4);
+      await page.locator('[data-chat-game-tab="tap"]').click();
+      await expect(page.locator('.chat-game-tap-dot')).toBeVisible();
+      await page.locator('[data-chat-game-tab="puissance4"]').click();
+      await expect(page.locator('.chat-game-p4-cell.is-human')).toHaveCount(1);
+
+      // Fin de génération : la carte reste ouverte, c'est l'utilisateur qui ferme.
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 40_000 });
+      await expect(page.locator('[data-chat-game]')).toBeVisible();
+
+      await page.locator('[data-chat-game-close]').click();
+      await expect(page.locator('[data-chat-game]')).toHaveCount(0);
+
+      // Le bouton d'en-tête rouvre la carte avec la partie en cours.
+      await page.locator('[data-chat-game-toggle]').click();
+      await expect(page.locator('.chat-game-p4-cell.is-human')).toHaveCount(1);
+      expect(pageErrors, `erreurs JS : ${pageErrors.join(' | ')}`).toEqual([]);
+    } finally {
+      await deleteConversation(context, conversationId);
+    }
+  });
 });

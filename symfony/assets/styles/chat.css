@@ -355,7 +355,8 @@
 }
 
 .chat-archive-btn,
-.chat-delete-btn {
+.chat-delete-btn,
+.chat-game-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -376,13 +377,22 @@
 }
 
 .chat-archive-btn:hover,
-.chat-delete-btn:hover {
+.chat-delete-btn:hover,
+.chat-game-toggle:hover {
   transform: translateY(-1px);
 }
 
-.chat-archive-btn:hover {
+.chat-archive-btn:hover,
+.chat-game-toggle:hover {
   color: var(--text);
   border-color: var(--chat-accent);
+}
+
+/* Carte de jeu ouverte : le bouton d'en-tête reste allumé pour la refermer. */
+.chat-game-toggle.is-active {
+  color: var(--chat-accent-strong);
+  border-color: var(--chat-accent);
+  background: var(--chat-accent-soft);
 }
 
 .chat-delete-btn:hover {
@@ -817,6 +827,376 @@
   font-size: 0.72rem;
 }
 
+/* ---------- Carte de jeu de l'attente ---------- */
+
+/* Construite par chatGameView.js et réinsérée en fin de fil après chaque
+   rendu : elle se présente comme une bulle assistant, sans avatar. */
+.chat-game {
+  align-self: flex-start;
+  display: grid;
+  gap: 0.45rem;
+  width: min(100%, 340px);
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 6%);
+}
+
+.chat-game[hidden] { display: none; }
+
+.chat-game-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.chat-game-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.chat-game-tab {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-game-tab:hover { color: var(--text); }
+
+.chat-game-tab.is-active {
+  background: var(--chat-accent-soft);
+  border-color: var(--chat-accent);
+  color: var(--chat-accent-strong);
+  font-weight: 600;
+}
+
+.chat-game-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: auto;
+}
+
+.chat-game-score {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-game-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-game-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--chat-accent);
+}
+
+.chat-game-body {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.chat-game-hint {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+/* 2048 */
+
+.chat-game-grid-2048 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.25rem;
+  max-width: 210px;
+}
+
+.chat-game-cell {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-game-cell.is-tile { background: var(--chat-bubble-soft); }
+.chat-game-cell.is-tile-8,
+.chat-game-cell.is-tile-16 { background: #d8d3f6; }
+.chat-game-cell.is-tile-32,
+.chat-game-cell.is-tile-64 { background: #c3bbf0; }
+.chat-game-cell.is-tile-128,
+.chat-game-cell.is-tile-256 { background: var(--chat-accent); color: #fff; }
+.chat-game-cell.is-tile-512,
+.chat-game-cell.is-tile-1024 { background: var(--chat-accent-strong); color: #fff; }
+.chat-game-cell.is-tile-2048 { background: #2f2a63; color: #fff; }
+
+.chat-game-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(2, 24px);
+  gap: 0.2rem;
+  justify-content: start;
+}
+
+.chat-game-pad-btn {
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.chat-game-pad-btn:hover { border-color: var(--chat-accent); }
+.chat-game-pad-btn-up { grid-area: 1 / 2; }
+.chat-game-pad-btn-left { grid-area: 2 / 1; }
+.chat-game-pad-btn-down { grid-area: 2 / 2; }
+.chat-game-pad-btn-right { grid-area: 2 / 3; }
+
+/* Puissance 4 */
+
+.chat-game-grid-p4 {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.2rem;
+  max-width: 250px;
+  padding: 0.25rem;
+  border-radius: 8px;
+  background: var(--chat-bubble-soft);
+}
+
+.chat-game-p4-col {
+  display: grid;
+  grid-template-rows: repeat(6, 1fr);
+  gap: 0.15rem;
+  padding: 0.1rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.chat-game-p4-col:hover { background: var(--chat-accent-soft); }
+.chat-game-p4-col:disabled { cursor: default; background: transparent; }
+
+.chat-game-p4-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--panel);
+}
+
+.chat-game-p4-cell.is-human { background: var(--chat-accent); }
+.chat-game-p4-cell.is-ai { background: #e8a13a; }
+
+/* Pendu */
+
+.chat-game-mask {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.95rem;
+}
+
+.chat-game-letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.chat-game-letter {
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.chat-game-letter:disabled { cursor: default; }
+.chat-game-letter.is-found {
+  border-color: var(--chat-accent);
+  background: var(--chat-accent-soft);
+  color: var(--chat-accent-strong);
+}
+.chat-game-letter.is-wrong {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
+/* Simon */
+
+.chat-game-simon {
+  display: grid;
+  grid-template-columns: repeat(2, 54px);
+  gap: 0.35rem;
+}
+
+.chat-game-simon-pad {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: filter 0.12s ease, transform 0.12s ease;
+}
+
+.chat-game-simon-pad-0 { background: #6c5ce7; }
+.chat-game-simon-pad-1 { background: #00a884; }
+.chat-game-simon-pad-2 { background: #e8a13a; }
+.chat-game-simon-pad-3 { background: #e17055; }
+.chat-game-simon-pad.is-lit {
+  filter: brightness(1.5);
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px var(--text);
+}
+.chat-game-simon-pad.is-locked { opacity: 0.55; cursor: default; }
+
+/* Tap the dot */
+
+.chat-game-tap {
+  position: relative;
+  height: 150px;
+  border-radius: 10px;
+  background: var(--chat-bubble-soft);
+  overflow: hidden;
+}
+
+.chat-game-tap-dot {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--chat-accent);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  animation: chat-game-tap-ring var(--chat-game-tap-left, 1500ms) linear forwards;
+}
+
+.chat-game-tap-dot:disabled { cursor: default; }
+
+@keyframes chat-game-tap-ring {
+  from { box-shadow: 0 0 0 0 rgb(108 92 231 / 55%); }
+  to { box-shadow: 0 0 0 18px rgb(108 92 231 / 0%); }
+}
+
+/* Animations de jeu — discrètes, rejouées par classe depuis chatGameView.js
+   (les nœuds sont réutilisés, d'où le retrait/re-ajout de classe). */
+
+.chat-game.is-entering {
+  animation: chat-game-enter 0.28s ease both;
+}
+
+.chat-game-score.is-updated {
+  animation: chat-game-score-pop 0.3s ease;
+}
+
+.chat-game-cell.is-pop {
+  animation: chat-game-tile-pop 0.18s ease;
+}
+
+.chat-game-p4-cell.is-dropped {
+  animation: chat-game-disc-drop 0.22s cubic-bezier(0.3, 0.9, 0.4, 1.2);
+}
+
+.chat-game-mask.is-revealed {
+  animation: chat-game-mask-reveal 0.3s ease;
+}
+
+.chat-game-letter.is-shaken {
+  animation: chat-game-letter-shake 0.25s ease;
+}
+
+.chat-game-letter.is-selected {
+  animation: chat-game-letter-glow 0.4s ease;
+}
+
+.chat-game-simon-pad.is-locked {
+  animation: chat-game-simon-wait 1.1s ease-in-out infinite;
+}
+
+/* La cible du tap porte déjà l'anneau : l'apparition se joue en parallèle. */
+.chat-game-tap-dot.is-appearing {
+  animation:
+    chat-game-tap-ring var(--chat-game-tap-left, 1500ms) linear forwards,
+    chat-game-tap-appear 0.18s ease-out;
+}
+
+@keyframes chat-game-enter {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes chat-game-score-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.12); color: var(--chat-accent-strong); }
+  100% { transform: scale(1); }
+}
+
+@keyframes chat-game-tile-pop {
+  0% { transform: scale(0.82); }
+  100% { transform: scale(1); }
+}
+
+@keyframes chat-game-disc-drop {
+  from { transform: translateY(-160%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes chat-game-mask-reveal {
+  0% { opacity: 0.35; letter-spacing: 0.08em; }
+  100% { opacity: 1; }
+}
+
+@keyframes chat-game-letter-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+
+@keyframes chat-game-letter-glow {
+  0% { box-shadow: 0 0 0 0 rgb(108 92 231 / 45%); }
+  100% { box-shadow: 0 0 0 6px rgb(108 92 231 / 0%); }
+}
+
+@keyframes chat-game-simon-wait {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.18); }
+}
+
+@keyframes chat-game-tap-appear {
+  from { transform: translate(-50%, -50%) scale(0.4); }
+  to { transform: translate(-50%, -50%) scale(1); }
+}
+
 /* ---------- Composer ---------- */
 
 .chat-composer {
@@ -1137,7 +1517,8 @@
   }
 
   .chat-archive-btn,
-  .chat-delete-btn {
+  .chat-delete-btn,
+  .chat-game-toggle {
     padding: 0.45rem;
   }
 
@@ -1160,6 +1541,19 @@
 
   .chat-similar {
     padding: 0.55rem 0.75rem;
+  }
+
+  /* Carte de jeu : toute la largeur du fil, grilles resserrées. */
+  .chat-game {
+    width: 100%;
+  }
+
+  .chat-game-grid-2048 {
+    max-width: 190px;
+  }
+
+  .chat-game-grid-p4 {
+    max-width: 100%;
   }
 
   .chat-tabs button {
