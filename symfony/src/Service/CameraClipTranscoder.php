@@ -23,7 +23,14 @@ class CameraClipTranscoder
      */
     private const VIDEO_FILTER = 'scale=-2:360';
     private const CRF = 40;
-    private const FRAME_RATE = 12;
+
+    /**
+     * Frame rate used when the clip itself cannot be measured. Node clips carry
+     * the real one in their frame count, so this is only a last resort.
+     */
+    private const DEFAULT_FRAME_RATE = 12;
+    private const MIN_FRAME_RATE = 5;
+    private const MAX_FRAME_RATE = 30;
     private const TIMEOUT_SECONDS = 300;
     private const ERROR_EXCERPT = 400;
 
@@ -31,6 +38,7 @@ class CameraClipTranscoder
         private readonly EntityManagerInterface $entityManager,
         private readonly CameraMediaStorage $storage,
         private readonly string $cameraFfmpegBinary,
+        private readonly string $cameraFfprobeBinary,
     ) {
     }
 
@@ -54,7 +62,7 @@ class CameraClipTranscoder
             ?? throw new ClipTranscodeException('Répertoire média inaccessible.');
 
         try {
-            $this->run($source, $target);
+            $this->run($source, $target, $event->getClipDurationMs());
         } catch (ClipTranscodeException $exception) {
             // Never leave a truncated WebM behind: the next attempt starts clean.
             $this->storage->delete($relative);
@@ -68,12 +76,19 @@ class CameraClipTranscoder
         $this->entityManager->flush();
     }
 
-    private function run(string $source, string $target): void
+    private function run(string $source, string $target, ?int $durationMillis): void
     {
+        $rate = $this->frameRate($source, $durationMillis);
         $process = new Process([
             $this->cameraFfmpegBinary,
             '-nostdin',
             '-y',
+            // Node clips ship a broken timeline: their edit list hides all but a
+            // handful of frames, and the samples are a thousand times too short.
+            // Both are ignored, and the timeline is rebuilt from the frame order
+            // below — a player then sees a normal, seekable clip.
+            '-ignore_editlist',
+            '1',
             '-i',
             $source,
             '-c:v',
@@ -83,9 +98,11 @@ class CameraClipTranscoder
             '-crf',
             (string) self::CRF,
             '-vf',
-            self::VIDEO_FILTER,
+            sprintf('%s,setpts=N/(%d*TB)', self::VIDEO_FILTER, $rate),
             '-r',
-            (string) self::FRAME_RATE,
+            (string) $rate,
+            '-fps_mode',
+            'cfr',
             '-an',
             '-deadline',
             'good',
@@ -123,5 +140,77 @@ class CameraClipTranscoder
         }
 
         return mb_substr($trimmed, -self::ERROR_EXCERPT);
+    }
+
+    /**
+     * Frame rate of the clip, from the frames it really carries.
+     *
+     * The container declares a duration of a few milliseconds for minutes of
+     * video, so the only trustworthy pair is the frame count and the duration
+     * the node reported in `X-Clip-Duration-Ms`.
+     */
+    private function frameRate(string $source, ?int $durationMillis): int
+    {
+        $probe = $this->probe($source);
+        $seconds = $durationMillis !== null && $durationMillis > 0
+            ? $durationMillis / 1000
+            : $probe['duration'];
+
+        if ($probe['frames'] < 1 || $seconds === null || $seconds <= 0) {
+            return self::DEFAULT_FRAME_RATE;
+        }
+
+        $rate = (int) round($probe['frames'] / $seconds);
+
+        return max(self::MIN_FRAME_RATE, min(self::MAX_FRAME_RATE, $rate));
+    }
+
+    /**
+     * Frames and duration of [source], ignoring the edit list.
+     *
+     * @return array{frames: int, duration: float|null} frames 0 when the probe
+     *                                                   cannot run
+     */
+    private function probe(string $source): array
+    {
+        $process = new Process([
+            $this->cameraFfprobeBinary,
+            '-v',
+            'error',
+            '-ignore_editlist',
+            '1',
+            '-select_streams',
+            'v:0',
+            '-count_packets',
+            '-show_entries',
+            'stream=nb_read_packets:format=duration',
+            '-of',
+            'default=noprint_wrappers=1',
+            $source,
+        ]);
+        $process->setTimeout(self::TIMEOUT_SECONDS);
+
+        try {
+            $process->run();
+        } catch (ProcessRuntimeException) {
+            return ['frames' => 0, 'duration' => null];
+        }
+
+        if (!$process->isSuccessful()) {
+            return ['frames' => 0, 'duration' => null];
+        }
+
+        $frames = 0;
+        $duration = null;
+        foreach (preg_split('/\R/', $process->getOutput()) ?: [] as $line) {
+            if (str_starts_with($line, 'nb_read_packets=')) {
+                $frames = (int) substr($line, \strlen('nb_read_packets='));
+            } elseif (str_starts_with($line, 'duration=')) {
+                $value = substr($line, \strlen('duration='));
+                $duration = is_numeric($value) ? (float) $value : null;
+            }
+        }
+
+        return ['frames' => $frames, 'duration' => $duration];
     }
 }

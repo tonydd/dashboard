@@ -43,6 +43,9 @@ parameters:
     # Binaire ffmpeg utilisé par le worker pour compresser les clips en WebM.
     cameraFfmpegBinaryDefault: 'ffmpeg'
     cameraFfmpegBinary: '%env(default:cameraFfmpegBinaryDefault:CAMERA_FFMPEG_BINARY)%'
+    # ffprobe mesure les images réelles du clip avant conversion (même paquet).
+    cameraFfprobeBinaryDefault: 'ffprobe'
+    cameraFfprobeBinary: '%env(default:cameraFfprobeBinaryDefault:CAMERA_FFPROBE_BINARY)%'
     vapidDefault: ''
     vapidPublicKey: '%env(string:default:vapidDefault:VAPID_PUBLIC_KEY)%'
     vapidPrivateKey: '%env(string:default:vapidDefault:VAPID_PRIVATE_KEY)%'
@@ -158,6 +161,7 @@ services:
             $cameraEventRetentionDays: '%cameraEventRetentionDays%'
             $cameraEventMaxPerCamera: '%cameraEventMaxPerCamera%'
             $cameraFfmpegBinary: '%cameraFfmpegBinary%'
+            $cameraFfprobeBinary: '%cameraFfprobeBinary%'
             $cameraWsInternalHost: '%cameraWsInternalHost%'
             $cameraWsInternalPort: '%cameraWsInternalPort%'
             $researchMiddlewareUrl: '%researchMiddlewareUrl%'

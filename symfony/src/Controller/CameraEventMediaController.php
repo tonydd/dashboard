@@ -69,10 +69,12 @@ class CameraEventMediaController extends AbstractController
         $event->setClipPath($stored['path'])
             ->setClipBytes($stored['bytes'])
             ->setClipDurationMs($this->durationFromHeader($request));
+        // Le worker lit la ligne en base : elle doit être écrite avant que le
+        // message ne parte, sinon il ne voit ni le clip ni sa durée.
+        $this->entityManager->flush();
         // Conversion hors requête : le worker `async` produit le WebM et
         // supprime le MP4 une fois la copie compressée écrite.
         $this->messageBus->dispatch(new TranscodeCameraClip((int) $event->getId()));
-        $this->entityManager->flush();
 
         return new Response('', Response::HTTP_NO_CONTENT);
     }

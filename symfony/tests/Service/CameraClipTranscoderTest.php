@@ -74,9 +74,55 @@ printf webm-bytes > "$last"'))->transcode($event);
         }
     }
 
-    private function transcoder(string $binary): CameraClipTranscoder
+    /**
+     * Node clips announce a few milliseconds of video for minutes of frames:
+     * the timeline has to be rebuilt from the frame count, not from the file.
+     */
+    public function testRebuildsTheTimelineFromTheFrameCount(): void
     {
-        return new CameraClipTranscoder($this->entityManager(), $this->storage(), $binary);
+        $event = $this->createEvent(withMp4: true);
+        $event->setClipDurationMs(18_600);
+        $this->entityManager()->flush();
+        $arguments = sys_get_temp_dir().'/watchdog-ffmpeg-args-'.bin2hex(random_bytes(6));
+
+        try {
+            $this->transcoder(
+                $this->stub(str_replace(
+                    'ARGS_FILE',
+                    escapeshellarg($arguments),
+                    <<<'SH'
+printf '%s\n' "$@" > ARGS_FILE
+for arg in "$@"; do last="$arg"; done
+printf webm-bytes > "$last"
+SH,
+                )),
+                $this->stub("printf 'nb_read_packets=275\nduration=0.028000\n'"),
+            )->transcode($event);
+
+            $argv = explode("\n", trim((string) file_get_contents($arguments)));
+            self::assertContains('-ignore_editlist', $argv, 'L’edit list du clip est ignorée.');
+            self::assertContains(
+                'scale=-2:360,setpts=N/(15*TB)',
+                $argv,
+                '275 images pour 18,6 s : la timeline est reconstruite à 15 i/s.',
+            );
+            $rateAt = array_search('-r', $argv, true);
+            self::assertIsInt($rateAt);
+            self::assertSame('15', $argv[$rateAt + 1]);
+        } finally {
+            @unlink($arguments);
+            $this->removeEvent($event);
+        }
+    }
+
+    private function transcoder(string $binary, ?string $probe = null): CameraClipTranscoder
+    {
+        return new CameraClipTranscoder(
+            $this->entityManager(),
+            $this->storage(),
+            $binary,
+            $probe ?? $this->stub('echo nb_read_packets=0'),
+        );
     }
 
     /** Writes an executable stub that stands in for ffmpeg. */

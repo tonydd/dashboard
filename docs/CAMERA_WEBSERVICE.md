@@ -418,9 +418,16 @@ poids d'origine, poids WebM, gain) et relance de la conversion.
   `/srv/camera-media`, y compris pour le worker `messenger`), rangés en
   `Y/m/d/<id>-snapshot.jpg`, `-clip.mp4` (transitoire) et `-clip.webm`. Les chemins stockés sont
   relatifs au volume, donc un volume déplacé ou restauré ne demande aucune mise à jour de la base.
-- Conversion : WebM VP9 360p, `-crf 40`, 12 fps, sans audio — un clip de 10 s tombe autour de
+- Conversion : WebM VP9 360p, `-crf 40`, sans audio — un clip de 10 s tombe autour de
   100–300 Ko au lieu de ~1,2 Mo. Le MP4 n'est pas conservé : l'original reste sur l'appareil.
-  `ffmpeg` est installé dans l'image PHP ; `CAMERA_FFMPEG_BINARY` permet de pointer un autre binaire.
+  `ffmpeg` est installé dans l'image PHP ; `CAMERA_FFMPEG_BINARY` et `CAMERA_FFPROBE_BINARY`
+  permettent de pointer d'autres binaires.
+- La timeline du WebM est reconstruite, jamais reprise du MP4 : les clips des nœuds annoncent une
+  durée de quelques millisecondes (et un `elst` qui masque presque toutes les images), ce qui donnait
+  un WebM de 0,2 s illisible et non recherchable dans le navigateur. La conversion ignore donc
+  l'edit list (`-ignore_editlist 1`), compte les images avec `ffprobe` et réimpose un rythme constant
+  (`setpts=N/(fps*TB)`, `-r fps`, `-fps_mode cfr`), `fps` étant `images / durée annoncée` borné à
+  5–30 i/s. Le rythme réel de lecture est ainsi conservé.
 - Rétention : `CAMERA_EVENT_RETENTION_DAYS` (30 jours par défaut) et `CAMERA_EVENT_MAX_PER_CAMERA`
   (200 incidents par caméra, les plus anciens partent d'abord). La purge se déclenche
   opportunistement à l'arrivée d'un événement, au plus une fois par heure ; un échec de purge est
