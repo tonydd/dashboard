@@ -41,7 +41,8 @@ Idées proposées le 2026-11-26 (session caméra / revamp-front). Ordre non enga
   `ChatHomeToolsService`) qui consulte les données réelles de la maison
   (météo, pièces, chauffe-eau, solaire + prévision, carburant, eau, air,
   trains, poubelles, rappels) et peut créer des règles de notification
-  push. Voir `docs/ARCHITECTURE.md`.
+  push. Voir `architecture/minichat-conception.md` (dossier transverse, chargé
+  avec `vibe --add-dir ~/Workspace/architecture`).
 - **Prévision solaire** (forecast.solar) — implémentée : `SolarForecastService`
   (scheduler, cron 25 * * * *), widget tablette, `GET /api/solar/forecast`,
   outil du chat ; kWp estimé depuis la production max Tuya.

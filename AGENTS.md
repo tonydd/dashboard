@@ -6,7 +6,7 @@ Notes for coding agents working in this repository.
 
 SSH depuis le poste de dev fonctionne sans interaction (clé `~/.ssh/id_ed25519`)
 vers les deux serveurs du projet ; rôles détaillés dans
-`docs/ARCHITECTURE.md`.
+`docs/ARCHITECTURE.md` et le dossier transverse `architecture/`.
 
 **État et évolution** : `217.154.14.130` est le serveur public définitif
 (IP fixe, héberge le web Symfony) — il ne bougera pas. `192.168.1.59` est le
@@ -30,7 +30,9 @@ services (Nextcloud, document server) ont basculé sur `.59`.
   (document server Euro-Office :8082, fork d'ONLYOFFICE, connecteur NC
   `eurooffice`, plugin IA en sidebar monté depuis `~/docker/eurooffice/
   sdkjs-plugins/`, panneau d'admin `/admin` sur :8082), l'immager et la
-  stack LLM du Minichat (middleware :8090 + SearXNG).
+  stack LLM du Minichat (middleware :8090 + SearXNG). Ajout :
+  `doc-classifier` (`~/docker/doc-classifier`, classifieur documentaire
+  nocturne — source dans `~/Nextcloud/Logiciels/doc-classifier`).
 - Passerelle Wiser : `192.168.1.24`.
 - **Mots de passe sudo** : disponibles dans `~/.vibe/.env` (variables
   `SERVER_HOME_PWD` pour `.59`, `SERVER_PUBLIC_PWD_QUOTED` pour le serveur
@@ -46,6 +48,18 @@ services (Nextcloud, document server) ont basculé sur `.59`.
   `KeyValueRepository` (`getValue`, `getUpdatedAt`, `setValue`). The
   `updated_at` column is maintained automatically by `setValue`. Do not
   create one-off tables for such state.
+
+## Documentation
+
+- `docs/` = documentation propre à ce dépôt : procédures (installation
+  locale, déploiement production, tests, mise en service caméra) et contrats
+  d'API (`API_BACKEND.md`, `CAMERA_WEBSERVICE.md`), qui évoluent avec le code.
+- Conception transverse (environnements et flux, topologie des serveurs,
+  conception du chat IA, collecteurs domotiques) : dossier `architecture/`
+  **hors dépôt**, à charger dans la session avec
+  `vibe --add-dir ~/Workspace/architecture` (répertoire de travail
+  supplémentaire ajouté au contexte, approuvé d'office, option répétable).
+  Sommaire : `index.md`. Le mettre à jour là-bas, pas dans `docs/`.
 
 ## Environment
 

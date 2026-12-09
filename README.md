@@ -52,6 +52,8 @@ Avant le premier démarrage, créer `symfony/.env.local` avec l’URL MySQL Dock
 
 - [Installation locale, Docker et base de données](docs/LOCAL_SETUP.md)
 - [Déploiement Docker en production](docs/PRODUCTION_DEPLOYMENT.md)
+- Architecture transverse (hors dépôt) : dossier `architecture/`, chargé avec
+  `vibe --add-dir ~/Workspace/architecture`
 
 ## Commandes utiles
 

@@ -28,7 +28,7 @@ final readonly class ChatHomeToolsService
 {
     /**
      * Sites du métamoteur shopping du middleware (service Node + Chromium
-     * headless du serveur home, cf. docs/ARCHITECTURE.md) : prix structurés.
+     * headless du serveur home, cf. architecture/serveur-home-59.md) : prix structurés.
      */
     private const SHOPPING_METASEARCH_SITES = ['amazon.fr', 'cdiscount.com'];
 
@@ -700,7 +700,7 @@ final readonly class ChatHomeToolsService
 
     /**
      * Recherche de produits : combine trois couches du serveur home (cf.
-     * docs/ARCHITECTURE.md § pipeline shopping) — métamoteur Node/Chromium
+     * architecture/minichat-conception.md § pipeline shopping) — métamoteur Node/Chromium
      * (prix structurés), catégorie SearXNG « shopping » (AliExpress, Geizhals)
      * et restriction `site:` sur moteurs généraux (Fnac, Darty). Chaque couche
      * est best effort : une couche indisponible est listée dans "siteErrors"
