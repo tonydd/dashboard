@@ -1,2 +1,0 @@
-FROM caddy:2-alpine
-COPY Docker/frontend/Caddyfile /etc/caddy/Caddyfile

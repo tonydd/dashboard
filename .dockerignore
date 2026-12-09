@@ -10,6 +10,3 @@ symfony/var/log
 symfony/var/backgrounds
 .env*
 **/.env*
-!Docker/frontend/build-env/
-!Docker/frontend/build-env/.env
-!Docker/frontend/build-env/.env.production

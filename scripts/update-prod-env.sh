@@ -108,4 +108,4 @@ mv -fT -- "$staged_archive" "$archive"
 
 echo "Variable ${name} mise à jour dans ${#matched_env_files[@]} fichier(s) .env*."
 echo "Sauvegarde chiffrée: ${backup_archive}"
-echo "Relancez scripts/deploy-prod.sh pour reconstruire et déployer le frontend."
+echo "Relancez scripts/deploy-prod.sh pour reconstruire et déployer les services."

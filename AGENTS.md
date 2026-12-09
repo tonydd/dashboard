@@ -8,14 +8,13 @@ SSH depuis le poste de dev fonctionne sans interaction (clé `~/.ssh/id_ed25519`
 vers les deux serveurs du projet ; rôles détaillés dans
 `docs/ARCHITECTURE.md` et le dossier transverse `architecture/`.
 
-**État et évolution** : `217.154.14.130` est le serveur public définitif
-(IP fixe, héberge le web Symfony) — il ne bougera pas. `192.168.1.59` est le
-serveur local unique : la machine `192.168.1.58` a été retirée et tous ses
-services (Nextcloud, document server) ont basculé sur `.59`.
+**État** : `217.154.14.130` est le serveur public définitif (IP fixe, héberge
+le web Symfony) — il ne bougera pas. `192.168.1.59` est le serveur local
+unique : domotique et collecte, Nextcloud, document server Euro-Office.
 
 - **Serveur public (production)** : `ssh anthony@217.154.14.130`
   (hostname `ubuntu`). Fait tourner le dashboard Symfony en prod
-  (`dashboard-prod`, derrière Apache TLS, backend `127.0.0.1:9100`).
+  (`dashboard-prod`, derrière le proxy Caddy-front, backend `127.0.0.1:9100`).
   Diagnostic sans privilège : `curl http://127.0.0.1:9100/...` une fois
   connecté. Docker et `/home/deploy` exigent un mot de passe sudo — les
   demander à l'utilisateur plutôt qu'essayer de les contourner.

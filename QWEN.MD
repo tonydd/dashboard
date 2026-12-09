@@ -40,5 +40,5 @@ cd symfony && php bin/console debug:router && php bin/console app:chat:summarize
 ```
 
 ## Serveurs
-- **Prod** : `ssh anthony@217.154.14.130` (Symfony derrière Apache TLS, backend `127.0.0.1:9100`, déploiement via `scripts/deploy-prod.sh`, compte `deploy` pour les secrets).
+- **Prod** : `ssh anthony@217.154.14.130` (Symfony derrière le proxy Caddy-front, backend `127.0.0.1:9100`, déploiement via `scripts/deploy-prod.sh`, compte `deploy` pour les secrets).
 - **Home (domotique)** : `ssh anthony@192.168.1.59` (Home Assistant :8123, mosquitto, ha-collector, solar-collector).
