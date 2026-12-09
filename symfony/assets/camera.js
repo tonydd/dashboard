@@ -12,6 +12,12 @@ let announcedIceServers = null;
 const CONNECTION_RETRY_DELAY_MS = 3000;
 const CAMERA_RETRY_DELAY_MS = 5000;
 const HEALTHCHECK_INTERVAL_MS = 5000;
+// Watchdog du lien de signalisation : un socket silencieusement tombé reste
+// OPEN côté navigateur, seul un ping resté sans pong permet de le détecter.
+const HEARTBEAT_INTERVAL_MS = 15000;
+const HEARTBEAT_TIMEOUT_MS = 10000;
+// La tablette mémorise son choix de partage pour survivre à un rechargement.
+const SHARING_STORAGE_KEY = 'camera-sharing-enabled';
 
 const logClientFailure = (action, error) => {
   console.warn(`${action} failed`, error && error.name ? error.name : 'Error');
@@ -108,21 +114,25 @@ function cameraFacingMode() {
 }
 
 // ---------------------------------------------------------------------------
-// Publisher side: the slideshow page and the dedicated camera nodes register
-// on the signaling server as soon as they open and share their camera with
-// viewers that ask to watch it. /tablet no longer publishes anything.
+// Publisher side: the slideshow page, the dedicated camera nodes and the
+// /tablet toggle register on the signaling server as soon as they open and
+// share their camera with viewers that ask to watch it.
 // ---------------------------------------------------------------------------
 
 function initCameraPublisher() {
-  // Headless publisher: the slideshow page registers the camera on its own,
-  // with no preview and no control; leaving it for /tablet stops the share.
+  // Headless publisher: the slideshow page re-registers the camera so the
+  // sharing survives the tablet -> slideshow page switch; going back to
+  // /tablet re-registers under the same name and evicts this session.
   const headless = Boolean(document.querySelector('[data-camera-publish]'));
   // Dedicated camera-node page (/camera-node): old Android phones that exist
   // only to publish their camera, with no user interaction and no preview.
   const node = Boolean(document.querySelector('[data-camera-node]'));
-  if (!headless && !node) return;
+  // /tablet : le partage est décidé par le bouton, dont l'état est mémorisé
+  // dans localStorage pour reprendre le partage après un rechargement.
+  const toggle = document.querySelector('[data-camera-toggle]');
+  if (!headless && !node && !toggle) return;
 
-  const label = document.querySelector('[data-camera-label]');
+  const label = toggle?.querySelector('[data-camera-label]') ?? document.querySelector('[data-camera-label]');
   const wsLabel = document.querySelector('[data-ws-state]');
   // Without a strong reference the browser may garbage-collect the socket and
   // silently drop the signaling connection seconds after registering.
@@ -130,8 +140,13 @@ function initCameraPublisher() {
   let mediaStream = null;
   let socketState = 'off';
   let sessionExpired = false;
+  // Vaut true tant que cette page doit publier sa caméra : pages node et
+  // headless dès l'ouverture, page toggle seulement si le choix mémorisé est ON.
+  let sharingEnabled = node || headless || (toggle && localStorage.getItem(SHARING_STORAGE_KEY) === '1');
   let retryTimer = null;
   let cameraRetryTimer = null;
+  let heartbeatTimer = null;
+  let heartbeatTimeoutTimer = null;
   // viewerId -> RTCPeerConnection, or null while waiting for the camera to be ON.
   const viewers = new Map();
 
@@ -145,10 +160,33 @@ function initCameraPublisher() {
     send({ type: 'status', cameraOn: mediaStream !== null });
   };
 
+  const hasLiveVideoTrack = () => Boolean(mediaStream)
+    && mediaStream.getVideoTracks().some((track) => track.readyState === 'live');
+
+  // Un flux mort (pistes terminées pendant une coupure : veille du téléphone,
+  // caméra reprise par le système) ne publie plus rien et produirait une offre
+  // morte aux viewers liés : on le libère avant de ré-acquérir ou de rebrancher.
+  const releaseDeadStream = () => {
+    if (!mediaStream || hasLiveVideoTrack()) return;
+    mediaStream.getTracks().forEach((track) => track.stop());
+    mediaStream = null;
+  };
+
   const setLabelState = (state) => {
     if (label) {
-      label.textContent = state === 'on' ? 'ON' : 'OFF';
+      label.textContent = state === 'on' ? 'ON' : state === 'ko' ? 'KO' : 'OFF';
       if (node) label.dataset.cameraState = state;
+    }
+  };
+
+  // data-camera-state va sur le bouton quand il existe, sinon sur le label des
+  // pages node ; le texte du label suit l'état dans tous les cas.
+  const setToggleState = (state) => {
+    if (toggle) {
+      toggle.dataset.cameraState = state;
+      setLabelState(state);
+    } else if (node) {
+      setLabelState(state);
     }
   };
 
@@ -198,28 +236,53 @@ function initCameraPublisher() {
       case 'registered':
         socketState = 'open';
         setWsState('on', 'connecté');
+        scheduleHeartbeat();
+        // Avant de rebrancher les viewers liés : un flux mort leur donnerait un
+        // pair figé, que leur healthcheck ne rejouerait pas.
+        releaseDeadStream();
         // Re-announce the camera state; the server hands back any viewer
         // still bound to us (signaling server restart or page reload).
-        sendStatus();
         (message.viewers || []).forEach((viewerId) => {
           if (!viewers.has(viewerId)) viewers.set(viewerId, null);
           if (mediaStream) createPeerAndOffer(viewerId);
         });
-        // Camera nodes keep publishing: the phone may have dropped the
-        // camera (sleep, permission prompt) while the socket was down.
-        if (node && !mediaStream) activateSharing();
+        // Après une reconnexion, re-acquérir la caméra si le partage est
+        // toujours voulu mais que le flux a disparu avec l'ancien socket
+        // (tracks terminées) ; sinon se ré-annoncer simplement.
+        if (sharingEnabled && !mediaStream) {
+          activateSharing();
+        } else {
+          // Le flux est toujours vivant : remettre le label ON (posé à OFF par
+          // onclose) avant de se ré-annoncer.
+          if (mediaStream) setToggleState('on');
+          sendStatus();
+        }
+        break;
+      case 'pong':
+        // Sonde répondue : annuler le délai d'expiration, la prochaine sonde
+        // part au prochain battement du cœur.
+        if (heartbeatTimeoutTimer) {
+          clearTimeout(heartbeatTimeoutTimer);
+          heartbeatTimeoutTimer = null;
+          scheduleHeartbeat();
+        }
         break;
       case 'evicted': {
         // Another page registered under the same name; stop sharing and let
         // the new page own the camera without fighting over reconnects.
         sessionExpired = true;
+        // Les sondes du cœur d'un socket mort ne doivent plus tirer.
+        clearHeartbeat();
         if (mediaStream) {
           mediaStream.getTracks().forEach((track) => track.stop());
           mediaStream = null;
         }
         viewers.forEach((_, viewerId) => closePeerFor(viewerId));
         viewers.clear();
-        setLabelState('off');
+        setToggleState('off');
+        // Ne PAS effacer le choix mémorisé : /slideshow publie sous le même nom
+        // client persistant et évince donc la tablette à chaque bascule vers le
+        // diaporama ; effacer ici désactiverait silencieusement la fonctionnalité.
         break;
       }
       case 'viewer-joined':
@@ -255,22 +318,35 @@ function initCameraPublisher() {
     openCameraSocket('publisher', onMessage, { name: cameraClientName() })
       .then((connection) => {
         socket = connection;
+        socket.onopen = () => {
+          socketState = 'open';
+          setWsState('on', 'connecté');
+          scheduleHeartbeat();
+        };
         socket.onclose = () => {
           socketState = 'closed';
+          // Les sondes d'un socket mort ne doivent plus tirer.
+          clearHeartbeat();
           setWsState('off', 'déconnecté');
-          // The server dropped our registration with it; the camera-node page
-          // restarts sharing on its own, the slideshow publisher does not.
-          if (mediaStream) {
+          // The server dropped our registration with it; while sharing stays
+          // enabled, keep the local stream running so a tablet does not
+          // re-prompt (and does not flicker): the 'registered' message
+          // re-acquires the camera if the tracks died. Otherwise release it.
+          if (mediaStream && !sharingEnabled) {
             mediaStream.getTracks().forEach((track) => track.stop());
             mediaStream = null;
-            setLabelState('off');
           }
+          setToggleState('off');
           viewers.clear();
           scheduleReconnect();
+          // Un getUserMedia en échec doit être retenté sur les pages collantes
+          // (node, headless, toggle partagé) aussi, pas seulement sur node.
+          scheduleCameraRetry();
         };
       })
       .catch((error) => {
         socketState = 'closed';
+        clearHeartbeat();
         setWsState('off', 'déconnecté');
         logClientFailure('Camera publisher connect', error);
         if (error instanceof Error && error.message.includes('Session expirée')) {
@@ -280,6 +356,7 @@ function initCameraPublisher() {
           return;
         }
         scheduleReconnect();
+        scheduleCameraRetry();
       });
   };
 
@@ -291,17 +368,53 @@ function initCameraPublisher() {
     }, CONNECTION_RETRY_DELAY_MS);
   };
 
-  // Camera nodes retry activation on their own: a freshly reset phone or a
-  // still-pending permission prompt must not leave the camera down forever.
+  // Pages « collantes » (node, headless, toggle partagé) : un getUserMedia en
+  // échec (téléphone fraîchement réinitialisé, permission en attente) doit être
+  // retenté au lieu de laisser la caméra morte.
   const scheduleCameraRetry = () => {
-    if (!node || cameraRetryTimer || sessionExpired) return;
+    if (!sharingEnabled || cameraRetryTimer || sessionExpired) return;
     cameraRetryTimer = setTimeout(() => {
       cameraRetryTimer = null;
       activateSharing();
     }, CAMERA_RETRY_DELAY_MS);
   };
 
+  // Watchdog : toutes les 15 s envoyer un ping ; sans pong dans les 10 s, le
+  // lien est considéré mort (readyState reste OPEN sur un lien silencieusement
+  // tombé) et on ferme le socket pour déclencher le chemin de reconnexion
+  // existant (onclose -> scheduleReconnect). Les sondes se chevauchent sont
+  // évitées en ré-armant le battement après chaque pong, et un pong d'un
+  // ancien socket ne peut pas entretenir un socket mort (comparaison
+  // d'instance).
+  const clearHeartbeat = () => {
+    if (heartbeatTimer) clearTimeout(heartbeatTimer);
+    if (heartbeatTimeoutTimer) clearTimeout(heartbeatTimeoutTimer);
+    heartbeatTimer = null;
+    heartbeatTimeoutTimer = null;
+  };
+
+  const scheduleHeartbeat = () => {
+    const probed = socket;
+    clearHeartbeat();
+    if (!probed) return;
+    heartbeatTimer = setTimeout(() => {
+      heartbeatTimer = null;
+      if (socket !== probed || socketState !== 'open') return;
+      heartbeatTimeoutTimer = setTimeout(() => {
+        heartbeatTimeoutTimer = null;
+        if (socket !== probed || socketState !== 'open') return;
+        socketState = 'closed';
+        clearHeartbeat();
+        socket.close();
+      }, HEARTBEAT_TIMEOUT_MS);
+      send({ type: 'ping' });
+    }, HEARTBEAT_INTERVAL_MS);
+  };
+
   const activateSharing = async () => {
+    // L'appel venant de 'registered' arrive précisément quand les pistes ont pu
+    // mourir pendant la coupure : le early return laisserait la caméra morte.
+    releaseDeadStream();
     if (mediaStream) return;
 
     try {
@@ -311,26 +424,55 @@ function initCameraPublisher() {
       });
     } catch (error) {
       logClientFailure('Camera activation', error);
-      // Only the camera-node page shows a label; it retries on its own.
+      // L'échec d'getUserMedia laisse la caméra KO et retentée plus tard.
       if (label) {
-        label.textContent = 'KO';
-        label.dataset.cameraState = 'ko';
+        setToggleState('ko');
         scheduleCameraRetry();
       }
 
       return;
     }
 
-    setLabelState('on');
+    sharingEnabled = true;
+    setToggleState('on');
+    // Mémorise le choix pour reprendre le partage après un rechargement.
+    if (toggle) localStorage.setItem(SHARING_STORAGE_KEY, '1');
     connect();
     sendStatus();
     // Bound viewers are re-handed to us by the server on the status ON above
     // (viewer-joined); offering to them here too would race the renegotiation.
   };
 
+  // Arrêt volontaire sans fermer le socket de signalisation : le publisher
+  // reste enregistré avec cameraOn:false, les viewers voient la caméra OFF et
+  // peuvent la re-regarder dès le prochain clic.
+  const stopSharing = () => {
+    if (!mediaStream) return;
+    // Sans cette remise à zéro, scheduleCameraRetry garderait le droit de
+    // ré-activer le partage malgré un clic utilisateur sur OFF.
+    sharingEnabled = false;
+    mediaStream.getTracks().forEach((track) => track.stop());
+    mediaStream = null;
+    viewers.forEach((_, viewerId) => closePeerFor(viewerId));
+    viewers.clear();
+    setToggleState('off');
+    sendStatus();
+    if (toggle) localStorage.setItem(SHARING_STORAGE_KEY, '0');
+  };
+
+  toggle?.addEventListener('click', () => {
+    if (mediaStream) {
+      stopSharing();
+
+      return;
+    }
+    activateSharing();
+  });
+
   connect();
-  // Sharing starts on its own when the publisher page loads.
-  activateSharing();
+  // Le partage démarre tout seul sur les pages node et headless ; sur la
+  // tablette, seulement si le choix mémorisé est ON.
+  if (sharingEnabled) activateSharing();
 }
 
 // ---------------------------------------------------------------------------

@@ -85,7 +85,7 @@ Remarques Android :
 | Environnement | URL |
 |---|---|
 | Dev local (Docker, `webcam-ws` publié sur 8081) | `ws://localhost:8081` |
-| Production | `wss://<hôte public>/camera-ws` (Apache proxifie vers `127.0.0.1:9102`) |
+| Production | `wss://<hôte public>/camera-ws` (Caddy-front proxifie vers `webcam-ws:8080`) |
 | Valeur par défaut côté front | `%env(CAMERA_WS_URL)%`, gabarit `ws://{host}:8081` où `{host}` est remplacé par le nom d'hôte courant (`templates/base.html.twig:6`) |
 
 La requête d'ouverture est un `GET` standard (chemin ignoré) :
@@ -162,6 +162,7 @@ perdus, la sélection survit côté client).
 
 | Message | Effet |
 |---|---|
+| `{"type":"ping"}` | garde-fou applicatif : détection d'une WebSocket silencieusement coupée. Le serveur répond `{"type":"pong"}` au même client et ne touche à rien d'autre. |
 | `{"type":"status","cameraOn":true}` | annonce l'état du partage. `true` ⇒ le serveur renvoie `viewer-joined` au publisher pour chaque viewer déjà lié (re-négociation) ; `false` ⇒ les viewers liés reçoivent `publisher-stopped`. Puis diffusion de `cameras`. |
 | `{"type":"stop"}` | équivalent à `{"type":"status","cameraOn":false}` |
 | `{"type":"offer","to":"viewer-3","sdp":"v=0..."}` | offre SDP destinée à un viewer lié. Relayée seulement si ce viewer est lié à ce publisher. |
@@ -173,6 +174,7 @@ Tout autre `type` est ignoré.
 
 | Message | Effet |
 |---|---|
+| `{"type":"ping"}` | garde-fou applicatif : détection d'une WebSocket silencieusement coupée. Le serveur répond `{"type":"pong"}` au même client et ne touche à rien d'autre. |
 | `{"type":"watch","to":"camera-1"}` | demande la liaison à un publisher. Le serveur envoie `viewer-joined` au publisher, `watching` au viewer, et `viewer-left` au publisher précédemment lié. Idempotent : si le viewer regarde déjà cette caméra, rien ne se passe. Identifiant inconnu ⇒ ignoré silencieusement. |
 | `{"type":"cameras"}` | renvoie immédiatement un message `cameras` |
 | `{"type":"answer","sdp":"v=0..."}` | réponse SDP, transmise **au publisher lié** sous la forme `{"type":"answer","viewerId":"viewer-3","sdp":"..."}` |
@@ -184,6 +186,7 @@ Sans liaison active (`watch` non accepté), `answer` et `ice` sont perdus.
 
 | Message | Description |
 |---|---|
+| `{"type":"pong"}` | réponse à un `ping` applicatif du client, envoyée au même client. |
 | `{"type":"registered","id":"camera-1","viewers":["viewer-3"]}` | enregistrement réussi. `viewers` liste les viewers encore liés (utile après un rechargement ou un redémarrage du serveur). |
 | `{"type":"viewer-joined","viewerId":"viewer-3"}` | un viewer demande le flux : émettre une offre vers lui (`offer`). |
 | `{"type":"viewer-left","viewerId":"viewer-3"}` | le viewer a fermé sa connexion ou changé de caméra : libérer le pair associé. |
@@ -197,6 +200,7 @@ Sans liaison active (`watch` non accepté), `answer` et `ice` sont perdus.
 |---|---|
 | `{"type":"cameras","list":[...]}` | annuaire (cf. §3.1) |
 | `{"type":"watching","to":"camera-1"}` | acquittement de la liaison. Tant qu'il n'est pas reçu, le `watch` doit être considéré comme en attente (le front le rejoue au healthcheck ; une fois acquitté, il ne le rejoue plus, pour ne pas casser la négociation en cours). |
+| `{"type":"pong"}` | réponse à un `ping` applicatif du client, envoyée au même client. |
 | `{"type":"offer","sdp":"v=0..."}` | offre SDP du publisher : créer un `RTCPeerConnection`, `setRemoteDescription`, `createAnswer`, envoyer `answer` |
 | `{"type":"ice","candidate":{...}}` | candidat ICE du publisher |
 | `{"type":"publisher-left"}` | le publisher s'est déconnecté : libérer le pair, la caméra réapparaîtra dans `cameras` à son retour |
@@ -261,6 +265,13 @@ App                                 Serveur de signalisation
 - **Redémarrage du serveur** : tous les identifiants changent (`camera-N`,
   `viewer-N` repartent de 1). Un client doit se reconnecter et réémettre
   `status` / `watch` ; ne jamais persister un identifiant de caméra.
+- **Lien WebSocket silencieusement coupé** : les frames de ping du protocole
+  WebSocket sont répondues automatiquement par les bibliothèques usuelles mais
+  restent invisibles depuis JavaScript ; un client peut donc envoyer à tout
+  moment un `ping` **applicatif**, auquel le serveur répond `pong` (rien d'autre :
+  aucun effet sur le rôle ni de diffusion). Traiter l'absence de `pong` comme un
+  lien mort : recommandé, un `ping` toutes les ~15 s avec un délai d'attente de
+  ~10 s, puis reconnexion.
 - **Publisher déconnecté** (fermeture ou inactivité > 120 s) : les viewers liés
   reçoivent `publisher-left`, la caméra sort de `cameras`.
 - **Fermeture** : code `1000` en fonctionnement normal, `4002` en cas d'éviction.

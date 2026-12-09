@@ -149,8 +149,10 @@ test('tablet displays every expected widget and control', async ({ page }) => {
   }
   await expect(page.locator('[data-timer="stove"]')).toBeVisible();
   await expect(page.locator('[data-timer="oven"]')).toBeVisible();
-  // The tablet no longer publishes its camera nor links to /camera and /status.
-  await expect(page.locator('[data-camera-toggle]')).toHaveCount(0);
+  // Le bouton caméra est de retour, mais rien ne doit être branché au chargement
+  // et la navigation d'actions ne revient pas.
+  await expect(page.locator('[data-camera-toggle]')).toBeVisible();
+  await expect(page.locator('[data-camera-label]')).toHaveText('OFF');
   await expect(page.locator('.tablet-nav')).toHaveCount(0);
   await expect(page.locator('[data-clock-time]')).not.toBeEmpty();
 });

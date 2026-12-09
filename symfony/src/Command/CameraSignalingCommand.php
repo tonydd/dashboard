@@ -467,6 +467,15 @@ class CameraSignalingCommand extends Command
         }
 
         $type = (string) ($data['type'] ?? '');
+        // Browsers answer protocol pings automatically but cannot observe them
+        // from JavaScript, so this application-level ping lets either role
+        // detect a silently dropped WebSocket.
+        if ($type === 'ping') {
+            $this->sendJson($client['socket'], ['type' => 'pong']);
+
+            return;
+        }
+
         if ($client['role'] === CameraTokenService::ROLE_PUBLISHER) {
             if ($type === 'stop') {
                 $this->updatePublisherStatus($key, false);

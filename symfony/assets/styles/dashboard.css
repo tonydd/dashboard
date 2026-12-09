@@ -261,6 +261,18 @@ textarea:focus-visible {
   letter-spacing: 0.08em;
 }
 
+/* État du bouton caméra : vert quand la caméra publie, rouge si l'activation
+ * a échoué (micro/caméra refusés). Sélecteurs calés au-dessus de la
+ * spécificité de `.tablet-page .timer` (3 unités contre 2) pour que la
+ * couleur d'état l'emporte sur la bordure du verre foncé. */
+.tablet-page .timer.camera-toggle[data-camera-state='on'] {
+  border-color: var(--state-go);
+}
+
+.tablet-page .timer.camera-toggle[data-camera-state='ko'] {
+  border-color: var(--state-alert);
+}
+
 /* Scoped to .tablet-page: the /status page reuses .status-grid with its own
  * auto-fit columns declared further down this file. */
 .tablet-page .status-grid {

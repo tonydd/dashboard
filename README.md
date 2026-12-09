@@ -30,15 +30,15 @@ docker compose exec php sh -c 'cd /var/www/html && php bin/console app:dashboard
 
 ## Caméra (WebRTC)
 
-Le diaporama et les pages nœud caméra exposent leur caméra WebRTC via un serveur de signalisation WebSocket dédié ; `/tablet` ne publie plus de caméra (plus de bouton `Caméra` ni de lien vers `/camera`).
+Le diaporama, les pages nœud caméra et la tablette exposent leur caméra WebRTC via un serveur de signalisation WebSocket dédié.
 
-1. `/slideshow` demande l'accès caméra (`getUserMedia`, sans audio) au chargement de la page puis ouvre la connexion de signalisation ; `/camera-node` fait de même pour un téléphone Android dédié qui ne sert qu'à publier, sans aperçu ni interaction.
+1. `/slideshow` demande l'accès caméra (`getUserMedia`, sans audio) au chargement de la page puis ouvre la connexion de signalisation ; `/camera-node` fait de même pour un téléphone Android dédié qui ne sert qu'à publier, sans aperçu ni interaction. Sur `/tablet`, rien n'est branché au chargement : le widget `Caméra` démarre le partage au clic et mémorise ce choix dans `localStorage`. Un rechargement relance alors la caméra tout seul, comme sur `/camera-node` ; un heartbeat applicatif (`{"type":"ping"}`, réponse `pong`, 15 s / 10 s d'attente) détecte les coupures silencieuses et la page se reconnecte et ré-acquiert la caméra automatiquement.
 2. La page `/camera`, protégée par le même mot de passe, liste les caméras enregistrées (healthcheck toutes les 5 s ; seules les caméras réellement connectées avec le partage `ON` sont sélectionnables) et affiche le flux de celle qu'on choisit, depuis n'importe quel appareil connecté.
 3. Le serveur de signalisation (`php bin/console app:camera:ws`, service Docker `webcam-ws`) relaie uniquement les offres/réponses SDP et les candidats ICE ; le flux vidéo circule en peer-to-peer, chiffré par WebRTC.
 
 Plusieurs publishers peuvent publier simultanément : chacun porte un nom (persisté, dérivé d'un identifiant aléatoire, ou forcé via `/slideshow?name=Cuisine`) qu'un rechargement de page réutilise pour remplacer sa propre session précédente.
 
-Authentification WebSocket : `/api/camera/token` (session + CSRF, rôle `ROLE_VIEWER`) délivre un jeton HMAC courte durée qui autorise une connexion de signalisation en tant que `publisher` (diaporama ou nœud caméra) ou `viewer` (page caméra). Plusieurs publishers peuvent être connectés en même temps.
+Authentification WebSocket : `/api/camera/token` (session + CSRF, rôle `ROLE_VIEWER`) délivre un jeton HMAC courte durée qui autorise une connexion de signalisation en tant que `publisher` (diaporama, nœud caméra ou tablette) ou `viewer` (page caméra). Plusieurs publishers peuvent être connectés en même temps.
 
 Développement : le service `webcam-ws` écoute sur le port hôte 8081 et l'URL injectée par défaut dans les pages est `ws://{host}:8081` (`{host}` est remplacé par le nom d'hôte courant, ce qui fonctionne aussi depuis un autre appareil du réseau). En production, la route `/camera-ws` est routée par Caddy vers ce service ; le reverse proxy externe doit donc transmettre l'upgrade WebSocket (`Upgrade`/`Connection`) sans tampon de réponse pour ce chemin.
 - Le mot de passe est demandé de façon interactive et son hash est conservé en base ; aucun mot de passe n'est configuré dans le front.
