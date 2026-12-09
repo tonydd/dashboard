@@ -60,6 +60,14 @@ services (Nextcloud, document server) ont basculé sur `.59`.
   `vibe --add-dir ~/Workspace/architecture` (répertoire de travail
   supplémentaire ajouté au contexte, approuvé d'office, option répétable).
   Sommaire : `index.md`. Le mettre à jour là-bas, pas dans `docs/`.
+- Contenu du dossier transverse : `index.md` (sommaire) ;
+  `environnements.md` (les trois environnements et les flux entre eux) ;
+  `serveur-home-59.md` (services Docker du serveur domotique) ;
+  `serveur-public.md` (serveur public, déploiement Symfony) ;
+  `minichat-conception.md` (pipeline du chat IA : modes, SSE, mémoire,
+  moteurs) ; `collecteur-solaire.md` et `collecteur-home-assistant.md`
+  (collecteurs domotiques). Les `AGENTS.md` de `watchdog` et `minichat-cli`
+  y renvoient aussi.
 
 ## Environment
 
