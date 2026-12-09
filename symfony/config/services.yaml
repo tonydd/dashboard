@@ -23,6 +23,14 @@ parameters:
     solarPushToken: '%env(string:default:solarPushTokenDefault:SOLAR_PUSH_TOKEN)%'
     homePushTokenDefault: ''
     homePushToken: '%env(string:default:homePushTokenDefault:HOME_PUSH_TOKEN)%'
+    # TURN (coturn) : URLs séparées par des virgules et secret partagé avec
+    # `--static-auth-secret`. Vides = pas de credentials ICE, STUN seul côté client.
+    cameraTurnUrlsDefault: ''
+    cameraTurnUrls: '%env(default:cameraTurnUrlsDefault:CAMERA_TURN_URLS)%'
+    cameraTurnSecretDefault: ''
+    cameraTurnSecret: '%env(default:cameraTurnSecretDefault:CAMERA_TURN_SECRET)%'
+    cameraTurnTtlDefault: 3600
+    cameraTurnTtl: '%env(int:default:cameraTurnTtlDefault:CAMERA_TURN_TTL)%'
     vapidDefault: ''
     vapidPublicKey: '%env(string:default:vapidDefault:VAPID_PUBLIC_KEY)%'
     vapidPrivateKey: '%env(string:default:vapidDefault:VAPID_PRIVATE_KEY)%'
@@ -173,6 +181,16 @@ services:
     App\Service\ManualPushRateLimiter:
         arguments:
             $redis: '@app.valkey'
+
+    App\Service\CameraEventRateLimiter:
+        arguments:
+            $redis: '@app.valkey'
+
+    App\Service\TurnCredentialService:
+        arguments:
+            $secret: '%cameraTurnSecret%'
+            $urls: '%cameraTurnUrls%'
+            $ttlSeconds: '%cameraTurnTtl%'
 
     App\Service\Chat\ChatEventBus: '@App\Service\Chat\ValkeyChatEventBus'
 

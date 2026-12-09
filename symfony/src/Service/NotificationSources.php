@@ -36,6 +36,7 @@ final readonly class NotificationSources
             'water_quality' => ['label' => 'Score de qualité de l’eau', 'unit' => '/10', 'operators' => $numbers, 'maxAgeSeconds' => 129600, 'maxSampleAgeSeconds' => 366 * 86400],
             'waste' => ['label' => 'Jours avant collecte', 'unit' => 'jours', 'operators' => $numbers, 'maxAgeSeconds' => null, 'parameters' => ['household' => 'Ordures ménagères', 'recycling' => 'Recyclage']],
             'fuel' => ['label' => 'Prix du carburant', 'unit' => '€/L', 'operators' => $numbers, 'maxAgeSeconds' => 10800, 'parameters' => array_combine(array_column(FuelType::cases(), 'name'), array_column(FuelType::cases(), 'name'))],
+            'camera_motion' => ['label' => 'Détection de mouvement', 'type' => 'boolean', 'unit' => null, 'operators' => ['eq'], 'maxAgeSeconds' => 120, 'parameters' => $this->cameraMotionParameters()],
         ];
     }
 
@@ -75,6 +76,24 @@ final readonly class NotificationSources
             $today = new \DateTimeImmutable($now->setTimezone($zone)->format('Y-m-d'), $zone);
             $collection = new \DateTimeImmutable($date, $zone);
             return $this->available((int) $today->diff($collection)->format('%a'), $this->keyValues->getUpdatedAt(KeyValueKey::WasteCollections));
+        }
+
+        if ($source === 'camera_motion') {
+            $snapshot = $this->keyValues->getSnapshot(KeyValueKey::CameraMotion);
+            $data = $snapshot['value'] ?? null;
+            if (!is_array($data) || $parameter === null || !isset($data[$parameter])) {
+                return $this->unavailable('invalid_parameter');
+            }
+            $entry = $data[$parameter];
+            if (!is_string($entry['detectedAt'] ?? null)) {
+                return $this->unavailable('invalid_parameter');
+            }
+            $detectedAt = $this->date($entry['detectedAt']);
+            if ($detectedAt === null || !$this->fresh($detectedAt, $now, 120)) {
+                return $this->unavailable('stale', $detectedAt);
+            }
+            $subject = substr(hash('sha256', $parameter.'|'.$entry['detectedAt']), 0, 24);
+            return $this->available(true, $detectedAt, $subject);
         }
 
         $key = match ($source) {
@@ -127,6 +146,21 @@ final readonly class NotificationSources
             return $this->unavailable('unavailable', $observed, $updated);
         }
         return $this->available($value, $observed, collected: $updated);
+    }
+
+    private function cameraMotionParameters(): array
+    {
+        $snapshot = $this->keyValues->getSnapshot(KeyValueKey::CameraMotion);
+        $data = $snapshot['value'] ?? null;
+        $params = [];
+        if (is_array($data)) {
+            foreach (array_keys($data) as $camera) {
+                if (is_string($camera)) {
+                    $params[$camera] = $camera;
+                }
+            }
+        }
+        return $params;
     }
 
     private function roomTemperature(array $data, ?string $parameter): mixed

@@ -1,0 +1,350 @@
+# Webservice caméra — jeton HTTP et serveur de signalisation WebSocket
+
+Documentation destinée à un client non navigateur (application Android) qui veut
+**publier** la caméra d'un appareil ou **regarder** la caméra d'un autre appareil.
+
+Le service est en deux parties :
+
+| Partie | Rôle | Implémentation |
+|---|---|---|
+| `POST /api/camera/token` | délivre un jeton court (300 s) autorisant une connexion WebSocket | `symfony/src/Controller/CameraController.php:41`, `symfony/src/Service/CameraTokenService.php` |
+| WebSocket `/camera-ws` | relaie uniquement la signalisation SDP/ICE ; **la vidéo ne passe jamais par le serveur** | `symfony/src/Command/CameraSignalingCommand.php` (`app:camera:ws`) |
+
+Le média circule en peer-to-peer (WebRTC), chiffré de bout en bout. Le serveur
+n'est qu'un relais d'offres, de réponses et de candidats ICE, plus un annuaire
+des caméras disponibles.
+
+## 1. Obtenir un jeton de signalisation
+
+### `POST /api/camera/token`
+
+**Auth** : session (`ROLE_VIEWER`, donc n'importe quel compte du dashboard) +
+en-tête `X-CSRF-Token` fourni par `GET /api/session`.
+
+**Paramètres** (corps JSON) :
+
+| Nom | Emplacement | Type | Obligatoire | Description |
+|---|---|---|---|---|
+| `role` | body | `string` | oui | `"publisher"` (appareil qui partage sa caméra) ou `"viewer"` (appareil qui regarde) |
+
+**Réponse `200`** :
+
+```json
+{
+  "token": "eyJyb2xlIjoidmlld2VyIiwiZXhwIjoxNzY1NDI4MTQwfQ==.3f9c1c0b8a5d4f6e9a2b7c1d0e4f8a6b3c5d7e9f1a2b4c6d8e0f2a4b6c8d0e2f",
+  "expiresAt": 1765428140,
+  "iceServers": [
+    {
+      "urls": ["turn:turn.exemple.fr:3478?transport=udp", "turn:turn.exemple.fr:3478?transport=tcp"],
+      "username": "1765428140:viewer",
+      "credential": "0mQ0m8x1yqZ0mK0y1s3T4pQ9kR0="
+    }
+  ]
+}
+```
+
+| Champ | Type | Description |
+|---|---|---|
+| `token` | `string` | `<base64(JSON)>.<HMAC-SHA256 hexadécimal>` ; JSON = `{"role":"...","exp":<unix>}`, signé avec le secret applicatif. À envoyer tel quel dans la query string (voir encodage plus bas). |
+| `expiresAt` | `int` | Expiration du jeton, timestamp Unix **secondes** (TTL 300 s). |
+| `iceServers` | `array`\|absent | Serveurs ICE à passer tels quels à `RTCPeerConnection` (ou `PeerConnection.RTCConfiguration`). Absent tant que `CAMERA_TURN_URLS` / `CAMERA_TURN_SECRET` ne sont pas configurés côté serveur : le client doit alors se rabattre sur ses STUN publics. |
+
+**Erreurs** :
+
+| Code | Condition | Corps |
+|---|---|---|
+| `401` | pas de session | `{"error":"Authentication required."}` |
+| `403` | en-tête `X-CSRF-Token` absent ou invalide | page d'erreur Symfony (403) |
+| `400` | corps vide ou JSON invalide | `{"error":"A JSON object with a role value is required."}` |
+| `422` | `role` absent ou différent de `publisher`/`viewer` | `{"error":"role must be 'publisher' or 'viewer'."}` |
+
+Remarques Android :
+
+- Le jeton n'est **pas** un cookie : la connexion WebSocket est authentifiée par
+  ce jeton uniquement. La session HTTP n'est donc nécessaire qu'au moment de
+  l'émission.
+- La partie base64 est l'encodage standard : elle peut contenir `+`, `/` et `=`.
+  Il faut la passer par un encodage `application/x-www-form-urlencoded` (ou
+  `Uri.encode`) dans la query string, sinon la signature est tronquée et le
+  serveur refuse la connexion.
+- Demander un nouveau jeton à chaque (re)connexion : 300 s de validité seulement.
+- `iceServers` contient au plus une entrée TURN (coturn) et se place **derrière** les STUN du
+  client : le pair-to-pair direct reste prioritaire et TURN ne sert que de secours (relais
+  consommateur de bande passante). Les credentials sont éphémères (`username` =
+  `<expiration unix>:<rôle>`, `credential` = `base64(HMAC-SHA1(secret, username))`) et suivent la
+  TTL `CAMERA_TURN_TTL` (3600 s par défaut) : les régénérer à chaque nouvelle connexion.
+- Le champ est **additif** : les clients web existants lisent uniquement `token` et continuent de
+  fonctionner sans modification.
+
+## 2. Se connecter au serveur de signalisation
+
+| Environnement | URL |
+|---|---|
+| Dev local (Docker, `webcam-ws` publié sur 8081) | `ws://localhost:8081` |
+| Production | `wss://<hôte public>/camera-ws` (Apache proxifie vers `127.0.0.1:9102`) |
+| Valeur par défaut côté front | `%env(CAMERA_WS_URL)%`, gabarit `ws://{host}:8081` où `{host}` est remplacé par le nom d'hôte courant (`templates/base.html.twig:6`) |
+
+La requête d'ouverture est un `GET` standard (chemin ignoré) :
+
+```text
+GET /?token=<jeton urlencodé>&name=Cuisine HTTP/1.1
+Host: <hôte>
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: <clé aléatoire base64 16 octets>
+Sec-WebSocket-Version: 13
+```
+
+Paramètres de query :
+
+| Nom | Rôle | Obligatoire | Description |
+|---|---|---|---|
+| `token` | les deux | oui | Jeton émis au §1. |
+| `name` | `publisher` uniquement | non | Nom d'affichage de la caméra. Espaces de début/fin retirés, caractères de contrôle supprimés, tronqué à 60 caractères. Vide ⇒ l'identifiant `camera-N` sert de nom. |
+
+Réponses de refus (pas d'upgrade, corps vide) :
+
+| Statut | Condition |
+|---|---|
+| `400 Bad Request` | en-têtes `Upgrade: websocket` / `Connection: Upgrade` / `Sec-WebSocket-Key` manquants ou incorrects |
+| `403 Forbidden` | jeton absent, signature invalide ou expiré |
+
+Tous les messages applicatifs sont des **frames texte JSON** (aucun binaire).
+Les frames entrantes doivent être masquées (RFC 6455 §5.1), sinon le serveur
+ferme la connexion. Les messages fragmentés sont acceptés ; à l'inverse un
+message applicatif ne doit pas dépasser **32 768 octets**, et le total en
+mémoire par connexion **131 072 octets**.
+
+Le serveur envoie un frame **ping** toutes les 30 s et ferme toute connexion
+muette depuis **120 s**. Les bibliothèques WebSocket usuelles répondent au ping
+automatiquement ; sinon, rester sous 120 s d'inactivité.
+
+## 3. Protocole de signalisation
+
+Les deux rôles partagent la connexion, mais les messages et la circulation
+diffèrent.
+
+### 3.1 Annuaire des caméras (message `cameras`)
+
+```json
+{
+  "type": "cameras",
+  "list": [
+    { "id": "camera-1", "name": "Cuisine", "cameraOn": true },
+    { "id": "camera-4", "name": "Garage", "cameraOn": false }
+  ]
+}
+```
+
+| Champ | Type | Description |
+|---|---|---|
+| `list` | `array` | caméras actuellement **connectées** au serveur (une caméra déconnectée disparaît de la liste) |
+| `list[].id` | `string` | identifiant de session `camera-N`, propre au processus serveur : **non stable** après redémarrage |
+| `list[].name` | `string` | nom d'affichage déclaré par le publisher |
+| `list[].cameraOn` | `bool` | la caméra partage-t-elle réellement un flux à cet instant |
+
+Le serveur envoie `cameras` :
+
+- immédiatement après le handshake d'un `viewer` ;
+- à tous les `viewer` à chaque enregistrement/départ de publisher, et à chaque
+  changement de `cameraOn` ;
+- en réponse à une demande `{"type":"cameras"}` (healthcheck).
+
+Le front web interroge le serveur toutes les **5 s** (`HEALTHCHECK_INTERVAL_MS`),
+ce qui permet de rattraper un redémarrage du serveur (les bindings sont alors
+perdus, la sélection survit côté client).
+
+### 3.2 Messages `publisher → serveur`
+
+| Message | Effet |
+|---|---|
+| `{"type":"status","cameraOn":true}` | annonce l'état du partage. `true` ⇒ le serveur renvoie `viewer-joined` au publisher pour chaque viewer déjà lié (re-négociation) ; `false` ⇒ les viewers liés reçoivent `publisher-stopped`. Puis diffusion de `cameras`. |
+| `{"type":"stop"}` | équivalent à `{"type":"status","cameraOn":false}` |
+| `{"type":"offer","to":"viewer-3","sdp":"v=0..."}` | offre SDP destinée à un viewer lié. Relayée seulement si ce viewer est lié à ce publisher. |
+| `{"type":"ice","to":"viewer-3","candidate":{...}}` | candidat ICE pour un viewer lié. `candidate` est transmis tel quel (côté web : `RTCIceCandidate.toJSON()`). |
+
+Tout autre `type` est ignoré.
+
+### 3.3 Messages `viewer → serveur`
+
+| Message | Effet |
+|---|---|
+| `{"type":"watch","to":"camera-1"}` | demande la liaison à un publisher. Le serveur envoie `viewer-joined` au publisher, `watching` au viewer, et `viewer-left` au publisher précédemment lié. Idempotent : si le viewer regarde déjà cette caméra, rien ne se passe. Identifiant inconnu ⇒ ignoré silencieusement. |
+| `{"type":"cameras"}` | renvoie immédiatement un message `cameras` |
+| `{"type":"answer","sdp":"v=0..."}` | réponse SDP, transmise **au publisher lié** sous la forme `{"type":"answer","viewerId":"viewer-3","sdp":"..."}` |
+| `{"type":"ice","candidate":{...}}` | candidat ICE, transmis au publisher lié sous la forme `{"type":"ice","viewerId":"viewer-3","candidate":{...}}` |
+
+Sans liaison active (`watch` non accepté), `answer` et `ice` sont perdus.
+
+### 3.4 Messages `serveur → publisher`
+
+| Message | Description |
+|---|---|
+| `{"type":"registered","id":"camera-1","viewers":["viewer-3"]}` | enregistrement réussi. `viewers` liste les viewers encore liés (utile après un rechargement ou un redémarrage du serveur). |
+| `{"type":"viewer-joined","viewerId":"viewer-3"}` | un viewer demande le flux : émettre une offre vers lui (`offer`). |
+| `{"type":"viewer-left","viewerId":"viewer-3"}` | le viewer a fermé sa connexion ou changé de caméra : libérer le pair associé. |
+| `{"type":"answer","viewerId":"viewer-3","sdp":"v=0..."}` | réponse SDP du viewer |
+| `{"type":"ice","viewerId":"viewer-3","candidate":{...}}` | candidat ICE du viewer |
+| `{"type":"evicted"}` | une autre connexion a pris le même `name` ; suivie de la fermeture de la connexion avec le code **4002**. Le client ne doit pas se reconnecter sous le même nom. |
+
+### 3.5 Messages `serveur → viewer`
+
+| Message | Description |
+|---|---|
+| `{"type":"cameras","list":[...]}` | annuaire (cf. §3.1) |
+| `{"type":"watching","to":"camera-1"}` | acquittement de la liaison. Tant qu'il n'est pas reçu, le `watch` doit être considéré comme en attente (le front le rejoue au healthcheck ; une fois acquitté, il ne le rejoue plus, pour ne pas casser la négociation en cours). |
+| `{"type":"offer","sdp":"v=0..."}` | offre SDP du publisher : créer un `RTCPeerConnection`, `setRemoteDescription`, `createAnswer`, envoyer `answer` |
+| `{"type":"ice","candidate":{...}}` | candidat ICE du publisher |
+| `{"type":"publisher-left"}` | le publisher s'est déconnecté : libérer le pair, la caméra réapparaîtra dans `cameras` à son retour |
+| `{"type":"publisher-stopped"}` | le publisher a coupé le partage mais reste connecté |
+
+Le type `error` est toléré côté client web mais **n'est jamais émis** par le
+serveur actuel.
+
+## 4. Séquences
+
+### Publication (publisher)
+
+```text
+App                                 Serveur de signalisation
+ │  POST /api/camera/token {role:publisher}      │
+ │─────────────────────────────────────────────▶ │
+ │  {token, expiresAt}                           │
+ │◀───────────────────────────────────────────── │
+ │  WS GET /?token=…&name=Cuisine                │
+ │─────────────────────────────────────────────▶ │
+ │  {"type":"registered","id":"camera-1",…}      │
+ │◀───────────────────────────────────────────── │
+ │  {"type":"status","cameraOn":true}            │
+ │─────────────────────────────────────────────▶ │
+ │  {"type":"viewer-joined","viewerId":"viewer-3"}│
+ │◀───────────────────────────────────────────── │
+ │  {"type":"offer","to":"viewer-3","sdp":…}     │
+ │─────────────────────────────────────────────▶ │
+ │  {"type":"answer","viewerId":"viewer-3",…}    │
+ │◀───────────────────────────────────────────── │
+ │  {"type":"ice", …}  ⇄  bidirectionnel         │
+ │  ══════ flux vidéo WebRTC peer-to-peer ══════ │
+```
+
+### Consultation (viewer)
+
+```text
+App                                 Serveur de signalisation
+ │  POST /api/camera/token {role:viewer}         │
+ │  WS GET /?token=…                             │
+ │  {"type":"cameras","list":[…]}                │
+ │◀───────────────────────────────────────────── │
+ │  {"type":"watch","to":"camera-1"}             │
+ │─────────────────────────────────────────────▶ │
+ │  {"type":"watching","to":"camera-1"}          │
+ │◀───────────────────────────────────────────── │
+ │  {"type":"offer","sdp":…}                     │
+ │◀───────────────────────────────────────────── │
+ │  {"type":"answer","sdp":…}                    │
+ │─────────────────────────────────────────────▶ │
+ │  {"type":"ice", …}  ⇄                          │
+ │  ══════ flux vidéo WebRTC peer-to-peer ══════ │
+ │  toutes les 5 s : {"type":"cameras"}          │
+```
+
+## 5. Cycle de vie et cas limites
+
+- **Rechargement / reconnexion sous le même nom** : un nouveau publisher avec un
+  `name` déjà pris évince l'ancien (`evicted`, fermeture 4002) et les viewers
+  liés sont rebasculés sur la nouvelle session, qui reçoit un `watching` avec le
+  nouvel identifiant.
+- **Redémarrage du serveur** : tous les identifiants changent (`camera-N`,
+  `viewer-N` repartent de 1). Un client doit se reconnecter et réémettre
+  `status` / `watch` ; ne jamais persister un identifiant de caméra.
+- **Publisher déconnecté** (fermeture ou inactivité > 120 s) : les viewers liés
+  reçoivent `publisher-left`, la caméra sort de `cameras`.
+- **Fermeture** : code `1000` en fonctionnement normal, `4002` en cas d'éviction.
+- **Pas de TURN** : le front web n'utilise que deux serveurs STUN publics
+  (`stun.l.google.com:19302`, `stun1.l.google.com:19302`) et `audio: false`,
+  vidéo `1280x720` idéale (`facingMode` `user` par défaut, `environment` pour un
+  nœud caméra). Une app Android doit prévoir la même configuration ICE ; sur un
+  réseau mobile restrictif (NAT symétrique), sans TURN la connexion échouera.
+- **Supervision** : `GET /api/status` expose `cameraWs` =
+  `{"target":"webcam-ws:8080","reachable":true}` (simple test TCP).
+
+## 6. Exemple Kotlin (OkHttp)
+
+```kotlin
+// 1. Jeton (session + CSRF déjà obtenus via OkHttp CookieJar)
+val body = """{"role":"viewer"}""".toRequestBody("application/json".toMediaType())
+val tokenRequest = Request.Builder()
+    .url("$baseUrl/api/camera/token")
+    .header("X-CSRF-Token", csrfToken)
+    .post(body)
+    .build()
+val token = JSONObject(client.newCall(tokenRequest).execute().body!!.string()).getString("token")
+
+// 2. Connexion de signalisation — le jeton doit être urlencoé
+val url = "$wsUrl?token=" + URLEncoder.encode(token, "UTF-8")
+val listener = object : WebSocketListener() {
+    override fun onMessage(ws: WebSocket, text: String) {
+        when (JSONObject(text).getString("type")) {
+            "cameras" -> { /* remplir la liste des caméras */ }
+            "watching" -> { /* liaison acquittée */ }
+            "offer" -> { /* négociation WebRTC, puis ws.send(answer) */ }
+            "ice" -> { /* pc.addIceCandidate(...) */ }
+            "publisher-left", "publisher-stopped" -> { /* libérer le pair */ }
+        }
+    }
+}
+val socket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+
+// healthcheck toutes les 5 s
+socket.send("""{"type":"cameras"}""")
+socket.send("""{"type":"watch","to":"camera-1"}""")
+```
+
+Côté média, deux options :
+
+1. **WebRTC natif** (`io.github.webrtc-sdk:android` / `org.webrtc:google-webrtc`) :
+   `PeerConnectionFactory`, `VideoCapturer` pour le publisher, `SurfaceViewRenderer`
+   pour le viewer. Les SDP et candidats ICE circulent exactement comme ci-dessus.
+2. **WebView** chargeant la page `/camera` ou `/camera-node` du dashboard : plus
+   simple, mais on retombe sur un client web (pas de contrôle natif de la caméra).
+
+## 7. Rapporter un mouvement détecté
+
+`POST /api/camera/events` — utilisé par une application native qui détecte le mouvement dans les
+frames qu'elle capture. Le serveur ne voit jamais la vidéo : il ne reçoit qu'un événement
+`{caméra, horodatage, confiance}`.
+
+**Auth** : session (`ROLE_VIEWER`) + en-tête `X-CSRF-Token` fourni par `GET /api/session`, comme
+`POST /api/camera/token`.
+
+**Corps JSON** (trois clés exactement, toute autre clé est refusée) :
+
+| Nom | Type | Obligatoire | Description |
+|---|---|---|---|
+| `camera` | `string` | oui | Nom publié sur `/camera-ws` (≤ 60 caractères, non vide). **C'est la clé d'identité stable** : jamais un identifiant `camera-N`, qui change à chaque redémarrage du serveur de signalisation. |
+| `detectedAt` | `string` | oui | Horodatage ISO 8601 de la détection (`DATE_ATOM` / `Instant.toString()` côté Kotlin). Refusé s'il dépasse le présent de plus de 300 s. |
+| `confidence` | `float` | oui | Entre `0` et `1` inclus. |
+
+**Réponse** : `204 No Content`, corps vide.
+
+**Erreurs** :
+
+| Code | Condition |
+|---|---|
+| `401` | pas de session, ou `X-CSRF-Token` absent/invalide |
+| `403` | session valide sans `ROLE_VIEWER` |
+| `400` | corps vide ou JSON illisible |
+| `422` | clé inconnue, `camera` vide ou > 60, `detectedAt` invalide ou trop futur, `confidence` hors [0, 1] |
+| `429` | plus de 10 événements en 60 s **pour cette caméra** (fenêtre glissante Valkey, clé `dashboard:camera:events:<sha1(camera)>:rate:v1`) |
+
+L'événement est stocké dans la clé `camera_motion` (map bornée aux 20 caméras les plus récentes) et
+exposé comme source de règle de notification `camera_motion` (voir `docs/API_BACKEND.md`).
+Conséquences pratiques pour le client :
+
+- une caméra n'apparaît dans `parameters` de la source qu'**après son premier événement** ;
+- le balayage des règles tourne chaque minute : compter jusqu'à ~2 min avant le Web Push, la
+  notification locale sur l'appareil caméra restant la seule alerte immédiate ;
+- un `429` est une réponse normale en cas de mouvement continu : ne pas réessayer.
+
+Mise en service (déploiement de l'API, relais TURN, installation et recette de
+l'application Android) : voir [CAMERA_APP_ROLLOUT.md](CAMERA_APP_ROLLOUT.md).

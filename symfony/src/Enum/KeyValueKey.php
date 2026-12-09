@@ -36,4 +36,5 @@ enum KeyValueKey: string
     case ChatStageTimings = 'chat_stage_timings';
     case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
+    case CameraMotion = 'camera_motion';
 }

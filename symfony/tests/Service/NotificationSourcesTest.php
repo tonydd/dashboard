@@ -116,4 +116,82 @@ final class NotificationSourcesTest extends TestCase
             self::assertSame('stale', $sources->read($source, $parameter, $now)['reason'], $source);
         }
     }
+
+    public function testCameraMotionFreshDetectionReturnsTrueWithUniqueSubject(): void
+    {
+        $now = new \DateTimeImmutable('2026-07-10 12:00:00 UTC');
+        $detectedAt = $now->modify('-30 seconds')->format(\DateTimeInterface::ATOM);
+        $data = ['garage' => ['detectedAt' => $detectedAt, 'confidence' => 0.85]];
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getSnapshot')->willReturnCallback(static function (\App\Enum\KeyValueKey $key) use ($data, $now) {
+            return ['value' => $key === \App\Enum\KeyValueKey::CameraMotion ? $data : null, 'updatedAt' => $now];
+        });
+        $sources = new NotificationSources($repository, new LocalTransportService(new MockHttpClient(), $repository), new WasteCollectionService($repository, new NullLogger()));
+
+        $result = $sources->read('camera_motion', 'garage', $now);
+        self::assertTrue($result['value']);
+        self::assertNull($result['reason']);
+        self::assertSame(24, strlen($result['subject']));
+        self::assertStringStartsWith(substr(hash('sha256', 'garage|'.$detectedAt), 0, 24), $result['subject']);
+    }
+
+    public function testCameraMotionStaleReturnsUnavailable(): void
+    {
+        $now = new \DateTimeImmutable('2026-07-10 12:00:00 UTC');
+        $detectedAt = $now->modify('-180 seconds')->format(\DateTimeInterface::ATOM);
+        $data = ['garage' => ['detectedAt' => $detectedAt, 'confidence' => 0.85]];
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getSnapshot')->willReturnCallback(static function (\App\Enum\KeyValueKey $key) use ($data, $now) {
+            return ['value' => $key === \App\Enum\KeyValueKey::CameraMotion ? $data : null, 'updatedAt' => $now];
+        });
+        $sources = new NotificationSources($repository, new LocalTransportService(new MockHttpClient(), $repository), new WasteCollectionService($repository, new NullLogger()));
+
+        $result = $sources->read('camera_motion', 'garage', $now);
+        self::assertNull($result['value']);
+        self::assertSame('stale', $result['reason']);
+    }
+
+    public function testCameraMotionUnknownCameraReturnsInvalidParameter(): void
+    {
+        $now = new \DateTimeImmutable('2026-07-10 12:00:00 UTC');
+        $data = ['garage' => ['detectedAt' => $now->format(\DateTimeInterface::ATOM), 'confidence' => 0.85]];
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getSnapshot')->willReturnCallback(static function (\App\Enum\KeyValueKey $key) use ($data, $now) {
+            return ['value' => $key === \App\Enum\KeyValueKey::CameraMotion ? $data : null, 'updatedAt' => $now];
+        });
+        $sources = new NotificationSources($repository, new LocalTransportService(new MockHttpClient(), $repository), new WasteCollectionService($repository, new NullLogger()));
+
+        $result = $sources->read('camera_motion', 'unknown_camera', $now);
+        self::assertNull($result['value']);
+        self::assertSame('invalid_parameter', $result['reason']);
+    }
+
+    public function testCameraMotionDifferentEventsHaveDifferentSubjects(): void
+    {
+        $now = new \DateTimeImmutable('2026-07-10 12:00:00 UTC');
+        $detectedAt1 = $now->modify('-30 seconds')->format(\DateTimeInterface::ATOM);
+        $detectedAt2 = $now->modify('-10 seconds')->format(\DateTimeInterface::ATOM);
+
+        $sources = new NotificationSources(
+            $this->mockRepoForCameraMotion(['garage' => ['detectedAt' => $detectedAt1, 'confidence' => 0.5]], $now),
+            new LocalTransportService(new MockHttpClient(), $this->createMock(KeyValueRepository::class)),
+            new WasteCollectionService($this->createMock(KeyValueRepository::class), new NullLogger())
+        );
+        $result1 = $sources->read('camera_motion', 'garage', $now);
+
+        $repository2 = $this->mockRepoForCameraMotion(['garage' => ['detectedAt' => $detectedAt2, 'confidence' => 0.7]], $now);
+        $sources2 = new NotificationSources($repository2, new LocalTransportService(new MockHttpClient(), $repository2), new WasteCollectionService($repository2, new NullLogger()));
+        $result2 = $sources2->read('camera_motion', 'garage', $now);
+
+        self::assertNotSame($result1['subject'], $result2['subject']);
+    }
+
+    private function mockRepoForCameraMotion(array $data, \DateTimeImmutable $now): KeyValueRepository
+    {
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getSnapshot')->willReturnCallback(static function (\App\Enum\KeyValueKey $key) use ($data, $now) {
+            return ['value' => $key === \App\Enum\KeyValueKey::CameraMotion ? $data : null, 'updatedAt' => $now];
+        });
+        return $repository;
+    }
 }

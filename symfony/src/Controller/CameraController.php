@@ -3,6 +3,7 @@
 namespace App\Controller;
 
 use App\Service\CameraTokenService;
+use App\Service\TurnCredentialService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -15,6 +16,7 @@ class CameraController extends AbstractController
 {
     public function __construct(
         private readonly CameraTokenService $cameraTokens,
+        private readonly TurnCredentialService $turnCredentials,
     ) {
     }
 
@@ -54,6 +56,14 @@ class CameraController extends AbstractController
             return $this->json(['error' => "role must be 'publisher' or 'viewer'."], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return $this->json($this->cameraTokens->issue($role));
+        $response = $this->cameraTokens->issue($role);
+        // Additive field: web clients keep reading `token` only, native clients
+        // get coturn credentials when the server has them configured.
+        $iceServers = $this->turnCredentials->iceServers($role);
+        if ($iceServers !== []) {
+            $response['iceServers'] = $iceServers;
+        }
+
+        return $this->json($response);
     }
 }

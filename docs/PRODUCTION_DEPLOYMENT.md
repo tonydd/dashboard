@@ -21,6 +21,75 @@ Caddy obtient et renouvelle ses certificats automatiquement ; les domaines doive
 
 Laisser `CAMERA_WS_URL` vide dans le `.env` Symfony : le navigateur déduit automatiquement `wss://…/camera-ws`. Les intégrations utilisent `/api/...`. Sans images `.jpg` locales, `/api/background` répond `404`.
 
+## Relais TURN (caméra)
+
+Le serveur de signalisation ne relaie que du SDP : deux pairs derrière des NAT symétriques ne se
+connectent jamais sans relais. Le relais TURN (coturn) est donc **un projet Compose séparé sur le
+serveur public**, pas un service de `compose.prod.yml` :
+
+- TURN transporte de l'UDP (3478 et la plage de relais 49160-49260) et l'autossh qui publie les
+  services du serveur home ne forwarde que du **TCP** : aucune redirection de port SSH ne peut
+  exposer ces ports. coturn doit tourner sur la machine qui porte l'IP publique.
+- Le garder hors de `compose.prod.yml` évite qu'un redéploiement du dashboard coupe les flux
+  relayés des téléphones caméra.
+
+Fichiers fournis dans le dépôt : `Docker/turn/compose.yml` et `Docker/turn/.env.turn.example`.
+
+```bash
+# sur le serveur public
+mkdir -p ~/turn && cp -r Docker/turn/* ~/turn/
+cd ~/turn && cp .env.turn.example .env.turn && chmod 600 .env.turn
+# renseigner PUBLIC_IP et CAMERA_TURN_SECRET (openssl rand -hex 32)
+docker compose --env-file .env.turn -f compose.yml up -d
+docker compose --env-file .env.turn -f compose.yml logs -f
+```
+
+Ports à ouvrir sur le pare-feu du serveur public (et dans le pare-feu de l'hébergeur, qui accepte les
+**plages** : `49160-49199` compte pour une seule règle, trois règles au total) :
+
+| Port | Protocole | Usage |
+|---|---|---|
+| `3478` | UDP et TCP | écoute TURN (`turn:` et repli TCP pour les réseaux filtrants) |
+| `49160-49199` | UDP | plage de relais : **une** règle pour toute la plage, une session relayée simultanée par port |
+
+Caddy-front ne détient que TCP 80/443 et UDP 443 : aucun conflit, et coturn ne doit surtout pas être
+placé derrière Caddy (ce n'est pas du HTTP).
+
+Aucun nom de domaine n'est nécessaire : `turn:<IP publique>:3478` suffit, les clients ICE n'exigent
+pas de DNS. Un sous-domaine (`turn.<domaine>`, enregistrement A) ne devient utile que pour passer à
+`turns:` sur 5349 avec un certificat dédié, ou pour survivre à un changement d'IP.
+
+Côté Symfony, dans le `.env` chiffré (jamais dans `.env.compose.prod`) :
+
+| Variable | Valeur |
+|---|---|
+| `CAMERA_TURN_URLS` | `turn:<IP publique>:3478?transport=udp,turn:<IP publique>:3478?transport=tcp` |
+| `CAMERA_TURN_SECRET` | **identique** au `CAMERA_TURN_SECRET` de `.env.turn`, sinon toute allocation est refusée |
+| `CAMERA_TURN_TTL` | durée des credentials éphémères en secondes (défaut `3600`) |
+
+Tant que `CAMERA_TURN_URLS` ou `CAMERA_TURN_SECRET` est vide, `POST /api/camera/token` ne renvoie
+pas de champ `iceServers` et les clients (web comme Android) restent en STUN public : le relais peut
+donc être déployé après coup, sans redéploiement des clients.
+
+Vérification, dans cet ordre :
+
+```bash
+# 1. le relais répond et accepte un credential calculé comme Symfony
+turnutils_uclient -v -u "$(date -d '+1 hour' +%s):test" \
+  -w "$(printf '%s' "$(date -d '+1 hour' +%s):test" | openssl dgst -sha1 -hmac "$CAMERA_TURN_SECRET" -binary | base64)" \
+  -p 3478 <IP publique>
+
+# 2. le jeton publié par l'API contient bien les serveurs ICE
+curl -s -X POST https://<domaine>/api/camera/token \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: <csrf>" \
+  -d '{"role":"viewer"}'
+```
+
+Compter ~1,5 à 2 Mbit/s de bande passante par flux **relayé** (le P2P direct reste prioritaire et ne
+consomme rien sur le serveur). Dimensionnement de la plage : un port par session relayée simultanée ;
+40 ports suffisent pour plusieurs téléphones, et l'élargir ne demande qu'une règle de plus côté
+pare-feu et un redémarrage de coturn.
+
 ## Configuration et secrets
 
 Le script de déploiement s'attend à trouver dans l'archive GPG, extraite sous `/dev/shm` :
