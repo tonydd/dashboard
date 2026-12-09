@@ -1,0 +1,149 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Chauffe-eau — Administration{% endblock %}
+
+{% block body %}
+<main class="water-heater-page">
+  <header class="water-heater-header">
+    <h1>Chauffe-eau</h1>
+    <nav>
+      <a href="{{ path('dashboard_admin') }}">← Administration</a>
+      <a href="{{ path('dashboard_status') }}">Statut</a>
+      <a href="{{ path('dashboard_tablet') }}">Tablette</a>
+    </nav>
+  </header>
+
+  {% if message is defined and message %}
+    <p class="admin-flash is-ok">{{ message }}</p>
+  {% endif %}
+  {% if error is defined and error %}
+    <p class="admin-flash is-error">{{ error }}</p>
+  {% endif %}
+
+  <section class="widget water-heater-hero"{% if reading.available %} data-state="{{ reading.absence ? 'off' : (reading.heating ? 'alert' : 'ok') }}"{% endif %}>
+    <h2>État actuel</h2>
+    {% if reading.available %}
+      <div class="water-heater-hero-head">
+        <div class="water-heater-hero-value">
+          <strong>{{ reading.v40Percent is null ? '—' : reading.v40Percent ~ ' %' }}</strong>
+          <span class="status-detail">
+            eau chaude disponible{% if reading.v40Liters is not null %} · {{ reading.v40Liters }} L à 40 °C{% endif %}
+          </span>
+        </div>
+        <p class="water-heater-flags">
+          <span class="admin-badge{{ reading.absence ? ' is-error' : ' is-ok' }}">{{ reading.absence ? 'Mode absence' : 'Mode normal' }}</span>
+          <span class="admin-badge{{ reading.heating ? ' is-busy' : '' }}">{{ reading.heating ? 'En chauffe' : 'Chauffe arrêtée' }}</span>
+        </p>
+      </div>
+      <dl class="thermor-facts">
+        <div>
+          <dt>Température de l’eau</dt>
+          <dd>{{ reading.waterTemperature is null ? '—' : reading.waterTemperature|number_format(1, ',', ' ') ~ ' °C' }}</dd>
+        </div>
+        <div>
+          <dt>Consommation cumulée</dt>
+          <dd>{{ reading.consumptionKwh is null ? '—' : reading.consumptionKwh|number_format(1, ',', ' ') ~ ' kWh' }}</dd>
+        </div>
+        <div>
+          <dt>Heures creuses</dt>
+          <dd>{{ isOffPeak ? 'en cours' : 'hors créneau' }}</dd>
+        </div>
+        <div>
+          <dt>Prochaine levée</dt>
+          <dd>{{ nextHeatingSlot|default('aucune') }}</dd>
+        </div>
+      </dl>
+      {% if reading.readAt is not null %}
+        <p class="status-detail water-heater-read-at">
+          Dernier relevé : {{ reading.readAt|date('d/m/Y H:i') }}
+          {%- if reading.readAgeSeconds is not null %}
+            {%- if reading.readAgeSeconds < 90 %} (il y a {{ reading.readAgeSeconds }} s)
+            {%- elseif reading.readAgeSeconds < 5400 %} (il y a {{ (reading.readAgeSeconds / 60)|round }} min)
+            {%- else %} (il y a {{ (reading.readAgeSeconds / 3600)|round }} h){% endif %}
+          {%- endif %}
+        </p>
+      {% endif %}
+    {% else %}
+      <p class="thermor-hint">Aucun relevé enregistré pour l’instant : la collecte Thermor n’a rien poussé.</p>
+    {% endif %}
+  </section>
+
+  <section class="widget water-heater-actions">
+    <h2>Mode absence</h2>
+    <p class="thermor-hint">
+      Le mode absence coupe la chauffe en dehors des heures creuses. La planification ci-dessous
+      le lève au début de chaque créneau et le rétablit à la fin (vérification chaque minute).
+      {% if nextHeatingSlot|default %}Prochaine levée automatique : {{ nextHeatingSlot }}.{% endif %}
+      Chaque commande consomme un appel Overkiz (≈ 2 appels/min) et peut prendre quelques secondes.
+    </p>
+    <form class="action-bar" method="post" action="{{ path('admin_water_heater_absence') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_water_heater') }}">
+      <input type="hidden" name="enabled" value="{{ reading.absence ? '0' : '1' }}">
+      <label>
+        {% if reading.absence %}
+          Actuellement <strong>activé</strong> : le chauffe-eau ne chauffe plus hors créneaux.
+        {% else %}
+          Actuellement <strong>désactivé</strong> : le chauffe-eau suit de nouveau son programme.
+        {% endif %}
+      </label>
+      <button type="submit">{{ reading.absence ? 'Désactiver le mode absence' : 'Activer le mode absence' }}</button>
+    </form>
+    {% if budget.backoffSeconds is not null and budget.backoffSeconds > 0 %}
+      <p class="thermor-hint is-paused">Cloud Overkiz en pause après un quota : reprise dans {{ budget.backoffSeconds }} s.</p>
+    {% elseif budget.tokens is not null %}
+      <p class="status-detail">Budget d’appels : {{ budget.tokens }} jeton(s) disponible(s).</p>
+    {% endif %}
+  </section>
+
+  <section class="widget water-heater-schedule">
+    <h2>Heures creuses</h2>
+    <p class="thermor-hint">
+      Créneaux de la clé <code>thermor_schedule</code> : ils pilotent le mode absence automatique.
+      Modifiable depuis <a href="{{ path('dashboard_admin') }}">Administration → KeyValue</a>
+    </p>
+    <div class="schedule-days">
+      {% for day in scheduleDays %}
+        <fieldset class="schedule-day">
+          <legend>{{ day.label }}</legend>
+          <div class="schedule-periods">
+            {% for period in day.periods %}
+              <div class="schedule-period">
+                <span>{{ period.start }}</span><span>→</span><span>{{ period.end }}</span>
+              </div>
+            {% else %}
+              <div class="schedule-period is-empty">Aucun créneau</div>
+            {% endfor %}
+          </div>
+        </fieldset>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="widget water-heater-history">
+    <h2>Historique <small class="status-detail">{{ history|length }} dernier(s) relevé(s)</small></h2>
+    {% if history is not empty %}
+      <table class="thermor-table">
+        <thead>
+          <tr>
+            <th>Date</th><th>Eau</th><th>V40</th><th>Cumul</th><th>Chauffe</th><th>Absence</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for stat in history %}
+            <tr>
+              <td>{{ stat.ts is not null ? stat.ts|date('d/m/Y H:i') : '—' }}</td>
+              <td>{{ stat.waterTemperature is not null ? stat.waterTemperature|number_format(1, ',', ' ') ~ ' °C' : '—' }}</td>
+              <td>{{ stat.available40Degrees is not null ? stat.available40Degrees ~ ' L' : '—' }}</td>
+              <td>{{ stat.wh is not null ? (stat.wh / 1000)|number_format(1, ',', ' ') ~ ' kWh' : '—' }}</td>
+              <td>{{ stat.heatingState ? 'oui' : 'non' }}</td>
+              <td>{{ stat.absenceMode ? 'oui' : 'non' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="thermor-hint">Aucun relevé enregistré.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

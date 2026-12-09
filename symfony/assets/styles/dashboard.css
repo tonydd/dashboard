@@ -1573,7 +1573,14 @@ dialog::backdrop {
   font-size: 13px;
 }
 
-/* Écran chauffe-eau admin */
+/* Page admin chauffe-eau (/ornithorynque/chauffe-eau) : état courant,
+ * pilotage du mode absence, heures creuses et historique. */
+
+.water-heater-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
 
 .water-heater-page {
   display: grid;
@@ -1611,6 +1618,53 @@ dialog::backdrop {
   color: var(--text);
 }
 
+.water-heater-hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.water-heater-hero-value {
+  display: grid;
+  gap: 2px;
+}
+
+.water-heater-hero-value strong {
+  font-size: 40px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.water-heater-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+
+.water-heater-hero .thermor-facts {
+  margin-top: 14px;
+}
+
+.water-heater-read-at {
+  margin: 10px 0 0;
+}
+
+.water-heater-history {
+  overflow-x: auto;
+}
+
+.water-heater-history .thermor-table {
+  min-width: 480px;
+}
+
+.water-heater-history .thermor-table th,
+.water-heater-history .thermor-table td {
+  white-space: nowrap;
+}
+
 .thermor-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -1633,6 +1687,10 @@ dialog::backdrop {
   margin: 0 0 12px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.thermor-hint.is-paused {
+  color: var(--state-alert);
 }
 
 .thermor-result {
@@ -1720,6 +1778,16 @@ dialog::backdrop {
   font-weight: 600;
 }
 
+.schedule-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.schedule-days .schedule-day {
+  margin: 0;
+}
+
 .schedule-day {
   display: grid;
   gap: 8px;
@@ -1744,6 +1812,15 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.schedule-period span {
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-period.is-empty {
+  color: var(--muted);
+  font-style: italic;
 }
 
 .schedule-period input[type='time'] {

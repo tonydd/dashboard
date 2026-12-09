@@ -26,6 +26,19 @@ class WaterHeaterStatRepository extends ServiceEntityRepository
         ;
     }
 
+    /**
+     * @return list<WaterHeaterStat> most recent reading first
+     */
+    public function findRecent(int $limit): array
+    {
+        return $this->createQueryBuilder('w')
+            ->orderBy('w.id', 'DESC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult()
+        ;
+    }
+
     public function deleteByIds(array $ids): mixed
     {
         return $this->createQueryBuilder('w')
