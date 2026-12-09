@@ -7,6 +7,9 @@ Services et ports :
 - Le projet externe `caddy-front` publie les ports TCP 80/443 et UDP 443 ; ses volumes persistent les certificats et la configuration.
 - L'ancien service `web` de `compose.prod.yml` est conservé pour le retour arrière. Le script de déploiement de cette version ne le démarre plus ; une ancienne version peut encore le redémarrer.
 - `php` sert Symfony/Apache sur `127.0.0.1:9100` par défaut.
+- `php` sert aussi `/apk/*` en statique depuis le volume nommé `apk_media` (APK du client Android). Le
+  déploiement ne remplit ni ne recrée ce volume : le binaire y est déposé une fois, selon
+  `docs/CAMERA_APP_ROLLOUT.md`.
 - `scheduler` exécute `messenger:consume scheduler_default` et redémarre automatiquement.
 - `messenger` exécute `messenger:consume async` et redémarre automatiquement.
 - `webcam-ws` exécute le serveur de signalisation caméra (`app:camera:ws`) sur `127.0.0.1:9102` par défaut ; il ne dépend pas de MySQL (jetons signés HMAC avec `APP_SECRET`).

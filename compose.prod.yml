@@ -58,6 +58,9 @@ services:
     volumes:
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:/srv/backgrounds:ro
       - camera_media:/srv/camera-media
+      # APK du client Android, déposé hors déploiement : le volume nommé le
+      # conserve d'un redéploiement à l'autre (voir docs/CAMERA_APP_ROLLOUT.md).
+      - apk_media:/srv/apk:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       database:
@@ -159,3 +162,4 @@ volumes:
   database_data:
   valkey_data:
   camera_media:
+  apk_media:

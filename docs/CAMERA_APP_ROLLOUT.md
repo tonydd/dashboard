@@ -193,6 +193,33 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 # ou copier le fichier sur le téléphone (USB, Nextcloud)
 ```
 
+### Téléchargement public
+
+Apache sert aussi l'APK en statique depuis le volume `apk_media` (route `/apk`, sans passage par
+PHP) :
+
+```text
+https://<domaine>/apk/watchdog-debug.apk
+```
+
+Le binaire n'est pas versionné : le volume est le seul exemplaire servi, et `/apk/...` répond `404`
+tant qu'il est vide. Publication depuis le poste de développement :
+
+```bash
+ssh deploy@217.154.14.130 \
+  "docker run --rm -i --entrypoint sh -v dashboard-prod_apk_media:/srv/apk caddy:2-alpine \
+     -c 'cat > /srv/apk/watchdog-debug.apk'" \
+  < app/build/outputs/apk/debug/app-debug.apk
+```
+
+Le volume survit aux redéploiements : une nouvelle publication n'est nécessaire qu'après un
+changement de l'application. Vérifier ensuite la taille annoncée et le type servi :
+
+```bash
+curl -sI https://<domaine>/apk/watchdog-debug.apk | grep -iE 'HTTP/|content-length|content-type'
+# attendu : 200, 61821003, application/vnd.android.package-archive
+```
+
 Le build de release n'est pas signé pour l'instant : c'est un `keystore` à créer plus tard (voir
 § 11). Pour produire à nouveau l'APK :
 
