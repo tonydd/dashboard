@@ -69,8 +69,8 @@ function createPeerConnection() {
 
 /**
  * Display name of this camera client, persisted so a page reload evicts its
- * own previous session instead of piling up duplicate entries. `/tablet?name=
- * Cuisine` renames the device.
+ * own previous session instead of piling up duplicate entries. `/slideshow?
+ * name=Cuisine` renames the device.
  */
 function cameraClientName() {
   const requested = new URLSearchParams(window.location.search).get('name');
@@ -108,22 +108,21 @@ function cameraFacingMode() {
 }
 
 // ---------------------------------------------------------------------------
-// Publisher side: the tablet registers on the signaling server as soon as the
-// page opens and shares its camera with viewers that ask to watch it.
+// Publisher side: the slideshow page and the dedicated camera nodes register
+// on the signaling server as soon as they open and share their camera with
+// viewers that ask to watch it. /tablet no longer publishes anything.
 // ---------------------------------------------------------------------------
 
 function initCameraPublisher() {
-  const toggle = document.querySelector('[data-camera-toggle]');
-  // Headless publisher: the slideshow page re-registers the camera so the
-  // sharing survives the tablet -> slideshow page switch; going back to
-  // /tablet re-registers under the same name and evicts this session.
+  // Headless publisher: the slideshow page registers the camera on its own,
+  // with no preview and no control; leaving it for /tablet stops the share.
   const headless = Boolean(document.querySelector('[data-camera-publish]'));
   // Dedicated camera-node page (/camera-node): old Android phones that exist
   // only to publish their camera, with no user interaction and no preview.
   const node = Boolean(document.querySelector('[data-camera-node]'));
-  if (!toggle && !headless && !node) return;
+  if (!headless && !node) return;
 
-  const label = toggle?.querySelector('[data-camera-label]') ?? document.querySelector('[data-camera-label]') ?? toggle;
+  const label = document.querySelector('[data-camera-label]');
   const wsLabel = document.querySelector('[data-ws-state]');
   // Without a strong reference the browser may garbage-collect the socket and
   // silently drop the signaling connection seconds after registering.
@@ -146,8 +145,7 @@ function initCameraPublisher() {
     send({ type: 'status', cameraOn: mediaStream !== null });
   };
 
-  const setToggleState = (state) => {
-    if (toggle) toggle.dataset.cameraState = state;
+  const setLabelState = (state) => {
     if (label) {
       label.textContent = state === 'on' ? 'ON' : 'OFF';
       if (node) label.dataset.cameraState = state;
@@ -170,15 +168,6 @@ function initCameraPublisher() {
       peer.close();
       viewers.set(viewerId, null);
     }
-  };
-
-  const stopSharing = () => {
-    if (!mediaStream) return;
-    mediaStream.getTracks().forEach((track) => track.stop());
-    mediaStream = null;
-    viewers.forEach((_, viewerId) => closePeerFor(viewerId));
-    setToggleState('off');
-    sendStatus();
   };
 
   const createPeerAndOffer = async (viewerId) => {
@@ -230,7 +219,7 @@ function initCameraPublisher() {
         }
         viewers.forEach((_, viewerId) => closePeerFor(viewerId));
         viewers.clear();
-        setToggleState('off');
+        setLabelState('off');
         break;
       }
       case 'viewer-joined':
@@ -269,11 +258,12 @@ function initCameraPublisher() {
         socket.onclose = () => {
           socketState = 'closed';
           setWsState('off', 'déconnecté');
-          // The server dropped our registration with it; the user re-enables ON if needed.
+          // The server dropped our registration with it; the camera-node page
+          // restarts sharing on its own, the slideshow publisher does not.
           if (mediaStream) {
             mediaStream.getTracks().forEach((track) => track.stop());
             mediaStream = null;
-            setToggleState('off');
+            setLabelState('off');
           }
           viewers.clear();
           scheduleReconnect();
@@ -321,38 +311,25 @@ function initCameraPublisher() {
       });
     } catch (error) {
       logClientFailure('Camera activation', error);
+      // Only the camera-node page shows a label; it retries on its own.
       if (label) {
         label.textContent = 'KO';
-        if (node) {
-          label.dataset.cameraState = 'ko';
-          scheduleCameraRetry();
-        } else {
-          setTimeout(() => setToggleState('off'), 2000);
-        }
+        label.dataset.cameraState = 'ko';
+        scheduleCameraRetry();
       }
 
       return;
     }
 
-    setToggleState('on');
+    setLabelState('on');
     connect();
     sendStatus();
     // Bound viewers are re-handed to us by the server on the status ON above
     // (viewer-joined); offering to them here too would race the renegotiation.
   };
 
-  toggle?.addEventListener('click', async () => {
-    if (toggle.dataset.cameraState === 'on') {
-      stopSharing();
-
-      return;
-    }
-    await activateSharing();
-  });
-
   connect();
-  // Sharing starts on its own when the page loads (tablet or slideshow);
-  // on the tablet the toggle only stops/resumes it.
+  // Sharing starts on its own when the publisher page loads.
   activateSharing();
 }
 

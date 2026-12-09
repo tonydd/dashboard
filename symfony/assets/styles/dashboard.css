@@ -38,9 +38,11 @@
   /* Alias historiques réutilisés par admin.css, chat.css et heating.css */
   --panel: var(--surface);
   --panel-border: var(--border);
-  /* Widgets de la tablette : surface claire translucide au-dessus du fond */
-  --glass-bg: rgb(255 255 255 / 82%);
-  --glass-border: var(--border);
+  /* Widgets de la tablette : verre gris foncé translucide au-dessus du fond */
+  --glass-bg: rgb(30 41 51 / 55%);
+  --glass-border: rgb(255 255 255 / 14%);
+  /* Reflet clair entre les deux passes de l'anneau d'état animé */
+  --state-gap: rgb(27 39 51 / 55%);
 }
 
 * {
@@ -184,19 +186,11 @@ textarea:focus-visible {
   aspect-ratio: 8 / 5;
   padding: 22px;
   overflow: hidden;
-  background-color: var(--bg);
+  /* Fond affiché tel quel hors des widgets ; la teinte sombre sert de repli
+   * quand aucune image n'est configurée. */
+  background-color: #0d141b;
   background-size: cover;
   background-position: center;
-}
-
-/* Voile clair au-dessus de l'image de fond configurée : le texte et les
- * cartes restent lisibles quelle que soit l'image. */
-.tablet-page::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: rgb(238 241 245 / 86%);
 }
 
 .tablet-clock {
@@ -214,47 +208,22 @@ textarea:focus-visible {
   text-decoration: none;
 }
 
+/* Plus de voile sous l'horloge : elle repose directement sur la photo, donc
+ * en clair avec une ombre portée pour rester lisible quelle que soit l'image. */
 .clock-date {
-  color: var(--muted);
+  color: rgb(244 240 233 / 88%);
   font-size: clamp(18px, 2.2vw, 28px);
   letter-spacing: 0.03em;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 70%);
 }
 
 .clock-time {
-  color: var(--accent);
+  color: #f4f0e9;
   font-size: clamp(42px, 5.2vw, 68px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
-}
-
-.tablet-nav {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  gap: 8px;
-}
-
-.tablet-nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow);
-  text-decoration: none;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.tablet-nav a:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  text-shadow: 0 2px 18px rgb(0 0 0 / 70%);
 }
 
 .timers {
@@ -290,10 +259,6 @@ textarea:focus-visible {
   font-size: 15px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-}
-
-.camera-toggle[data-camera-state='on'] {
-  border-color: var(--state-go);
 }
 
 /* Scoped to .tablet-page: the /status page reuses .status-grid with its own
@@ -384,22 +349,33 @@ textarea:focus-visible {
   box-shadow: var(--shadow);
 }
 
-/* Sur la tablette, les widgets restent translucides au-dessus du voile clair
- * pour laisser filtrer la photo de fond. */
+/* Sur la tablette, widgets et minuteries sont un verre gris foncé translucide
+ * posé directement sur la photo de fond : la palette locale passe en clair
+ * pour rester lisible, sans toucher aux mêmes composants sur /status et les
+ * écrans d'administration. */
 .tablet-page .widget,
 .tablet-page .timer {
+  --text: #f4f0e9;
+  --muted: #c8d3dd;
+  --accent: #f2b36f;
+  --accent-cool: #93d6c6;
+  --border: rgb(255 255 255 / 16%);
+  --state-alert: #ff6b6b;
+  --state-gap: rgb(244 240 233 / 55%);
   background: var(--glass-bg);
   border-color: var(--glass-border);
+  color: var(--text);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
 }
 
-/* Navigateurs sans backdrop-filter : surface bien opaque pour que la photo
- * de fond ne nuise jamais à la lisibilité du texte. */
+/* Navigateurs sans backdrop-filter : verre nettement plus opaque pour que la
+ * photo de fond ne nuise jamais à la lisibilité du texte. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .tablet-page .widget,
   .tablet-page .timer {
-    background: rgb(255 255 255 / 94%);
+    background: rgb(30 41 51 / 92%);
   }
 }
 
@@ -459,10 +435,10 @@ textarea:focus-visible {
     background: conic-gradient(
       from var(--state-angle),
       var(--state-border) 0deg,
-      rgb(27 39 51 / 55%) 12deg,
+      var(--state-gap) 12deg,
       var(--state-border) 25deg,
       var(--state-border) 180deg,
-      rgb(27 39 51 / 55%) 192deg,
+      var(--state-gap) 192deg,
       var(--state-border) 205deg
     );
     -webkit-mask:
@@ -688,7 +664,9 @@ textarea:focus-visible {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgb(27 39 51 / 20%);
+  /* Pastille inactive du carrousel d'actus, qui n'existe que sur la tablette :
+   * claire pour rester visible sur le verre foncé. */
+  background: rgb(255 255 255 / 28%);
   cursor: pointer;
 }
 
@@ -1887,11 +1865,6 @@ form[data-thermor-schedule] > button[type='submit']:disabled {
   .tablet-clock {
     flex-direction: column;
     gap: 10px;
-  }
-
-  .tablet-nav {
-    position: static;
-    transform: none;
   }
 
   .tablet-page .status-grid {

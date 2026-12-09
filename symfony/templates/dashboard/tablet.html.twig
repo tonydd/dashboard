@@ -11,10 +11,6 @@
       <div class="clock-date" data-clock-date></div>
       <div class="clock-time" data-clock-time></div>
     </a>
-    <nav class="tablet-nav" aria-label="Actions rapides">
-      <a href="{{ path('dashboard_camera') }}">Caméra</a>
-      <a href="{{ path('dashboard_status') }}">Statut</a>
-    </nav>
   </header>
 
   <section class="timers" aria-label="Minuteries">
@@ -24,10 +20,6 @@
         <strong data-timer-value="00:00:00">00:00:00</strong>
       </button>
     {% endfor %}
-    <button class="timer camera-toggle" type="button" data-camera-toggle data-camera-state="off">
-      <span class="timer-name">Caméra</span>
-      <strong data-camera-label>OFF</strong>
-    </button>
   </section>
 
   <section class="status-grid" aria-label="Statuts">
