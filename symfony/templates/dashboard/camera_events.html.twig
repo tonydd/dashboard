@@ -1,0 +1,60 @@
+{% extends 'base.html.twig' %}
+{% block title %}Événements caméra{% endblock %}
+{% block body %}
+<main class="camera-events">
+  <header class="camera-header">
+    <a href="{{ path('dashboard_camera') }}" class="camera-return">Caméras</a>
+    <span>
+      {% if camera != '' %}Événements — {{ camera }}{% else %}Derniers mouvements, toutes caméras{% endif %}
+    </span>
+  </header>
+
+  {% if events is empty %}
+    <p class="camera-events-empty">Aucun mouvement enregistré pour l'instant.</p>
+  {% else %}
+    <ul class="camera-event-list">
+      {% for event in events %}
+        <li class="camera-event">
+          <div class="camera-event-head">
+            <strong>
+              <a href="{{ path('dashboard_camera_events', {camera: event.camera}) }}">{{ event.camera }}</a>
+            </strong>
+            <time datetime="{{ event.detectedAt|date('c') }}">{{ event.detectedAt|date('d/m/Y H:i:s') }}</time>
+            <span class="camera-event-confidence">{{ (event.confidence * 100)|round }} %</span>
+          </div>
+          {% if event.snapshotPath %}
+            <a href="{{ path('api_camera_event_snapshot', {id: event.id}) }}" target="_blank" rel="noopener">
+              <img class="camera-event-snapshot"
+                   src="{{ path('api_camera_event_snapshot', {id: event.id}) }}"
+                   alt="Cliché du mouvement du {{ event.detectedAt|date('d/m/Y H:i:s') }}"
+                   loading="lazy">
+            </a>
+          {% endif %}
+          {% if event.clipPath %}
+            <video class="camera-event-clip" controls preload="none" playsinline
+                   src="{{ path('api_camera_event_clip_file', {id: event.id}) }}"></video>
+            <span class="camera-event-meta">
+              {%- if event.clipDurationMs %}{{ (event.clipDurationMs / 1000)|round(1) }} s — {% endif -%}
+              {{ (event.clipBytes / 1024)|round }} Ko
+            </span>
+          {% else %}
+            <span class="camera-event-meta">Clip absent (envoi interrompu)</span>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</main>
+
+<style>
+  .camera-events { padding: 1rem; max-width: 960px; margin: 0 auto; }
+  .camera-events-empty { opacity: .7; }
+  .camera-event-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
+  .camera-event { border: 1px solid rgba(127, 127, 127, .35); border-radius: 12px; padding: .75rem; }
+  .camera-event-head { display: flex; gap: .75rem; align-items: baseline; flex-wrap: wrap; margin-bottom: .5rem; }
+  .camera-event-confidence { margin-left: auto; opacity: .7; font-variant-numeric: tabular-nums; }
+  .camera-event-snapshot { max-width: 100%; border-radius: 8px; display: block; }
+  .camera-event-clip { width: 100%; max-width: 640px; border-radius: 8px; margin-top: .5rem; background: #000; }
+  .camera-event-meta { display: block; font-size: .8rem; opacity: .7; margin-top: .25rem; }
+</style>
+{% endblock %}

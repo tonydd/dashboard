@@ -53,8 +53,11 @@ services:
       VALKEY_URL: redis://valkey:6379
       MESSENGER_TRANSPORT_DSN: redis://valkey:6379/messages
       BACKGROUND_PATH: /srv/backgrounds
+      # Clichés et clips des événements de mouvement (volume nommé, écrit par Apache).
+      CAMERA_MEDIA_PATH: /srv/camera-media
     volumes:
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:/srv/backgrounds:ro
+      - camera_media:/srv/camera-media
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       database:
@@ -151,3 +154,4 @@ services:
 volumes:
   database_data:
   valkey_data:
+  camera_media:

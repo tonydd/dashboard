@@ -4,6 +4,7 @@ namespace App\Tests\Controller;
 
 use App\Entity\DashboardUser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 final class CameraEventControllerTest extends WebTestCase
 {
@@ -179,6 +180,170 @@ final class CameraEventControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(429);
     }
 
+    public function testSnapshotEventReturnsCreatedWithId(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-snapshot-test'));
+        $csrf = $this->csrfToken($client);
+        $camera = $this->uniqueCamera();
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($camera, ['snapshot' => base64_encode($this->jpeg())]),
+        );
+
+        self::assertResponseStatusCodeSame(201);
+        $body = json_decode($client->getResponse()->getContent(), true);
+        self::assertIsInt($body['id']);
+        self::assertTrue($body['snapshot']);
+
+        $client->request('GET', '/api/camera/events/'.$body['id'].'/snapshot.jpg');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame('image/jpeg', $client->getResponse()->headers->get('Content-Type'));
+        self::assertSame($this->jpeg(), $this->bodyOf($client));
+    }
+
+    public function testSnapshotThatIsNotAJpegReturns422(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-badsnap-test'));
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $this->csrfToken($client)],
+            content: $this->payload($this->uniqueCamera(), ['snapshot' => base64_encode('not a jpeg')]),
+        );
+
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testClipUploadStoresTheClipAndServesIt(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-clip-test'));
+        $csrf = $this->csrfToken($client);
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($this->uniqueCamera(), ['snapshot' => base64_encode($this->jpeg())]),
+        );
+        $id = json_decode($client->getResponse()->getContent(), true)['id'];
+
+        $client->request(
+            'PUT',
+            '/api/camera/events/'.$id.'/clip',
+            server: [
+                'CONTENT_TYPE' => 'video/mp4',
+                'HTTP_X_CSRF_TOKEN' => $csrf,
+                'HTTP_X_CLIP_DURATION_MS' => '10500',
+            ],
+            content: $this->mp4(),
+        );
+
+        self::assertResponseStatusCodeSame(204);
+        $event = static::getContainer()->get('doctrine')->getRepository(\App\Entity\CameraEvent::class)->find($id);
+        self::assertSame(10_500, $event->getClipDurationMs());
+        self::assertSame(strlen($this->mp4()), $event->getClipBytes());
+
+        $client->request('GET', '/api/camera/events/'.$id.'/clip.mp4');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame('video/mp4', $client->getResponse()->headers->get('Content-Type'));
+        self::assertSame($this->mp4(), $this->bodyOf($client));
+    }
+
+    public function testClipThatIsNotAnMp4Returns415(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-badclip-test'));
+        $csrf = $this->csrfToken($client);
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($this->uniqueCamera(), ['snapshot' => base64_encode($this->jpeg())]),
+        );
+        $id = json_decode($client->getResponse()->getContent(), true)['id'];
+
+        $client->request(
+            'PUT',
+            '/api/camera/events/'.$id.'/clip',
+            server: ['CONTENT_TYPE' => 'video/mp4', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: 'definitely not an mp4',
+        );
+
+        self::assertResponseStatusCodeSame(415);
+    }
+
+    public function testClipOfAnUnknownEventReturns404(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-missing-test'));
+
+        $client->request(
+            'PUT',
+            '/api/camera/events/999999/clip',
+            server: ['CONTENT_TYPE' => 'video/mp4', 'HTTP_X_CSRF_TOKEN' => $this->csrfToken($client)],
+            content: $this->mp4(),
+        );
+
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testEventsPageRequiresLogin(): void
+    {
+        $client = static::createClient();
+        $client->request('GET', '/camera/events');
+
+        self::assertResponseStatusCodeSame(200);
+        self::assertStringContainsString('Mot de passe', $client->getResponse()->getContent());
+    }
+
+    public function testEventsPageListsTheLatestEvent(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-page-test'));
+        $csrf = $this->csrfToken($client);
+        $camera = $this->uniqueCamera();
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($camera, ['snapshot' => base64_encode($this->jpeg())]),
+        );
+
+        $client->request('GET', '/camera/events');
+        self::assertResponseStatusCodeSame(200);
+        self::assertStringContainsString($camera, $client->getResponse()->getContent());
+    }
+
+    /** BinaryFileResponse streams from disk: getContent() is empty by design. */
+    private function bodyOf($client): string
+    {
+        $response = $client->getResponse();
+        self::assertInstanceOf(BinaryFileResponse::class, $response);
+
+        return (string) file_get_contents($response->getFile()->getPathname());
+    }
+
+    private function jpeg(): string
+    {
+        // Smallest thing that starts and ends like a JPEG: only the magic bytes
+        // are validated, the image itself is never decoded server-side.
+        return "\xFF\xD8\xFF\xE0".str_repeat("\x00", 32)."\xFF\xD9";
+    }
+
+    private function mp4(): string
+    {
+        return "\x00\x00\x00\x18ftypmp42".str_repeat("\x00", 64);
+    }
+
     private function csrfToken($client): string
     {
         $client->request('GET', '/api/session');
@@ -186,13 +351,13 @@ final class CameraEventControllerTest extends WebTestCase
         return json_decode($client->getResponse()->getContent(), true)['csrfToken'];
     }
 
-    private function payload(string $camera): string
+    private function payload(string $camera, array $extra = []): string
     {
         return json_encode([
             'camera' => $camera,
             'detectedAt' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
             'confidence' => 0.5,
-        ]);
+        ] + $extra);
     }
 
     private function uniqueCamera(): string

@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Controller;
+
+use App\Repository\CameraEventRepository;
+use App\Service\CameraMediaStorage;
+use App\Service\MediaTooLargeException;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
+
+/**
+ * Media of a camera event: the MP4 clip is uploaded by the node right after the
+ * event is created, then read back by the web pages (and the app) as files.
+ */
+class CameraEventMediaController extends AbstractController
+{
+    /** 60 s at the app default bitrate is ~7.5 MB; this cap leaves room. */
+    private const MAX_CLIP_BYTES = 32 * 1024 * 1024;
+
+    public function __construct(
+        private readonly CameraEventRepository $events,
+        private readonly CameraMediaStorage $storage,
+        private readonly EntityManagerInterface $entityManager,
+    ) {
+    }
+
+    #[Route('/api/camera/events/{id}/clip', name: 'api_camera_event_clip', methods: ['PUT'], requirements: ['id' => '\d+'])]
+    #[IsGranted('ROLE_VIEWER')]
+    #[IsCsrfTokenValid('api', tokenKey: 'X-CSRF-Token', tokenSource: IsCsrfTokenValid::SOURCE_HEADER)]
+    public function uploadClip(int $id, Request $request): Response
+    {
+        $event = $this->events->find($id);
+        if ($event === null) {
+            return new Response('', Response::HTTP_NOT_FOUND);
+        }
+
+        $stream = $request->getContent(true);
+        if (!is_resource($stream)) {
+            return new Response('Un corps de requête est requis.', Response::HTTP_BAD_REQUEST);
+        }
+
+        try {
+            $stored = $this->storage->storeClip($event, $stream, self::MAX_CLIP_BYTES);
+        } catch (MediaTooLargeException $exception) {
+            return new Response($exception->getMessage(), Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
+        } catch (\RuntimeException) {
+            return new Response('Enregistrement du clip impossible.', Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+
+        $absolute = $this->storage->absolutePath($stored['path']);
+        $head = $absolute !== null ? (string) @file_get_contents($absolute, false, null, 0, 12) : '';
+        if (substr($head, 4, 4) !== 'ftyp') {
+            $this->storage->delete($stored['path']);
+
+            return new Response('Le corps doit être un fichier MP4.', Response::HTTP_UNSUPPORTED_MEDIA_TYPE);
+        }
+
+        $event->setClipPath($stored['path'])
+            ->setClipBytes($stored['bytes'])
+            ->setClipDurationMs($this->durationFromHeader($request));
+        $this->entityManager->flush();
+
+        return new Response('', Response::HTTP_NO_CONTENT);
+    }
+
+    #[Route('/api/camera/events/{id}/snapshot.jpg', name: 'api_camera_event_snapshot', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[IsGranted('ROLE_VIEWER')]
+    public function snapshot(int $id): Response
+    {
+        return $this->media($this->findEvent($id)->getSnapshotPath(), 'image/jpeg');
+    }
+
+    #[Route('/api/camera/events/{id}/clip.mp4', name: 'api_camera_event_clip_file', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[IsGranted('ROLE_VIEWER')]
+    public function clip(int $id): Response
+    {
+        return $this->media($this->findEvent($id)->getClipPath(), 'video/mp4');
+    }
+
+    private function findEvent(int $id): \App\Entity\CameraEvent
+    {
+        return $this->events->find($id) ?? throw $this->createNotFoundException('Événement inconnu.');
+    }
+
+    private function media(?string $relative, string $contentType): Response
+    {
+        $absolute = $this->storage->absolutePath($relative);
+        if ($absolute === null || !is_file($absolute)) {
+            throw $this->createNotFoundException('Média absent.');
+        }
+
+        $response = new BinaryFileResponse($absolute);
+        $response->headers->set('Content-Type', $contentType);
+        // Private: the session cookie is the only key. BinaryFileResponse still
+        // answers Range requests, which <video> seeking needs.
+        $response->setPrivate();
+        $response->setMaxAge(3600);
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_INLINE, basename($absolute));
+
+        return $response;
+    }
+
+    private function durationFromHeader(Request $request): ?int
+    {
+        $raw = $request->headers->get('X-Clip-Duration-Ms');
+        if ($raw === null || !ctype_digit($raw)) {
+            return null;
+        }
+        $duration = (int) $raw;
+
+        return $duration > 0 && $duration <= 10 * 60 * 1000 ? $duration : null;
+    }
+}

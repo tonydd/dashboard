@@ -2,8 +2,14 @@
 
 namespace App\Controller;
 
+use App\Entity\CameraEvent;
+use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\CameraEventRateLimiter;
+use App\Service\CameraEventRetention;
+use App\Service\CameraMediaStorage;
+use Doctrine\ORM\EntityManagerInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -11,11 +17,26 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
+/**
+ * Motion incidents reported by a camera node.
+ *
+ * The snapshot is optional: without it the endpoint keeps its original 204 (no
+ * body, no clip possible) so older clients stay compatible. With a snapshot the
+ * event is stored and the 201 body carries the id the client uses to upload the
+ * MP4 clip of the same incident.
+ */
 class CameraEventController
 {
+    /** A downscaled 640x480 JPEG is 30-80 KB; this cap only rejects abuse. */
+    private const MAX_SNAPSHOT_BYTES = 400 * 1024;
+
     public function __construct(
         private readonly KeyValueRepository $keyValues,
         private readonly CameraEventRateLimiter $rateLimiter,
+        private readonly EntityManagerInterface $entityManager,
+        private readonly CameraMediaStorage $storage,
+        private readonly CameraEventRetention $retention,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -33,7 +54,7 @@ class CameraEventController
             return new JsonResponse(['error' => 'A JSON object is required.'], Response::HTTP_BAD_REQUEST);
         }
 
-        $allowed = ['camera', 'detectedAt', 'confidence'];
+        $allowed = ['camera', 'detectedAt', 'confidence', 'snapshot'];
         $unknown = array_diff_key($payload, array_flip($allowed));
         if ($unknown !== []) {
             return new JsonResponse(['error' => 'Unknown keys: '.implode(',', array_keys($unknown))], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -73,11 +94,44 @@ class CameraEventController
             return new JsonResponse(['error' => 'confidence must be between 0 and 1.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        $jpeg = null;
+        if (array_key_exists('snapshot', $payload) && $payload['snapshot'] !== null) {
+            $snapshot = $payload['snapshot'];
+            if (!is_string($snapshot) || $snapshot === '') {
+                return new JsonResponse(['error' => 'snapshot must be a base64 encoded JPEG.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $decoded = base64_decode($snapshot, true);
+            if ($decoded === false || $decoded === '' || !str_starts_with($decoded, "\xFF\xD8\xFF")) {
+                return new JsonResponse(['error' => 'snapshot must be a base64 encoded JPEG.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            if (strlen($decoded) > self::MAX_SNAPSHOT_BYTES) {
+                return new JsonResponse(['error' => 'snapshot is too large (400 KB max).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $jpeg = $decoded;
+        }
+
         if (!$this->rateLimiter->reserve($camera)) {
             return new JsonResponse(['error' => 'Rate limit exceeded.'], Response::HTTP_TOO_MANY_REQUESTS);
         }
 
-        $snapshot = $this->keyValues->getSnapshot(\App\Enum\KeyValueKey::CameraMotion);
+        $event = new CameraEvent($camera, $detected, $confidence);
+        $this->entityManager->persist($event);
+        $this->entityManager->flush();
+
+        $snapshotStored = false;
+        if ($jpeg !== null) {
+            try {
+                $event->setSnapshotPath($this->storage->storeSnapshot($event, $jpeg));
+                $this->entityManager->flush();
+                $snapshotStored = true;
+            } catch (\RuntimeException $exception) {
+                // The incident stays recorded without its thumbnail: losing the
+                // event because a volume is read-only would be worse.
+                $this->logger->warning('Cliché d’événement non enregistré', ['exception' => $exception]);
+            }
+        }
+
+        $snapshot = $this->keyValues->getSnapshot(KeyValueKey::CameraMotion);
         $existing = $snapshot['value'] ?? null;
         if (!is_array($existing)) {
             $existing = [];
@@ -94,8 +148,30 @@ class CameraEventController
             $existing = array_intersect_key($existing, array_flip($keys));
         }
 
-        $this->keyValues->setValue(\App\Enum\KeyValueKey::CameraMotion, $existing);
+        $this->keyValues->setValue(KeyValueKey::CameraMotion, $existing);
 
-        return new Response('', Response::HTTP_NO_CONTENT);
+        $this->pruneQuietly($camera);
+
+        if ($jpeg === null) {
+            return new Response('', Response::HTTP_NO_CONTENT);
+        }
+
+        return new JsonResponse(
+            [
+                'id' => $event->getId(),
+                'snapshot' => $snapshotStored,
+            ],
+            Response::HTTP_CREATED,
+        );
+    }
+
+    private function pruneQuietly(string $camera): void
+    {
+        try {
+            $this->retention->pruneCamera($camera);
+            $this->retention->pruneIfDue();
+        } catch (\Throwable $exception) {
+            $this->logger->warning('Purge des événements caméra impossible', ['exception' => $exception]);
+        }
     }
 }

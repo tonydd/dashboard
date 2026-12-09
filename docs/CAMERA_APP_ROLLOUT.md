@@ -93,6 +93,33 @@ Contrôle de non-régression dans le navigateur : `/camera`, `/camera-node` et `
 doivent se comporter comme avant. Le champ `token` de `/api/camera/token` est inchangé ;
 `iceServers` reste absent tant que la phase 5 n'est pas faite.
 
+## 3.1 Vérifier le volume des clichés et des clips
+
+Le déploiement crée automatiquement le volume nommé `camera_media` (monté sur
+`/srv/camera-media`) et `scripts/deploy-prod.sh` applique la migration `camera_event`. À contrôler
+une fois :
+
+```bash
+cd /srv/dashboard   # répertoire de clone utilisé par le déploiement
+docker compose -f compose.prod.yml exec php sh -lc \
+  'ls -ld /srv/camera-media && php bin/console doctrine:migrations:status --env=prod | tail -5'
+# attendu : répertoire www-data:www-data et migration Version20261209120000 appliquée
+```
+
+Un cliché de test, puis sa relecture :
+
+```bash
+curl -s -b "$J" -X POST https://<domaine>/api/camera/events \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"camera":"Cam-Test","detectedAt":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","confidence":0.5,"snapshot":"'"$(base64 -w0 snap.jpg)"'"}'
+# attendu : 201 {"id":1,"snapshot":true}
+curl -s -o /dev/null -w '%{http_code}\n' -b "$J" https://<domaine>/api/camera/events/1/snapshot.jpg
+# attendu : 200
+```
+
+Puis ouvrir `/camera/events` dans le navigateur : l'incident doit apparaître avec sa vignette, et le
+lecteur doit lire le clip dès que l'application a téléversé son MP4 (204 côté API).
+
 ## 4. Déployer coturn et ouvrir les ports
 
 Le relais tourne **sur le serveur public**, dans son propre projet Compose (jamais dans

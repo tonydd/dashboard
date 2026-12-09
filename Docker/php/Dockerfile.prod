@@ -47,7 +47,13 @@ ENV APP_ENV=prod \
 
 COPY Docker/php/apache-prod.conf /etc/apache2/sites-available/dashboard.conf
 COPY Docker/php/opcache-prod.ini /usr/local/etc/php/conf.d/opcache-prod.ini
-RUN a2dissite 000-default && a2ensite dashboard && a2enmod headers rewrite
+# Les clips de mouvement arrivent en PUT (corps streamé, hors post_max_size) :
+# les limites relèvent surtout un futur envoi multipart, et max_execution_time
+# couvre la lecture d'un clip sur un lien montant lent.
+COPY Docker/php/uploads-prod.ini /usr/local/etc/php/conf.d/uploads-prod.ini
+COPY Docker/php/entrypoint-prod.sh /usr/local/bin/dashboard-entrypoint
+RUN a2dissite 000-default && a2ensite dashboard && a2enmod headers rewrite \
+    && chmod +x /usr/local/bin/dashboard-entrypoint
 
 WORKDIR /var/www/html
 COPY --from=app-build --chown=www-data:www-data /var/www/html /var/www/html
@@ -62,4 +68,4 @@ RUN mkdir -p var/cache var/log \
     && chown -R www-data:www-data var public/assets
 
 EXPOSE 80
-CMD ["apache2-foreground"]
+CMD ["dashboard-entrypoint", "apache2-foreground"]

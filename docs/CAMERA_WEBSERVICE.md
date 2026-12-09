@@ -321,15 +321,23 @@ frames qu'elle capture. Le serveur ne voit jamais la vidéo : il ne reçoit qu'u
 **Auth** : session (`ROLE_VIEWER`) + en-tête `X-CSRF-Token` fourni par `GET /api/session`, comme
 `POST /api/camera/token`.
 
-**Corps JSON** (trois clés exactement, toute autre clé est refusée) :
+**Corps JSON** (clés `camera`, `detectedAt`, `confidence`, `snapshot` ; toute autre clé est refusée) :
 
 | Nom | Type | Obligatoire | Description |
 |---|---|---|---|
 | `camera` | `string` | oui | Nom publié sur `/camera-ws` (≤ 60 caractères, non vide). **C'est la clé d'identité stable** : jamais un identifiant `camera-N`, qui change à chaque redémarrage du serveur de signalisation. |
 | `detectedAt` | `string` | oui | Horodatage ISO 8601 de la détection (`DATE_ATOM` / `Instant.toString()` côté Kotlin). Refusé s'il dépasse le présent de plus de 300 s. |
 | `confidence` | `float` | oui | Entre `0` et `1` inclus. |
+| `snapshot` | `string` | non | Cliché JPEG encodé en base64. Doit commencer par `FF D8 FF` et peser ≤ 400 Ko décodé ; le client réduit à 640 px de large (30 à 80 Ko). |
 
-**Réponse** : `204 No Content`, corps vide.
+**Réponse** :
+
+- **avec `snapshot`** : `201 Created` et `{"id": 123, "snapshot": true}`. L'`id` est celui de
+  l'incident : il sert à téléverser le clip de ce même incident (voir 7.1) ;
+- **sans `snapshot`** : `204 No Content`, corps vide. Le comportement d'origine est conservé pour les
+  clients qui ne savent pas encore envoyer de cliché ; sans `id`, aucun clip ne peut être rattaché.
+
+Chaque appel crée une ligne `camera_event` (voir 7.3) même sans cliché : l'historique reste complet.
 
 **Erreurs** :
 
@@ -338,7 +346,7 @@ frames qu'elle capture. Le serveur ne voit jamais la vidéo : il ne reçoit qu'u
 | `401` | pas de session, ou `X-CSRF-Token` absent/invalide |
 | `403` | session valide sans `ROLE_VIEWER` |
 | `400` | corps vide ou JSON illisible |
-| `422` | clé inconnue, `camera` vide ou > 60, `detectedAt` invalide ou trop futur, `confidence` hors [0, 1] |
+| `422` | clé inconnue, `camera` vide ou > 60, `detectedAt` invalide ou trop futur, `confidence` hors [0, 1], `snapshot` non base64 / non JPEG / > 400 Ko |
 | `429` | plus de 10 événements en 60 s **pour cette caméra** (fenêtre glissante Valkey, clé `dashboard:camera:events:<sha1(camera)>:rate:v1`) |
 
 L'événement est stocké dans la clé `camera_motion` (map bornée aux 20 caméras les plus récentes) et
@@ -349,6 +357,57 @@ Conséquences pratiques pour le client :
 - le balayage des règles tourne chaque minute : compter jusqu'à ~2 min avant le Web Push, la
   notification locale sur l'appareil caméra restant la seule alerte immédiate ;
 - un `429` est une réponse normale en cas de mouvement continu : ne pas réessayer.
+
+## 7.1 Téléverser le clip de l'incident
+
+`PUT /api/camera/events/{id}/clip` — le client enregistre localement un MP4 autour de la détection
+(0,5 s avant, puis jusqu'à `Y` secondes après le dernier mouvement) et l'envoie une fois le fichier
+fermé.
+
+**Auth** : session (`ROLE_VIEWER`) + `X-CSRF-Token`.
+
+**En-têtes** : `Content-Type: video/mp4`, `X-Clip-Duration-Ms` (durée réelle du fichier, facultatif).
+
+**Corps** : le fichier MP4 brut, sans multipart. Le serveur l'écrit **en flux** sur le volume média :
+un clip de 8 Mo ne passe jamais entièrement en mémoire, et `post_max_size` ne s'applique pas à un
+`PUT`.
+
+**Réponses** :
+
+| Code | Condition |
+|---|---|
+| `204` | clip enregistré et rattaché à l'événement |
+| `404` | `id` inconnu |
+| `413` | corps > 32 Mo |
+| `415` | corps qui n'est pas un MP4 (signature `ftyp` absente) — le fichier partiel est supprimé |
+| `401` / `403` | pas de session, CSRF absent ou invalide, session sans `ROLE_VIEWER` |
+
+Le client ne réessaie pas : un clip perdu vaut mieux qu'une file d'uploads qui sature le lien montant.
+
+## 7.2 Lire les médias
+
+| Route | Réponse |
+|---|---|
+| `GET /api/camera/events/{id}/snapshot.jpg` | `image/jpeg` du cliché |
+| `GET /api/camera/events/{id}/clip.mp4` | `video/mp4`, réponses `Range` (lecture et déplacement dans `<video>`) |
+
+Auth : session `ROLE_VIEWER` ; pas de CSRF sur un `GET`. Les réponses sont `private` (une heure de
+cache navigateur), le cookie de session étant la seule clé d'accès.
+
+La page web `GET /camera/events` liste les 50 derniers incidents (filtre `?camera=<nom>`) avec les
+vignettes et un lecteur vidéo ; elle est liée depuis `/camera` et le panneau « Historique ».
+
+## 7.3 Stockage et rétention
+
+- Table MySQL `camera_event` : `camera`, `detected_at`, `confidence`, `snapshot_path`, `clip_path`,
+  `clip_duration_ms`, `clip_bytes`, `created_at`.
+- Fichiers sur le volume `CAMERA_MEDIA_PATH` (production : volume nommé `camera_media` monté sur
+  `/srv/camera-media`), rangés en `Y/m/d/<id>-snapshot.jpg` et `-clip.mp4`. Les chemins stockés sont
+  relatifs au volume, donc un volume déplacé ou restauré ne demande aucune mise à jour de la base.
+- Rétention : `CAMERA_EVENT_RETENTION_DAYS` (30 jours par défaut) et `CAMERA_EVENT_MAX_PER_CAMERA`
+  (200 incidents par caméra, les plus anciens partent d'abord). La purge se déclenche
+  opportunistement à l'arrivée d'un événement, au plus une fois par heure ; un échec de purge est
+  journalisé sans faire échouer l'événement.
 
 Mise en service (déploiement de l'API, relais TURN, installation et recette de
 l'application Android) : voir [CAMERA_APP_ROLLOUT.md](CAMERA_APP_ROLLOUT.md).

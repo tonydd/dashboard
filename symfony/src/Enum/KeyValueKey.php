@@ -37,4 +37,5 @@ enum KeyValueKey: string
     case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
     case CameraMotion = 'camera_motion';
+    case CameraEventPrune = 'camera_event_prune';
 }
