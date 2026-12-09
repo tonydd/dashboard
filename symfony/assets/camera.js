@@ -1,6 +1,13 @@
+// Fallback used while the server announces no ICE servers (see the token
+// endpoint in docs/CAMERA_WEBSERVICE.md).
 const ICE_SERVERS = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
+
+// Servers announced by the token endpoint: the same STUN entries plus, when the
+// server has coturn configured, a TURN relay with ephemeral credentials. Kept
+// per token because those credentials expire with it.
+let announcedIceServers = null;
 
 const CONNECTION_RETRY_DELAY_MS = 3000;
 const CAMERA_RETRY_DELAY_MS = 5000;
@@ -36,7 +43,9 @@ async function cameraWebSocketToken(role) {
 }
 
 async function openCameraSocket(role, onMessage, extraParams = {}) {
-  const { token } = await cameraWebSocketToken(role);
+  const { token, iceServers } = await cameraWebSocketToken(role);
+  const announced = Array.isArray(iceServers) ? iceServers.filter((server) => server && server.urls) : [];
+  announcedIceServers = announced.length > 0 ? announced : null;
   const params = new URLSearchParams({ token, ...extraParams });
   const socket = new WebSocket(`${cameraSocketUrl()}?${params}`);
   socket.onmessage = (event) => {
@@ -53,7 +62,9 @@ async function openCameraSocket(role, onMessage, extraParams = {}) {
 }
 
 function createPeerConnection() {
-  return new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  // No iceTransportPolicy: ICE keeps trying host and STUN candidates first and
+  // only falls back to relay candidates when the direct path fails.
+  return new RTCPeerConnection({ iceServers: announcedIceServers ?? ICE_SERVERS });
 }
 
 /**

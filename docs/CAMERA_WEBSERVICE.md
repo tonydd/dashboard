@@ -73,8 +73,12 @@ Remarques Android :
   consommateur de bande passante). Les credentials sont éphémères (`username` =
   `<expiration unix>:<rôle>`, `credential` = `base64(HMAC-SHA1(secret, username))`) et suivent la
   TTL `CAMERA_TURN_TTL` (3600 s par défaut) : les régénérer à chaque nouvelle connexion.
-- Le champ est **additif** : les clients web existants lisent uniquement `token` et continuent de
-  fonctionner sans modification.
+- Le champ est **additif** : absent tant que le serveur n'a pas de coturn, il laisse les deux
+  clients (`symfony/assets/camera.js` côté web, application Android) sur leurs STUN publics.
+  Quand il est présent, `camera.js` le passe tel quel à chaque `RTCPeerConnection` ; les
+  credentials étant éphémères, ils sont relus en même temps que le jeton, donc à chaque
+  (re)connexion. Aucune `iceTransportPolicy` n'est imposée : le pair-à-pair direct reste
+  prioritaire et TURN ne sert que de secours.
 
 ## 2. Se connecter au serveur de signalisation
 
