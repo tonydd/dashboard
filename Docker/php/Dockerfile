@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y \
     unzip \
     zip \
     curl \
+    ffmpeg \
     libicu-dev \
     libzip-dev \
     libonig-dev \

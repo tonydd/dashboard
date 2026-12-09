@@ -23,9 +23,18 @@ framework:
             App\Message\DeliverNotification: async
             App\Message\GenerateChatReply: async
             App\Message\SummarizeChatMessage: async
+            App\Message\TranscodeCameraClip: async
             Symfony\Component\Mailer\Messenger\SendEmailMessage: async
             Symfony\Component\Notifier\Message\ChatMessage: async
             Symfony\Component\Notifier\Message\SmsMessage: async
 
             # Route your messages to the transports
             # 'App\Message\YourMessage': async
+
+when@test:
+    framework:
+        messenger:
+            transports:
+                # Les tests n'ont pas de worker : les messages envoyés restent en
+                # mémoire, où les assertions peuvent les inspecter.
+                async: 'in-memory://'

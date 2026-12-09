@@ -1,0 +1,83 @@
+{% extends 'base.html.twig' %}
+{% block title %}Mouvement du {{ event.detectedAt|date('d/m/Y H:i:s') }}{% endblock %}
+{% block body %}
+<main class="admin-page">
+  <header class="status-header">
+    <a href="{{ path('admin_camera_events') }}" class="status-return">← Événements</a>
+    <h1>Mouvement — {{ event.camera }}</h1>
+  </header>
+
+  {% if message %}
+    <p class="admin-flash is-ok">{{ message }}</p>
+  {% endif %}
+  {% if error %}
+    <p class="admin-flash is-error">{{ error }}</p>
+  {% endif %}
+
+  <section class="widget admin-camera-event-media">
+    {% if event.webmPath %}
+      <video class="admin-camera-event-video" controls preload="metadata" playsinline
+             poster="{{ event.snapshotPath ? path('api_camera_event_snapshot', {id: event.id}) : '' }}"
+             src="{{ path('api_camera_event_webm', {id: event.id}) }}"></video>
+      <p class="status-detail">WebM compressé ({{ (event.webmBytes / 1024)|round }} Ko).</p>
+    {% elseif event.clipPath %}
+      <video class="admin-camera-event-video" controls preload="metadata" playsinline
+             poster="{{ event.snapshotPath ? path('api_camera_event_snapshot', {id: event.id}) : '' }}"
+             src="{{ path('api_camera_event_clip_file', {id: event.id}) }}"></video>
+      <p class="status-detail">
+        Clip d’origine ({{ (event.clipBytes / 1024)|round }} Ko), conversion WebM en attente.
+      </p>
+    {% else %}
+      <p class="admin-empty">
+        Aucune vidéo conservée pour ce mouvement : l’appareil n’a pas terminé l’envoi du clip.
+      </p>
+    {% endif %}
+
+    {% if event.snapshotPath %}
+      <a class="admin-camera-event-snapshot" href="{{ path('api_camera_event_snapshot', {id: event.id}) }}" target="_blank" rel="noopener">
+        <img src="{{ path('api_camera_event_snapshot', {id: event.id}) }}"
+             alt="Cliché du mouvement du {{ event.detectedAt|date('d/m/Y H:i:s') }}">
+      </a>
+    {% endif %}
+  </section>
+
+  <section class="widget admin-camera-event-facts">
+    <h2>Détails</h2>
+    <dl class="admin-camera-event-details">
+      <dt>Caméra</dt>
+      <dd><a href="{{ path('admin_camera_events', {camera: event.camera}) }}">{{ event.camera }}</a></dd>
+      <dt>Détecté le</dt>
+      <dd><time datetime="{{ event.detectedAt|date('c') }}">{{ event.detectedAt|date('d/m/Y H:i:s') }}</time></dd>
+      <dt>Confiance</dt>
+      <dd>{{ (event.confidence * 100)|round }} %</dd>
+      {% if event.clipDurationMs %}
+        <dt>Durée du clip</dt>
+        <dd>{{ (event.clipDurationMs / 1000)|round(1) }} s</dd>
+      {% endif %}
+      {% if event.clipBytes %}
+        <dt>Clip d’origine</dt>
+        <dd>{{ (event.clipBytes / 1024)|round }} Ko</dd>
+      {% endif %}
+      {% if event.webmBytes %}
+        <dt>WebM</dt>
+        <dd>{{ (event.webmBytes / 1024)|round }} Ko</dd>
+      {% endif %}
+      {% if event.clipBytes and event.webmBytes %}
+        <dt>Gain</dt>
+        <dd>×{{ (event.clipBytes / max(1, event.webmBytes))|round(1) }}</dd>
+      {% endif %}
+      <dt>Enregistré le</dt>
+      <dd>{{ event.createdAt|date('d/m/Y H:i:s') }}</dd>
+      <dt>Référence</dt>
+      <dd>#{{ event.id }}</dd>
+    </dl>
+
+    {% if event.clipPath %}
+      <form method="post" action="{{ path('admin_camera_event_retranscode', {id: event.id}) }}" class="admin-camera-event-actions">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_camera_event') }}">
+        <button type="submit" class="admin-delete">Relancer la conversion WebM</button>
+      </form>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

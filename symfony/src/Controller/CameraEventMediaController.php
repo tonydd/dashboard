@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 
+use App\Message\TranscodeCameraClip;
 use App\Repository\CameraEventRepository;
 use App\Service\CameraMediaStorage;
 use App\Service\MediaTooLargeException;
@@ -11,13 +12,15 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 /**
  * Media of a camera event: the MP4 clip is uploaded by the node right after the
- * event is created, then read back by the web pages (and the app) as files.
+ * event is created, converted to WebM by the async worker, then read back by the
+ * web pages (and the app) as files.
  */
 class CameraEventMediaController extends AbstractController
 {
@@ -28,6 +31,7 @@ class CameraEventMediaController extends AbstractController
         private readonly CameraEventRepository $events,
         private readonly CameraMediaStorage $storage,
         private readonly EntityManagerInterface $entityManager,
+        private readonly MessageBusInterface $messageBus,
     ) {
     }
 
@@ -65,6 +69,9 @@ class CameraEventMediaController extends AbstractController
         $event->setClipPath($stored['path'])
             ->setClipBytes($stored['bytes'])
             ->setClipDurationMs($this->durationFromHeader($request));
+        // Conversion hors requête : le worker `async` produit le WebM et
+        // supprime le MP4 une fois la copie compressée écrite.
+        $this->messageBus->dispatch(new TranscodeCameraClip((int) $event->getId()));
         $this->entityManager->flush();
 
         return new Response('', Response::HTTP_NO_CONTENT);
@@ -82,6 +89,13 @@ class CameraEventMediaController extends AbstractController
     public function clip(int $id): Response
     {
         return $this->media($this->findEvent($id)->getClipPath(), 'video/mp4');
+    }
+
+    #[Route('/api/camera/events/{id}/clip.webm', name: 'api_camera_event_webm', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[IsGranted('ROLE_VIEWER')]
+    public function webm(int $id): Response
+    {
+        return $this->media($this->findEvent($id)->getWebmPath(), 'video/webm');
     }
 
     private function findEvent(int $id): \App\Entity\CameraEvent

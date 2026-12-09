@@ -9,9 +9,13 @@ use Doctrine\ORM\Mapping as ORM;
 /**
  * One motion incident reported by a camera node.
  *
- * The snapshot and the clip live outside the database (see
+ * The snapshot and the clips live outside the database (see
  * `App\Service\CameraMediaStorage`): MySQL keeps the metadata and the relative
  * paths, which keeps the table small and lets the media volume rotate on its own.
+ *
+ * `clipPath` is the MP4 uploaded by the node, kept only while the WebM rendition
+ * is being produced; `webmPath` is the compressed copy that stays. The original
+ * file survives on the device, so the server drops the MP4 once it is converted.
  */
 #[ORM\Entity(repositoryClass: CameraEventRepository::class)]
 #[ORM\Index(name: 'idx_camera_event_detected', columns: ['detected_at'])]
@@ -43,6 +47,12 @@ class CameraEvent
 
     #[ORM\Column(nullable: true)]
     private ?int $clipBytes = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    private ?string $webmPath = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?int $webmBytes = null;
 
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE)]
     private \DateTimeImmutable $createdAt;
@@ -123,6 +133,30 @@ class CameraEvent
     public function setClipBytes(?int $clipBytes): static
     {
         $this->clipBytes = $clipBytes;
+
+        return $this;
+    }
+
+    public function getWebmPath(): ?string
+    {
+        return $this->webmPath;
+    }
+
+    public function setWebmPath(?string $webmPath): static
+    {
+        $this->webmPath = $webmPath;
+
+        return $this;
+    }
+
+    public function getWebmBytes(): ?int
+    {
+        return $this->webmBytes;
+    }
+
+    public function setWebmBytes(?int $webmBytes): static
+    {
+        $this->webmBytes = $webmBytes;
 
         return $this;
     }

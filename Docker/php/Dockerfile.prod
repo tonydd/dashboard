@@ -1,6 +1,9 @@
 FROM php:8.4-apache-bookworm AS php-base
 
+# ffmpeg : conversion des clips de mouvement en WebM, faite par le worker
+# `messenger` (App\Service\CameraClipTranscoder).
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
         libcurl4-openssl-dev \
         libfreetype6-dev \
         libicu-dev \

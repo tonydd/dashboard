@@ -63,7 +63,7 @@ git fetch origin && git switch feat/camera-motion-events
 ```
 
 Le script clone la branche, reconstruit `php / scheduler / messenger / webcam-ws`, applique les
-migrations (aucune nouvelle attendue) et redémarre les services.
+migrations (`camera_event`, puis `webm_path` / `webm_bytes`) et redémarre les services.
 
 Contrôle :
 
@@ -96,14 +96,16 @@ doivent se comporter comme avant. Le champ `token` de `/api/camera/token` est in
 ## 3.1 Vérifier le volume des clichés et des clips
 
 Le déploiement crée automatiquement le volume nommé `camera_media` (monté sur
-`/srv/camera-media`) et `scripts/deploy-prod.sh` applique la migration `camera_event`. À contrôler
-une fois :
+`/srv/camera-media` pour `php` et pour `messenger`) et `scripts/deploy-prod.sh` applique les migrations
+`camera_event`. À contrôler une fois :
 
 ```bash
 cd /srv/dashboard   # répertoire de clone utilisé par le déploiement
 docker compose -f compose.prod.yml exec php sh -lc \
   'ls -ld /srv/camera-media && php bin/console doctrine:migrations:status --env=prod | tail -5'
-# attendu : répertoire www-data:www-data et migration Version20261209120000 appliquée
+# attendu : répertoire www-data:www-data et migrations Version20261209120000 / Version20261209160000 appliquées
+# l'image php embarque ffmpeg : la conversion WebM en dépend
+docker compose -f compose.prod.yml exec php ffmpeg -version | head -1
 ```
 
 Un cliché de test, puis sa relecture :
@@ -118,7 +120,15 @@ curl -s -o /dev/null -w '%{http_code}\n' -b "$J" https://<domaine>/api/camera/ev
 ```
 
 Puis ouvrir `/camera/events` dans le navigateur : l'incident doit apparaître avec sa vignette, et le
-lecteur doit lire le clip dès que l'application a téléversé son MP4 (204 côté API).
+lecteur doit lire le clip dès que l'application a téléversé son MP4 (204 côté API). Quelques secondes
+plus tard, le worker de conversion remplace le MP4 par un WebM : le journal du service `messenger`
+doit rester silencieux, et `/ornithorynque/camera-events` doit afficher la pastille « WebM ».
+
+```bash
+docker compose -f compose.prod.yml logs --since=10m messenger | tail -20
+docker compose -f compose.prod.yml exec php sh -lc 'ls -R /srv/camera-media | tail -10'
+# attendu : <id>-snapshot.jpg et <id>-clip.webm, sans <id>-clip.mp4 résiduel
+```
 
 ## 4. Déployer coturn et ouvrir les ports
 

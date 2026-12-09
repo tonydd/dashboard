@@ -40,6 +40,9 @@ parameters:
     cameraEventRetentionDays: '%env(int:default:cameraEventRetentionDaysDefault:CAMERA_EVENT_RETENTION_DAYS)%'
     cameraEventMaxPerCameraDefault: 200
     cameraEventMaxPerCamera: '%env(int:default:cameraEventMaxPerCameraDefault:CAMERA_EVENT_MAX_PER_CAMERA)%'
+    # Binaire ffmpeg utilisé par le worker pour compresser les clips en WebM.
+    cameraFfmpegBinaryDefault: 'ffmpeg'
+    cameraFfmpegBinary: '%env(default:cameraFfmpegBinaryDefault:CAMERA_FFMPEG_BINARY)%'
     vapidDefault: ''
     vapidPublicKey: '%env(string:default:vapidDefault:VAPID_PUBLIC_KEY)%'
     vapidPrivateKey: '%env(string:default:vapidDefault:VAPID_PRIVATE_KEY)%'
@@ -154,6 +157,7 @@ services:
             $cameraMediaPath: '%cameraMediaPath%'
             $cameraEventRetentionDays: '%cameraEventRetentionDays%'
             $cameraEventMaxPerCamera: '%cameraEventMaxPerCamera%'
+            $cameraFfmpegBinary: '%cameraFfmpegBinary%'
             $cameraWsInternalHost: '%cameraWsInternalHost%'
             $cameraWsInternalPort: '%cameraWsInternalPort%'
             $researchMiddlewareUrl: '%researchMiddlewareUrl%'

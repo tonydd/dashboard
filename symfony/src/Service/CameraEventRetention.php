@@ -68,6 +68,7 @@ class CameraEventRetention
     {
         $this->storage->delete($event->getSnapshotPath());
         $this->storage->delete($event->getClipPath());
+        $this->storage->delete($event->getWebmPath());
         $this->entityManager->remove($event);
     }
 }

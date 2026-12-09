@@ -116,6 +116,10 @@ services:
         "--memory-limit=128M",
       ]
     environment: *app_environment
+    volumes:
+      # Le worker convertit les clips de mouvement en WebM : il lui faut le
+      # même volume média que le service php.
+      - camera_media:/srv/camera-media
     depends_on:
       database:
         condition: service_healthy

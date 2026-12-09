@@ -30,7 +30,14 @@
                    loading="lazy">
             </a>
           {% endif %}
-          {% if event.clipPath %}
+          {% if event.webmPath %}
+            <video class="camera-event-clip" controls preload="none" playsinline
+                   src="{{ path('api_camera_event_webm', {id: event.id}) }}"></video>
+            <span class="camera-event-meta">
+              {%- if event.clipDurationMs %}{{ (event.clipDurationMs / 1000)|round(1) }} s — {% endif -%}
+              {{ (event.webmBytes / 1024)|round }} Ko
+            </span>
+          {% elseif event.clipPath %}
             <video class="camera-event-clip" controls preload="none" playsinline
                    src="{{ path('api_camera_event_clip_file', {id: event.id}) }}"></video>
             <span class="camera-event-meta">

@@ -384,26 +384,43 @@ un clip de 8 Mo ne passe jamais entièrement en mémoire, et `post_max_size` ne 
 
 Le client ne réessaie pas : un clip perdu vaut mieux qu'une file d'uploads qui sature le lien montant.
 
+Une fois le `204` renvoyé, le serveur place la conversion du MP4 en WebM dans la file `async`
+(Symfony Messenger) : un worker lance `ffmpeg` hors requête, écrit `-clip.webm` puis supprime le MP4.
+Le `204` ne dépend donc pas de la durée du transcodage, et un échec de conversion laisse le MP4 en
+place pour la tentative suivante (3 essais) ou pour le bouton « Relancer la conversion » de l'écran
+d'administration.
+
 ## 7.2 Lire les médias
 
 | Route | Réponse |
 |---|---|
 | `GET /api/camera/events/{id}/snapshot.jpg` | `image/jpeg` du cliché |
-| `GET /api/camera/events/{id}/clip.mp4` | `video/mp4`, réponses `Range` (lecture et déplacement dans `<video>`) |
+| `GET /api/camera/events/{id}/clip.webm` | `video/webm` compressé, réponses `Range` |
+| `GET /api/camera/events/{id}/clip.mp4` | `video/mp4` d'origine, uniquement tant que la conversion n'a pas eu lieu |
 
 Auth : session `ROLE_VIEWER` ; pas de CSRF sur un `GET`. Les réponses sont `private` (une heure de
 cache navigateur), le cookie de session étant la seule clé d'accès.
 
 La page web `GET /camera/events` liste les 50 derniers incidents (filtre `?camera=<nom>`) avec les
-vignettes et un lecteur vidéo ; elle est liée depuis `/camera` et le panneau « Historique ».
+vignettes et un lecteur vidéo ; elle est liée depuis `/camera` et le panneau « Historique ». Elle
+joue le WebM quand il existe et retombe sur le MP4 sinon.
+
+L'écran d'administration `GET /ornithorynque/camera-events` (`ROLE_ADMIN`) liste les incidents par
+pages de 24, filtre `?camera=<nom>`, chaque vignette menant à
+`GET /ornithorynque/camera-events/{id}` : cliché, lecteur vidéo, métadonnées (confiance, durée,
+poids d'origine, poids WebM, gain) et relance de la conversion.
 
 ## 7.3 Stockage et rétention
 
 - Table MySQL `camera_event` : `camera`, `detected_at`, `confidence`, `snapshot_path`, `clip_path`,
-  `clip_duration_ms`, `clip_bytes`, `created_at`.
+  `clip_duration_ms`, `clip_bytes`, `webm_path`, `webm_bytes`, `created_at`.
 - Fichiers sur le volume `CAMERA_MEDIA_PATH` (production : volume nommé `camera_media` monté sur
-  `/srv/camera-media`), rangés en `Y/m/d/<id>-snapshot.jpg` et `-clip.mp4`. Les chemins stockés sont
+  `/srv/camera-media`, y compris pour le worker `messenger`), rangés en
+  `Y/m/d/<id>-snapshot.jpg`, `-clip.mp4` (transitoire) et `-clip.webm`. Les chemins stockés sont
   relatifs au volume, donc un volume déplacé ou restauré ne demande aucune mise à jour de la base.
+- Conversion : WebM VP9 360p, `-crf 40`, 12 fps, sans audio — un clip de 10 s tombe autour de
+  100–300 Ko au lieu de ~1,2 Mo. Le MP4 n'est pas conservé : l'original reste sur l'appareil.
+  `ffmpeg` est installé dans l'image PHP ; `CAMERA_FFMPEG_BINARY` permet de pointer un autre binaire.
 - Rétention : `CAMERA_EVENT_RETENTION_DAYS` (30 jours par défaut) et `CAMERA_EVENT_MAX_PER_CAMERA`
   (200 incidents par caméra, les plus anciens partent d'abord). La purge se déclenche
   opportunistement à l'arrivée d'un événement, au plus une fois par heure ; un échec de purge est

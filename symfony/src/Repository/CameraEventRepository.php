@@ -17,18 +17,31 @@ class CameraEventRepository extends ServiceEntityRepository
     }
 
     /** @return list<CameraEvent> */
-    public function findRecent(?string $camera, int $limit): array
+    public function findRecent(?string $camera, int $limit, int $offset = 0): array
     {
         $builder = $this->createQueryBuilder('event')
             ->orderBy('event.detectedAt', 'DESC')
             ->addOrderBy('event.id', 'DESC')
-            ->setMaxResults($limit);
+            ->setMaxResults($limit)
+            ->setFirstResult($offset);
 
         if ($camera !== null) {
             $builder->andWhere('event.camera = :camera')->setParameter('camera', $camera);
         }
 
         return $builder->getQuery()->getResult();
+    }
+
+    /** Total number of events, optionally for a single camera. */
+    public function countEvents(?string $camera): int
+    {
+        $builder = $this->createQueryBuilder('event')->select('COUNT(event.id)');
+
+        if ($camera !== null) {
+            $builder->andWhere('event.camera = :camera')->setParameter('camera', $camera);
+        }
+
+        return (int) $builder->getQuery()->getSingleScalarResult();
     }
 
     /**

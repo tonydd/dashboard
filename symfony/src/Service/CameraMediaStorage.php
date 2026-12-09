@@ -7,14 +7,16 @@ use App\Entity\CameraEvent;
 /**
  * Snapshot and clip files of a camera event.
  *
- * Layout: `<root>/Y/m/d/<eventId>-snapshot.jpg` and `…-clip.mp4`. Paths stored
- * in `camera_event` are relative to the root, so the volume can be moved or
- * restored without touching the database.
+ * Layout: `<root>/Y/m/d/<eventId>-snapshot.jpg`, `…-clip.mp4` (the file uploaded
+ * by the node) and `…-clip.webm` (the compressed rendition kept for good). Paths
+ * stored in `camera_event` are relative to the root, so the volume can be moved
+ * or restored without touching the database.
  */
 class CameraMediaStorage
 {
     private const SNAPSHOT_SUFFIX = '-snapshot.jpg';
     private const CLIP_SUFFIX = '-clip.mp4';
+    private const WEBM_SUFFIX = '-clip.webm';
 
     public function __construct(private readonly string $cameraMediaPath)
     {
@@ -41,7 +43,7 @@ class CameraMediaStorage
      */
     public function storeClip(CameraEvent $event, $stream, int $maxBytes): array
     {
-        $relative = $this->relativePath($event, self::CLIP_SUFFIX);
+        $relative = $this->clipPath($event);
         $absolute = $this->absolutePath($relative, createDirectory: true)
             ?? throw new \RuntimeException('Répertoire média inaccessible.');
         $target = fopen($absolute, 'wb');
@@ -74,6 +76,18 @@ class CameraMediaStorage
         fclose($target);
 
         return ['path' => $relative, 'bytes' => $bytes];
+    }
+
+    /** Relative path of the MP4 uploaded by the node, whether or not it exists yet. */
+    public function clipPath(CameraEvent $event): string
+    {
+        return $this->relativePath($event, self::CLIP_SUFFIX);
+    }
+
+    /** Relative path of the WebM rendition, whether or not it exists yet. */
+    public function webmPath(CameraEvent $event): string
+    {
+        return $this->relativePath($event, self::WEBM_SUFFIX);
     }
 
     /** Absolute path of a stored file, null when the relative path escapes the root. */

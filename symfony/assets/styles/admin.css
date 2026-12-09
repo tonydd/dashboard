@@ -562,3 +562,118 @@
 .chat-admin-reset:hover {
   background: rgb(220 38 38 / 10%);
 }
+
+/* Événements caméra : vignettes de la liste et fiche détaillée */
+.admin-empty {
+  opacity: .7;
+}
+
+.admin-camera-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+
+.admin-camera-event {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border, rgb(0 0 0 / 12%));
+  border-radius: 12px;
+}
+
+.admin-camera-event-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg-muted, rgb(0 0 0 / 6%));
+}
+
+.admin-camera-event-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.admin-camera-event-nosnap {
+  font-size: 12px;
+  opacity: .6;
+}
+
+.admin-camera-event-body {
+  display: grid;
+  gap: 4px;
+}
+
+.admin-camera-event-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.admin-camera-event-meta,
+.admin-camera-event-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  opacity: .8;
+}
+
+.admin-camera-events-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.admin-camera-events-pager .admin-badge {
+  text-decoration: none;
+}
+
+.admin-camera-event-media,
+.admin-camera-event-facts {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-camera-event-video {
+  width: 100%;
+  max-width: 720px;
+  border-radius: 10px;
+  background: #000;
+}
+
+.admin-camera-event-snapshot img {
+  display: block;
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+.admin-camera-event-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.admin-camera-event-details dt {
+  opacity: .65;
+}
+
+.admin-camera-event-details dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-camera-event-actions {
+  margin-top: 4px;
+}

@@ -1,0 +1,68 @@
+{% extends 'base.html.twig' %}
+{% block title %}Événements caméra — administration{% endblock %}
+{% block body %}
+<main class="admin-page">
+  <header class="status-header">
+    <a href="{{ path('dashboard_admin') }}" class="status-return">← Administration</a>
+    <a href="{{ path('dashboard_camera_events') }}" class="status-return">Vue publique</a>
+    <h1>Événements caméra</h1>
+  </header>
+
+  {% if camera != '' %}
+    <p class="admin-flash is-ok">
+      Filtré sur « {{ camera }} » — <a href="{{ path('admin_camera_events') }}">toutes les caméras</a>
+    </p>
+  {% endif %}
+
+  {% if events is empty %}
+    <p class="admin-empty">Aucun mouvement enregistré pour l’instant.</p>
+  {% else %}
+    <ul class="admin-camera-events">
+      {% for event in events %}
+        <li class="admin-camera-event">
+          <a class="admin-camera-event-thumb" href="{{ path('admin_camera_event', {id: event.id}) }}">
+            {% if event.snapshotPath %}
+              <img src="{{ path('api_camera_event_snapshot', {id: event.id}) }}"
+                   alt="Cliché du mouvement du {{ event.detectedAt|date('d/m/Y H:i:s') }}"
+                   loading="lazy">
+            {% else %}
+              <span class="admin-camera-event-nosnap">Sans cliché</span>
+            {% endif %}
+          </a>
+          <div class="admin-camera-event-body">
+            <a class="admin-camera-event-time" href="{{ path('admin_camera_event', {id: event.id}) }}">
+              <time datetime="{{ event.detectedAt|date('c') }}">{{ event.detectedAt|date('d/m/Y H:i:s') }}</time>
+            </a>
+            <span class="admin-camera-event-meta">
+              <a href="{{ path('admin_camera_events', {camera: event.camera}) }}">{{ event.camera }}</a>
+              — {{ (event.confidence * 100)|round }} %
+            </span>
+            <span class="admin-camera-event-state">
+              {% if event.webmPath %}
+                <span class="admin-badge is-ok">WebM {{ (event.webmBytes / 1024)|round }} Ko</span>
+              {% elseif event.clipPath %}
+                <span class="admin-badge is-busy">MP4 en attente de conversion</span>
+              {% else %}
+                <span class="admin-badge is-error">Sans vidéo</span>
+              {% endif %}
+              {% if event.clipDurationMs %}
+                <span class="status-detail">{{ (event.clipDurationMs / 1000)|round(1) }} s</span>
+              {% endif %}
+            </span>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+
+    <nav class="admin-camera-events-pager">
+      {% if page > 1 %}
+        <a class="admin-badge" href="{{ path('admin_camera_events', {page: page - 1} + (camera != '' ? {camera: camera} : {})) }}">← Précédents</a>
+      {% endif %}
+      <span class="status-detail">Page {{ page }} / {{ pages }} — {{ total }} événement{{ total > 1 ? 's' }}</span>
+      {% if page < pages %}
+        <a class="admin-badge" href="{{ path('admin_camera_events', {page: page + 1} + (camera != '' ? {camera: camera} : {})) }}">Suivants →</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+</main>
+{% endblock %}
