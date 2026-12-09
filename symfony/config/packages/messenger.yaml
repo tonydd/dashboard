@@ -35,6 +35,8 @@ when@test:
     framework:
         messenger:
             transports:
-                # Les tests n'ont pas de worker : les messages envoyés restent en
-                # mémoire, où les assertions peuvent les inspecter.
-                async: 'in-memory://'
+                # Deux consommateurs de l'env de test : PHPUnit, sans worker, où
+                # les messages doivent rester en mémoire pour que les assertions
+                # les inspectent (`.env.test`), et la pile E2E, qui démarre un
+                # vrai worker et fournit donc un DSN réel (compose.e2e.yml).
+                async: '%env(MESSENGER_TEST_TRANSPORT_DSN)%'

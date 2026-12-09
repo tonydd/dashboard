@@ -36,6 +36,11 @@ services:
       # pas mélanger les ids de messages E2E avec ceux de la base de dev.
       VALKEY_URL: redis://valkey:6379
       MESSENGER_TRANSPORT_DSN: redis://valkey:6379/messages_e2e
+      # En APP_ENV=test, `async` lit MESSENGER_TEST_TRANSPORT_DSN et vaut
+      # in-memory:// par défaut (.env.test). La pile E2E doit fournir le DSN
+      # réel : sinon les messages restent dans la mémoire du processus HTTP et
+      # le worker du conteneur n'a rien à consommer (plus de streaming chat).
+      MESSENGER_TEST_TRANSPORT_DSN: redis://valkey:6379/messages_e2e
       CHAT_STREAM_KEY_PREFIX: "chat:e2e:stream:"
       TEST_CHAT_EVENT_BUS: valkey
       # Timings réalistes du relais SSE : la génération dure plusieurs secondes.
