@@ -380,6 +380,7 @@ un clip de 8 Mo ne passe jamais entièrement en mémoire, et `post_max_size` ne 
 | `404` | `id` inconnu |
 | `413` | corps > 32 Mo |
 | `415` | corps qui n'est pas un MP4 (signature `ftyp` absente) — le fichier partiel est supprimé |
+| `507` | filesystem du volume média occupé à ≥ 95 % (`CAMERA_MEDIA_FULL_PERCENT`) — rien n'est écrit |
 | `401` / `403` | pas de session, CSRF absent ou invalide, session sans `ROLE_VIEWER` |
 
 Le client ne réessaie pas : un clip perdu vaut mieux qu'une file d'uploads qui sature le lien montant.
@@ -399,7 +400,9 @@ d'administration.
 | `GET /api/camera/events/{id}/clip.mp4` | `video/mp4` d'origine, uniquement tant que la conversion n'a pas eu lieu |
 
 Auth : session `ROLE_VIEWER` ; pas de CSRF sur un `GET`. Les réponses sont `private` (une heure de
-cache navigateur), le cookie de session étant la seule clé d'accès.
+cache navigateur), le cookie de session étant la seule clé d'accès. Une vidéo libérée par le budget
+d'espace ou par la rotation du quota répond `404` : le cliché et les métadonnées de l'incident
+restent disponibles, la vidéo n'existe plus (voir §7.3).
 
 La page web `GET /camera/events` liste les 50 derniers incidents (filtre `?camera=<nom>`) avec les
 vignettes et un lecteur vidéo ; elle est liée depuis `/camera` et le panneau « Historique ». Elle
@@ -413,9 +416,10 @@ poids d'origine, poids WebM, gain) et relance de la conversion.
 ## 7.3 Stockage et rétention
 
 - Table MySQL `camera_event` : `camera`, `detected_at`, `confidence`, `snapshot_path`, `clip_path`,
-  `clip_duration_ms`, `clip_bytes`, `webm_path`, `webm_bytes`, `created_at`.
+  `clip_duration_ms`, `clip_bytes`, `webm_path`, `webm_bytes`, **`snapshot_bytes`** (poids du JPEG,
+  utilisée avec `clip_bytes` et `webm_bytes` pour le calcul du budget), `created_at`.
 - Fichiers sur le volume `CAMERA_MEDIA_PATH` (production : volume nommé `camera_media` monté sur
-  `/srv/camera-media`, y compris pour le worker `messenger`), rangés en
+  `/srv/camera-media`, y compris pour les workers `messenger` et `scheduler`), rangés en
   `Y/m/d/<id>-snapshot.jpg`, `-clip.mp4` (transitoire) et `-clip.webm`. Les chemins stockés sont
   relatifs au volume, donc un volume déplacé ou restauré ne demande aucune mise à jour de la base.
 - Conversion : WebM VP9 360p, `-crf 40`, sans audio — un clip de 10 s tombe autour de
@@ -428,10 +432,34 @@ poids d'origine, poids WebM, gain) et relance de la conversion.
   l'edit list (`-ignore_editlist 1`), compte les images avec `ffprobe` et réimpose un rythme constant
   (`setpts=N/(fps*TB)`, `-r fps`, `-fps_mode cfr`), `fps` étant `images / durée annoncée` borné à
   5–30 i/s. Le rythme réel de lecture est ainsi conservé.
-- Rétention : `CAMERA_EVENT_RETENTION_DAYS` (30 jours par défaut) et `CAMERA_EVENT_MAX_PER_CAMERA`
-  (200 incidents par caméra, les plus anciens partent d'abord). La purge se déclenche
-  opportunistement à l'arrivée d'un événement, au plus une fois par heure ; un échec de purge est
-  journalisé sans faire échouer l'événement.
+
+La rétention ne se fait plus par âge ni par nombre d'événements, mais par **budget d'espace** et
+**quota vidéo par caméra**.
+
+- **Budget global d'espace** : `SUM(snapshot_bytes) + SUM(webm_bytes)` doit rester sous
+  `CAMERA_MEDIA_MAX_BYTES` (défaut 17 179 869 184 octets, soit 16 GiB). Au-delà, les vidéos les plus
+  anciennes sont libérées d'abord (fichier WebM ou MP4 supprimé, `webm_path`/`clip_path` remis à
+  `NULL` — la ligne et le cliché sont conservés), puis les événements entiers du plus ancien au plus
+  récent si toutes les vidéos ont déjà été libérées. La purge s'arrête à 95 % du budget pour éviter
+  de repartir à chaque envoi. Il n'y a **aucun plancher d'âge** : un clip peut disparaître le jour
+  même sous forte pression, et la libération d'un WebM est **définitive** (le MP4 d'origine n'est pas
+  conservé serveur, il reste sur l'appareil). Les MP4 en attente de conversion ne comptent pas dans
+  le budget et ne déclenchent aucune éviction : un dépassement temporaire est accepté, la tâche
+  horaire rattrape. La purge tourne à chaque création d'événement, après chaque conversion réussie,
+  et dans la tâche planifiée horaire (voir plus bas).
+- **Quota vidéo par caméra** : au plus `CAMERA_VIDEOS_PER_CAMERA_PER_DAY` (200) vidéos par caméra sur
+  une fenêtre glissante de 24 h. À l'arrivée d'une vidéo de plus, la vidéo la plus ancienne de la
+  même caméra dans la fenêtre est libérée (rotation) ; la ligne et le cliché restent, et l'écran
+  d'administration affiche « Vidéo libérée (budget disque) ».
+- **Garde-fou d'écriture** : si le filesystem du volume est occupé à ≥
+  `CAMERA_MEDIA_FULL_PERCENT` (95 %), l'upload de clip reçoit un **`507`** et rien n'est écrit.
+- **Tâche planifiée horaire** (cron `40 * * * *` du `ScheduleProvider`, service `scheduler`) :
+  balayage des fichiers orphelins (média sans ligne `camera_event`, ou chemin qui ne correspond
+  plus — marge de `CAMERA_MEDIA_SWEEP_GRACE_HOURS` (6 h) pour ne pas toucher une conversion en
+  cours), remplissage des tailles `NULL` des événements antérieurs à la colonne `snapshot_bytes`,
+  mesure exacte du volume, puis purge de sécurité du budget.
+- **Commande manuelle** : `php bin/console app:camera:prune-media [--dry-run] [--grace-hours=6]`.
+  Un échec de purge est journalisé sans faire échouer l'événement.
 
 Mise en service (déploiement de l'API, relais TURN, installation et recette de
 l'application Android) : voir [CAMERA_APP_ROLLOUT.md](CAMERA_APP_ROLLOUT.md).

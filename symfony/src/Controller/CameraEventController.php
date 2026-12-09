@@ -121,7 +121,8 @@ class CameraEventController
         $snapshotStored = false;
         if ($jpeg !== null) {
             try {
-                $event->setSnapshotPath($this->storage->storeSnapshot($event, $jpeg));
+                $event->setSnapshotPath($this->storage->storeSnapshot($event, $jpeg))
+                    ->setSnapshotBytes(strlen($jpeg));
                 $this->entityManager->flush();
                 $snapshotStored = true;
             } catch (\RuntimeException $exception) {
@@ -150,7 +151,7 @@ class CameraEventController
 
         $this->keyValues->setValue(KeyValueKey::CameraMotion, $existing);
 
-        $this->pruneQuietly($camera);
+        $this->pruneQuietly();
 
         if ($jpeg === null) {
             return new Response('', Response::HTTP_NO_CONTENT);
@@ -165,11 +166,10 @@ class CameraEventController
         );
     }
 
-    private function pruneQuietly(string $camera): void
+    private function pruneQuietly(): void
     {
         try {
-            $this->retention->pruneCamera($camera);
-            $this->retention->pruneIfDue();
+            $this->retention->enforceMediaBudget();
         } catch (\Throwable $exception) {
             $this->logger->warning('Purge des événements caméra impossible', ['exception' => $exception]);
         }

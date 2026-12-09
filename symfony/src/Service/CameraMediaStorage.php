@@ -18,8 +18,10 @@ class CameraMediaStorage
     private const CLIP_SUFFIX = '-clip.mp4';
     private const WEBM_SUFFIX = '-clip.webm';
 
-    public function __construct(private readonly string $cameraMediaPath)
-    {
+    public function __construct(
+        private readonly string $cameraMediaPath,
+        private readonly int $cameraMediaFullPercent = 95,
+    ) {
     }
 
     public function storeSnapshot(CameraEvent $event, string $jpeg): string
@@ -119,5 +121,68 @@ class CameraMediaStorage
     private function relativePath(CameraEvent $event, string $suffix): string
     {
         return $event->getDetectedAt()->format('Y/m/d').'/'.$event->getId().$suffix;
+    }
+
+    /** Free bytes of the filesystem hosting the media root, null if unknown. */
+    public function freeSpaceBytes(): ?int
+    {
+        $free = @disk_free_space($this->cameraMediaPath);
+
+        return $free === false ? null : (int) $free;
+    }
+
+    /** Total bytes of the filesystem hosting the media root, null if unknown. */
+    public function totalBytes(): ?int
+    {
+        $total = @disk_total_space($this->cameraMediaPath);
+
+        return $total === false ? null : (int) $total;
+    }
+
+    /** Sum of the sizes of every file under the media root, 0 when absent. */
+    public function usedBytes(): int
+    {
+        $used = 0;
+        foreach ($this->scanFiles() as $size) {
+            $used += $size;
+        }
+
+        return $used;
+    }
+
+    /**
+     * Every file under the media root, as relative path => size in bytes.
+     *
+     * @return \Generator<string, int>
+     */
+    public function scanFiles(): \Generator
+    {
+        if (!is_dir($this->cameraMediaPath)) {
+            return;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->cameraMediaPath, \FilesystemIterator::SKIP_DOTS),
+        );
+        foreach ($iterator as $file) {
+            if (!$file->isFile()) {
+                continue;
+            }
+            $root = rtrim($this->cameraMediaPath, '/').'/';
+            $relative = str_replace('\\', '/', substr($file->getPathname(), \strlen($root)));
+
+            yield $relative => (int) @filesize($file->getPathname());
+        }
+    }
+
+    /** True when the filesystem hosting the media root is nearly full. */
+    public function isNearlyFull(): bool
+    {
+        $total = $this->totalBytes();
+        $free = $this->freeSpaceBytes();
+        if ($total === null || $free === null || $total <= 0) {
+            return false;
+        }
+
+        return (int) round(100 * (1 - $free / $total)) >= $this->cameraMediaFullPercent;
     }
 }

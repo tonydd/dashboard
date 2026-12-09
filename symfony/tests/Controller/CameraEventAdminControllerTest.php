@@ -109,6 +109,43 @@ final class CameraEventAdminControllerTest extends WebTestCase
         }
     }
 
+    public function testListShowsTheMediaUsageBlock(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-admin-media', ['ROLE_ADMIN']));
+        $event = $this->createEvent(withSnapshot: true);
+
+        try {
+            $client->request('GET', '/ornithorynque/camera-events');
+            $content = (string) $client->getResponse()->getContent();
+
+            self::assertResponseIsSuccessful();
+            // Bloc d'occupation : octets utilisés, budget et nombre d'événements.
+            self::assertStringContainsString('Go occupés', $content);
+            self::assertMatchesRegularExpression('/\d+ événements?/', $content);
+        } finally {
+            $this->removeEvent($event);
+        }
+    }
+
+    public function testDetailOfAReleasedVideoExplainsTheDiskBudget(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-admin-released', ['ROLE_ADMIN']));
+        // Un cliché sans aucune vidéo : la rétention a libéré le WebM.
+        $event = $this->createEvent(withSnapshot: true);
+
+        try {
+            $client->request('GET', '/ornithorynque/camera-events/'.$event->getId());
+            $content = (string) $client->getResponse()->getContent();
+
+            self::assertResponseIsSuccessful();
+            self::assertStringContainsString('Vidéo libérée (budget disque).', $content);
+        } finally {
+            $this->removeEvent($event);
+        }
+    }
+
     public function testDetailOfAnUnknownEventIsNotFound(): void
     {
         $client = static::createClient();

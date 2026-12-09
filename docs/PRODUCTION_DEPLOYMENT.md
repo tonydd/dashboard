@@ -192,3 +192,5 @@ Les commandes Compose utilisent le nom de projet fixe `dashboard-prod` afin de c
 docker compose -p dashboard-prod --env-file /dev/shm/.../.env.compose.prod -f compose.prod.yml ps
 docker compose -p dashboard-prod --env-file /dev/shm/.../.env.compose.prod -f compose.prod.yml logs -f web php scheduler messenger webcam-ws database valkey
 ```
+
+Le volume `camera_media` est purgé automatiquement (budget disque, cf. `docs/CAMERA_WEBSERVICE.md` §7.3). Les MP4 de conversions échouées peuvent être inspectés puis purgés avec `php bin/console messenger:failed:show` et `php bin/console messenger:failed:remove`, à exécuter dans le conteneur `messenger`.

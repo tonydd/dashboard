@@ -32,14 +32,20 @@ parameters:
     cameraTurnTtlDefault: 3600
     cameraTurnTtl: '%env(int:default:cameraTurnTtlDefault:CAMERA_TURN_TTL)%'
     # Clichés et clips des événements de mouvement : volume dédié hors du dépôt
-    # en production (`CAMERA_MEDIA_PATH`), rétention en jours et plafond par
-    # caméra pour que le disque ne se remplisse jamais.
+    # en production (`CAMERA_MEDIA_PATH`). Budget d'espace global, quota vidéo
+    # par caméra sur 24 h glissantes et garde-fou de saturation du volume.
     cameraMediaPathDefault: '%kernel.project_dir%/var/camera-media'
     cameraMediaPath: '%env(default:cameraMediaPathDefault:CAMERA_MEDIA_PATH)%'
-    cameraEventRetentionDaysDefault: 30
-    cameraEventRetentionDays: '%env(int:default:cameraEventRetentionDaysDefault:CAMERA_EVENT_RETENTION_DAYS)%'
-    cameraEventMaxPerCameraDefault: 200
-    cameraEventMaxPerCamera: '%env(int:default:cameraEventMaxPerCameraDefault:CAMERA_EVENT_MAX_PER_CAMERA)%'
+    cameraMediaMaxBytesDefault: 17179869184
+    cameraMediaMaxBytes: '%env(int:default:cameraMediaMaxBytesDefault:CAMERA_MEDIA_MAX_BYTES)%'
+    cameraVideosPerCameraPerDayDefault: 200
+    cameraVideosPerCameraPerDay: '%env(int:default:cameraVideosPerCameraPerDayDefault:CAMERA_VIDEOS_PER_CAMERA_PER_DAY)%'
+    cameraMediaFullPercentDefault: 95
+    cameraMediaFullPercent: '%env(int:default:cameraMediaFullPercentDefault:CAMERA_MEDIA_FULL_PERCENT)%'
+    # Grâce avant de traiter un fichier au balayage : une conversion ffmpeg en
+    # cours peut laisser un média sans ligne flushée pendant plusieurs minutes.
+    cameraMediaSweepGraceHoursDefault: 6
+    cameraMediaSweepGraceHours: '%env(int:default:cameraMediaSweepGraceHoursDefault:CAMERA_MEDIA_SWEEP_GRACE_HOURS)%'
     # Binaire ffmpeg utilisé par le worker pour compresser les clips en WebM.
     cameraFfmpegBinaryDefault: 'ffmpeg'
     cameraFfmpegBinary: '%env(default:cameraFfmpegBinaryDefault:CAMERA_FFMPEG_BINARY)%'
@@ -158,8 +164,10 @@ services:
             $openWeatherLang: '%openWeatherLang%'
             $fuelStationName: '%fuelStationName%'
             $cameraMediaPath: '%cameraMediaPath%'
-            $cameraEventRetentionDays: '%cameraEventRetentionDays%'
-            $cameraEventMaxPerCamera: '%cameraEventMaxPerCamera%'
+            $cameraMediaMaxBytes: '%cameraMediaMaxBytes%'
+            $cameraVideosPerCameraPerDay: '%cameraVideosPerCameraPerDay%'
+            $cameraMediaFullPercent: '%cameraMediaFullPercent%'
+            $cameraMediaSweepGraceHours: '%cameraMediaSweepGraceHours%'
             $cameraFfmpegBinary: '%cameraFfmpegBinary%'
             $cameraFfprobeBinary: '%cameraFfprobeBinary%'
             $cameraWsInternalHost: '%cameraWsInternalHost%'

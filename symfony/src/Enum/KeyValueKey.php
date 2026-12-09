@@ -37,5 +37,8 @@ enum KeyValueKey: string
     case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
     case CameraMotion = 'camera_motion';
+    // Plus écrite depuis que la purge caméra ne passe plus par une garde
+    // horaire, mais conservée : les bases existantes portent encore cette clé,
+    // et Doctrine refuse d'hydrater une valeur absente de l'énumération.
     case CameraEventPrune = 'camera_event_prune';
 }

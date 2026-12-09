@@ -14,6 +14,7 @@ class ServerMetricsService
         private readonly EntityManagerInterface $entityManager,
         private readonly ServerStatRepository $serverStats,
         private readonly DockerStatsService $dockerStats,
+        private readonly CameraEventRetention $cameraRetention,
         private readonly string $procPath = '/proc',
         private readonly string $sysThermalPath = '/sys/class/thermal',
         private readonly string $diskPath = '/var/www/html',
@@ -41,6 +42,9 @@ class ServerMetricsService
             'gpuLoadPercent' => $this->readGpuLoadPercent(),
             'phpProcessCount' => $this->getPhpProcessCount(),
             'opcache' => $this->readOpcacheStatus(),
+            // Occupation du volume média caméra via la rétention (le service ne
+            // connaît pas lui-même le budget, exprimé en paramètre).
+            'cameraMedia' => $this->cameraRetention->mediaUsage(),
         ];
     }
 

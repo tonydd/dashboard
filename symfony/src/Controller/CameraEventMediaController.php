@@ -2,11 +2,14 @@
 
 namespace App\Controller;
 
+use App\Entity\CameraEvent;
 use App\Message\TranscodeCameraClip;
 use App\Repository\CameraEventRepository;
+use App\Service\CameraEventRetention;
 use App\Service\CameraMediaStorage;
 use App\Service\MediaTooLargeException;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -32,6 +35,8 @@ class CameraEventMediaController extends AbstractController
         private readonly CameraMediaStorage $storage,
         private readonly EntityManagerInterface $entityManager,
         private readonly MessageBusInterface $messageBus,
+        private readonly CameraEventRetention $retention,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -48,6 +53,14 @@ class CameraEventMediaController extends AbstractController
         $stream = $request->getContent(true);
         if (!is_resource($stream)) {
             return new Response('Un corps de requête est requis.', Response::HTTP_BAD_REQUEST);
+        }
+
+        // Garde-fou d'écriture : un volume à saturation refuserait le clip de
+        // toute façon, on répond 507 avant d'avoir stocké quoi que ce soit.
+        if ($this->storage->isNearlyFull()) {
+            $this->logger->warning('Volume média caméra saturé, clip refusé', ['event' => $id]);
+
+            return new Response('Espace de stockage média saturé.', Response::HTTP_INSUFFICIENT_STORAGE);
         }
 
         try {
@@ -72,11 +85,24 @@ class CameraEventMediaController extends AbstractController
         // Le worker lit la ligne en base : elle doit être écrite avant que le
         // message ne parte, sinon il ne voit ni le clip ni sa durée.
         $this->entityManager->flush();
+        // Quota glissant : si la caméra dépasse son quota de vidéos sur 24 h, la
+        // plus ancienne est libérée — y compris potentiellement celle-ci. Le 204
+        // reste renvoyé, l'événement et son cliché subsistent.
+        $this->enforceQuotaQuietly($event);
         // Conversion hors requête : le worker `async` produit le WebM et
         // supprime le MP4 une fois la copie compressée écrite.
         $this->messageBus->dispatch(new TranscodeCameraClip((int) $event->getId()));
 
         return new Response('', Response::HTTP_NO_CONTENT);
+    }
+
+    private function enforceQuotaQuietly(CameraEvent $event): void
+    {
+        try {
+            $this->retention->enforceDailyVideoQuota($event);
+        } catch (\Throwable $exception) {
+            $this->logger->warning('Quota vidéo par caméra non appliqué', ['exception' => $exception]);
+        }
     }
 
     #[Route('/api/camera/events/{id}/snapshot.jpg', name: 'api_camera_event_snapshot', methods: ['GET'], requirements: ['id' => '\d+'])]

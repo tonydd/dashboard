@@ -91,6 +91,9 @@ services:
     environment: *app_environment
     volumes:
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:/srv/backgrounds:ro
+      # La purge horaire supprime des fichiers du volume média : il doit être
+      # monté dans le scheduler aussi.
+      - camera_media:/srv/camera-media
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       database:

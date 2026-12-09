@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Entity\CameraEvent;
 use App\Message\TranscodeCameraClip;
 use App\Repository\CameraEventRepository;
+use App\Service\CameraEventRetention;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -28,6 +29,7 @@ class CameraEventAdminController extends AbstractController
     public function __construct(
         private readonly CameraEventRepository $events,
         private readonly MessageBusInterface $messageBus,
+        private readonly CameraEventRetention $retention,
     ) {
     }
 
@@ -56,6 +58,7 @@ class CameraEventAdminController extends AbstractController
             'page' => $page,
             'pages' => $pages,
             'total' => $total,
+            'media' => $this->retention->mediaUsage(),
         ]);
     }
 

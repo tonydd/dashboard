@@ -4,6 +4,7 @@ namespace App\Tests\Service;
 
 use App\Entity\ServerStat;
 use App\Repository\ServerStatRepository;
+use App\Service\CameraEventRetention;
 use App\Service\DockerStatsService;
 use App\Service\ServerMetricsService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -17,6 +18,7 @@ final class ServerMetricsServiceTest extends TestCase
             $this->createMock(EntityManagerInterface::class),
             $this->createMock(ServerStatRepository::class),
             $this->createMock(DockerStatsService::class),
+            $this->createMock(CameraEventRetention::class),
             procPath: '/path/that/does/not/exist',
             sysThermalPath: '/path/that/does/not/exist',
             diskPath: '/path/that/does/not/exist',
@@ -56,6 +58,7 @@ final class ServerMetricsServiceTest extends TestCase
                 $this->createMock(EntityManagerInterface::class),
                 $this->createMock(ServerStatRepository::class),
                 $this->createMock(DockerStatsService::class),
+                $this->createMock(CameraEventRetention::class),
                 procPath: $procPath,
                 sysThermalPath: '/path/that/does/not/exist',
                 diskPath: '/path/that/does/not/exist',
@@ -97,6 +100,7 @@ final class ServerMetricsServiceTest extends TestCase
             $this->createMock(EntityManagerInterface::class),
             $repository,
             $this->createMock(DockerStatsService::class),
+            $this->createMock(CameraEventRetention::class),
             sysThermalPath: '/path/that/does/not/exist',
         );
 
@@ -123,6 +127,7 @@ final class ServerMetricsServiceTest extends TestCase
             $this->createMock(EntityManagerInterface::class),
             $repository,
             $this->createMock(DockerStatsService::class),
+            $this->createMock(CameraEventRetention::class),
             sysThermalPath: '/path/that/does/not/exist',
         );
 

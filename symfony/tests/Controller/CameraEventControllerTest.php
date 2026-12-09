@@ -2,7 +2,9 @@
 
 namespace App\Tests\Controller;
 
+use App\Entity\CameraEvent;
 use App\Entity\DashboardUser;
+use App\Service\CameraMediaStorage;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -295,6 +297,77 @@ final class CameraEventControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(404);
     }
 
+    public function testSnapshotStoresItsByteSize(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-bytes-test'));
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $this->csrfToken($client)],
+            content: $this->payload($this->uniqueCamera(), ['snapshot' => base64_encode($this->jpeg())]),
+        );
+        self::assertResponseStatusCodeSame(201);
+        $id = json_decode($client->getResponse()->getContent(), true)['id'];
+
+        try {
+            $event = $this->findEvent($id);
+            self::assertNotNull($event);
+            // L'octetmage sert au budget d'espace : il doit être le poids réel du JPEG décodé.
+            self::assertSame(strlen($this->jpeg()), $event->getSnapshotBytes(), 'strlen du JPEG décodé, pas du base64.');
+        } finally {
+            $this->removeEvent($id);
+        }
+    }
+
+    public function testClipUploadReturns507WhenTheVolumeIsNearlyFull(): void
+    {
+        $client = static::createClient();
+        $client->disableReboot();
+        $client->loginUser($this->persistUser('camera-event-507-test'));
+
+        // Le service est remplacé AVANT toute requête : une fois instancié par
+        // le conteneur, il n'est plus remplaçable. Seuil à 0 % sur le vrai
+        // dossier média : seul le garde-fou d'écriture réagit, les clichés
+        // continuent d'être écrits au bon endroit.
+        $mediaPath = (string) static::getContainer()->getParameter('cameraMediaPath');
+        $realStorage = new CameraMediaStorage($mediaPath);
+        static::getContainer()->set(CameraMediaStorage::class, new CameraMediaStorage($mediaPath, 0));
+
+        $csrf = $this->csrfToken($client);
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($this->uniqueCamera(), ['snapshot' => base64_encode($this->jpeg())]),
+        );
+        self::assertResponseStatusCodeSame(201);
+        $id = json_decode($client->getResponse()->getContent(), true)['id'];
+        $event = $this->findEvent($id);
+        self::assertNotNull($event);
+
+        try {
+            $client->request(
+                'PUT',
+                '/api/camera/events/'.$id.'/clip',
+                server: ['CONTENT_TYPE' => 'video/mp4', 'HTTP_X_CSRF_TOKEN' => $csrf],
+                content: $this->mp4(),
+            );
+
+            self::assertResponseStatusCodeSame(507);
+            self::assertStringContainsString('Espace de stockage média saturé.', (string) $client->getResponse()->getContent());
+            self::assertFileDoesNotExist(
+                $this->absoluteOf($realStorage, $realStorage->clipPath($event)),
+                'Aucun fichier n’est écrit quand le volume est saturé.',
+            );
+            self::assertNull($this->findEvent($id)?->getClipPath(), 'La ligne ne référence aucun clip.');
+        } finally {
+            $this->removeEvent($id);
+        }
+    }
+
     public function testEventsPageRequiresLogin(): void
     {
         $client = static::createClient();
@@ -330,6 +403,37 @@ final class CameraEventControllerTest extends WebTestCase
         self::assertInstanceOf(BinaryFileResponse::class, $response);
 
         return (string) file_get_contents($response->getFile()->getPathname());
+    }
+
+    private function findEvent(int $id): ?CameraEvent
+    {
+        static::getContainer()->get('doctrine')->getManager()->clear();
+
+        return static::getContainer()->get('doctrine')->getRepository(CameraEvent::class)->find($id);
+    }
+
+    /** Nettoyage : la ligne et ses fichiers ne doivent pas fuiter vers les autres tests. */
+    private function removeEvent(int $id): void
+    {
+        $entityManager = static::getContainer()->get('doctrine')->getManager();
+        $storage = static::getContainer()->get(CameraMediaStorage::class);
+        $event = $entityManager->find(CameraEvent::class, $id);
+        if ($event === null) {
+            return;
+        }
+        $storage->delete($event->getSnapshotPath());
+        $storage->delete($event->getClipPath());
+        $storage->delete($event->getWebmPath());
+        $entityManager->remove($event);
+        $entityManager->flush();
+    }
+
+    private function absoluteOf(CameraMediaStorage $storage, ?string $relative): string
+    {
+        $absolute = $storage->absolutePath($relative);
+        self::assertNotNull($absolute);
+
+        return $absolute;
     }
 
     private function jpeg(): string

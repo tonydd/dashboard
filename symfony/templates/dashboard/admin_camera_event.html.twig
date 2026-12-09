@@ -29,7 +29,7 @@
       </p>
     {% else %}
       <p class="admin-empty">
-        Aucune vidéo conservée pour ce mouvement : l’appareil n’a pas terminé l’envoi du clip.
+        {% if event.snapshotPath %}Vidéo libérée (budget disque).{% else %}Aucune vidéo conservée pour ce mouvement : l’appareil n’a pas terminé l’envoi du clip.{% endif %}
       </p>
     {% endif %}
 

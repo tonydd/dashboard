@@ -39,6 +39,9 @@ class CameraEvent
     #[ORM\Column(length: 255, nullable: true)]
     private ?string $snapshotPath = null;
 
+    #[ORM\Column(nullable: true)]
+    private ?int $snapshotBytes = null;
+
     #[ORM\Column(length: 255, nullable: true)]
     private ?string $clipPath = null;
 
@@ -97,6 +100,18 @@ class CameraEvent
     public function setSnapshotPath(?string $snapshotPath): static
     {
         $this->snapshotPath = $snapshotPath;
+
+        return $this;
+    }
+
+    public function getSnapshotBytes(): ?int
+    {
+        return $this->snapshotBytes;
+    }
+
+    public function setSnapshotBytes(?int $bytes): static
+    {
+        $this->snapshotBytes = $bytes;
 
         return $this;
     }

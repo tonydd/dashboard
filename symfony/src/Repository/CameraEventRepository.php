@@ -44,40 +44,84 @@ class CameraEventRepository extends ServiceEntityRepository
         return (int) $builder->getQuery()->getSingleScalarResult();
     }
 
+    /** Total bytes of the durable media (snapshots and WebM renditions). */
+    public function sumDurableBytes(): int
+    {
+        $value = $this->createQueryBuilder('event')
+            ->select('SUM(COALESCE(event.snapshotBytes, 0) + COALESCE(event.webmBytes, 0))')
+            ->getQuery()
+            ->getSingleScalarResult();
+
+        return (int) $value;
+    }
+
+    /** Videos (MP4 or WebM still on disk) of [camera] since [since]. */
+    public function countVideosSince(string $camera, \DateTimeImmutable $since): int
+    {
+        return (int) $this->videosSinceBuilder($camera, $since)
+            ->select('COUNT(event.id)')
+            ->getQuery()
+            ->getSingleScalarResult();
+    }
+
     /**
-     * Events beyond the per-camera cap, oldest first.
+     * Oldest videos of [camera] since [since], skipping [excludeId].
      *
      * @return list<CameraEvent>
      */
-    public function findOverflow(string $camera, int $keep): array
+    public function findOldestVideoSince(string $camera, \DateTimeImmutable $since, int $excludeId, int $limit = 200): array
     {
-        $ids = $this->createQueryBuilder('event')
-            ->select('event.id')
-            ->andWhere('event.camera = :camera')
-            ->setParameter('camera', $camera)
-            ->orderBy('event.detectedAt', 'DESC')
-            ->addOrderBy('event.id', 'DESC')
-            ->setMaxResults(10000)
-            ->getQuery()
-            ->getSingleColumnResult();
-
-        $stale = array_slice($ids, $keep);
-        if ($stale === []) {
-            return [];
-        }
-
-        return $this->findBy(['id' => $stale]);
-    }
-
-    /** @return list<CameraEvent> */
-    public function findOlderThan(\DateTimeImmutable $cutoff, int $limit = 500): array
-    {
-        return $this->createQueryBuilder('event')
-            ->andWhere('event.createdAt < :cutoff')
-            ->setParameter('cutoff', $cutoff)
-            ->orderBy('event.createdAt', 'ASC')
+        return $this->videosSinceBuilder($camera, $since)
+            ->andWhere('event.id != :exclude')
+            ->setParameter('exclude', $excludeId)
+            ->orderBy('event.detectedAt', 'ASC')
+            ->addOrderBy('event.id', 'ASC')
             ->setMaxResults($limit)
             ->getQuery()
             ->getResult();
+    }
+
+    /** @return list<CameraEvent> */
+    public function findOldestWithWebm(int $limit): array
+    {
+        return $this->createQueryBuilder('event')
+            ->andWhere('event.webmPath IS NOT NULL')
+            ->orderBy('event.detectedAt', 'ASC')
+            ->addOrderBy('event.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+    }
+
+    /** @return list<CameraEvent> */
+    public function findOldest(int $limit): array
+    {
+        return $this->createQueryBuilder('event')
+            ->orderBy('event.detectedAt', 'ASC')
+            ->addOrderBy('event.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+    }
+
+    /** Oldest detection still stored, null when the table is empty. */
+    public function findOldestDetectedAt(): ?\DateTimeImmutable
+    {
+        $value = $this->createQueryBuilder('event')
+            ->select('MIN(event.detectedAt)')
+            ->getQuery()
+            ->getSingleScalarResult();
+
+        return $value !== null ? new \DateTimeImmutable($value) : null;
+    }
+
+    private function videosSinceBuilder(string $camera, \DateTimeImmutable $since): \Doctrine\ORM\QueryBuilder
+    {
+        return $this->createQueryBuilder('event')
+            ->andWhere('event.camera = :camera')
+            ->setParameter('camera', $camera)
+            ->andWhere('event.detectedAt >= :since')
+            ->setParameter('since', $since)
+            ->andWhere('event.webmPath IS NOT NULL OR event.clipPath IS NOT NULL');
     }
 }

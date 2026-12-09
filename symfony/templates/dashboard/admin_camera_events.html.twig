@@ -14,6 +14,13 @@
     </p>
   {% endif %}
 
+  {% if media is defined %}
+    <p class="status-detail admin-flash">
+      Vidéos : {{ (media.usedBytes / 1073741824)|round(1) }} Go / {{ (media.budgetBytes / 1073741824)|round(1) }} Go occupés
+      — {{ media.events }} événement{{ media.events > 1 ? 's' }}{% if media.oldestDetectedAt %}, plus ancien conservé du {{ media.oldestDetectedAt|date('d/m/Y') }}{% endif %}
+    </p>
+  {% endif %}
+
   {% if events is empty %}
     <p class="admin-empty">Aucun mouvement enregistré pour l’instant.</p>
   {% else %}

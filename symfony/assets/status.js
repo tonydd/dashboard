@@ -96,6 +96,13 @@ function renderServer(server) {
       `${server.disk.usedPercent} % utilisé`,
       `${formatBytes(server.disk.freeBytes)} libres sur ${formatBytes(server.disk.totalBytes)}`,
     );
+    const media = card('disk')?.querySelector('[data-status-media]');
+    if (media) {
+      const cameraMedia = server.cameraMedia;
+      media.textContent = cameraMedia
+        ? `Médias caméra : ${formatBytes(cameraMedia.usedBytes)} / ${formatBytes(cameraMedia.budgetBytes)}`
+        : '';
+    }
   }
 
   if (server.uptimeSeconds !== null && server.uptimeSeconds !== undefined) {
