@@ -4,8 +4,7 @@ Le service Caddy Docker termine le TLS et sert de point d'entrée au dashboard e
 
 Services et ports :
 
-- Le projet externe `caddy-front` publie les ports TCP 80/443 et UDP 443 ; ses volumes persistent les certificats et la configuration.
-- L'ancien service `web` de `compose.prod.yml` est conservé pour le retour arrière. Le script de déploiement de cette version ne le démarre plus ; une ancienne version peut encore le redémarrer.
+- Le projet externe `caddy-front` publie les ports TCP 80/443 et UDP 443 ; ses volumes persistent les certificats et la configuration. Il termine le TLS et sert de proxy : `compose.prod.yml` ne contient plus de service `web`.
 - `php` sert Symfony/Apache sur `127.0.0.1:9100` par défaut.
 - `php` sert aussi `/apk/*` en statique depuis le volume nommé `apk_media` (APK du client Android). Le
   déploiement ne remplit ni ne recrée ce volume : le binaire y est déposé une fois, selon
@@ -20,7 +19,7 @@ Services et ports :
 
 La configuration et les procédures du proxy se trouvent dans le projet indépendant [Caddy-front](file:///home/anthony/Nextcloud/Logiciels/Caddy-front) sur le poste de développement, copié dans `/home/deploy/caddy-front` sur le serveur. Il route les domaines dashboard et ancien domaine API vers Symfony, `/camera-ws` vers `webcam-ws`, et le domaine Nextcloud vers le tunnel hôte sur le port 8888. Le service d'images utilise le port hôte 9000 et exige le jeton de slideshow. L'ancien domaine API reste actif par précaution ; le site de test n'est plus servi. `host.docker.internal` est relié à la passerelle Docker de l'hôte : les tunnels doivent être accessibles depuis celle-ci, sans être accessibles depuis Internet.
 
-Caddy obtient et renouvelle ses certificats automatiquement ; les domaines doivent résoudre vers le serveur et les ports 80/443 être accessibles depuis Internet. Ne pas supprimer `caddy_data` lors d'un redéploiement et inclure ce volume dans les sauvegardes. L'Apache hôte doit être arrêté avant le démarrage de Caddy sur ces ports. Désactiver le timer Certbot utilisant Apache après avoir validé les certificats Caddy.
+Caddy obtient et renouvelle ses certificats automatiquement ; les domaines doivent résoudre vers le serveur et les ports 80/443 être accessibles depuis Internet. Ne pas supprimer `caddy_data` lors d'un redéploiement et inclure ce volume dans les sauvegardes. Caddy est le seul terminateur TLS : l'Apache hôte et son timer Certbot ne sont plus utilisés.
 
 Laisser `CAMERA_WS_URL` vide dans le `.env` Symfony : le navigateur déduit automatiquement `wss://…/camera-ws`. Les intégrations utilisent `/api/...`. Sans images `.jpg` locales, `/api/background` répond `404`.
 
@@ -127,7 +126,7 @@ Générer la paire avec la procédure protégée de [configuration locale](LOCAL
 
 Pour la rotation, générer une nouvelle paire, remplacer les deux clés simultanément dans l'archive et redéployer afin de recréer `php`, `scheduler` et `messenger` avec les mêmes valeurs. Prévoir une réactivation sur chaque appareil inscrit avec l'ancienne clé publique ; ne pas supprimer l'ancienne paire avant d'avoir organisé cette transition.
 
-Pour préparer l'archive, partir de l'archive actuelle, la déchiffrer dans un dossier temporaire sous `/dev/shm`, puis y ajouter ou remplacer `.env.compose.prod`. Copier les valeurs du modèle `.env.compose.prod.example` et renseigner les identifiants MySQL et les ports loopback libres (`9100` pour PHP, `9101` pour l'ancien proxy et `9102` pour la caméra par défaut).
+Pour préparer l'archive, partir de l'archive actuelle, la déchiffrer dans un dossier temporaire sous `/dev/shm`, puis y ajouter ou remplacer `.env.compose.prod`. Copier les valeurs du modèle `.env.compose.prod.example` et renseigner les identifiants MySQL et les ports loopback libres (`9100` pour PHP et `9102` pour la caméra par défaut).
 
 Deux scripts modifient l'archive chiffrée en place (déchiffrement en RAM, vérification post-réencrypt, sauvegarde `.bak` puis remplacement atomique) :
 

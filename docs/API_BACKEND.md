@@ -12,7 +12,7 @@ séparément : [CAMERA_WEBSERVICE.md](CAMERA_WEBSERVICE.md).
 | Environnement | URL de base | Remarques |
 |---|---|---|
 | Dev local (Docker Compose) | `http://localhost:8000` | `compose.yml`, service `php` |
-| Production | `https://<hôte public>` | Apache TLS devant le backend `127.0.0.1:9100` |
+| Production | `https://<hôte public>` | Caddy-front (TLS) devant le backend `127.0.0.1:9100` |
 
 Toutes les routes sont en HTTPS en production. Les cookies de session sont
 `HttpOnly`, `SameSite=Lax`, `Secure` en production : l'application doit donc
