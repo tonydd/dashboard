@@ -86,6 +86,27 @@ PROMPT;
     }
 
     /**
+     * Variante sans lecture en base : l'historique est fourni explicitement et
+     * aucune section « profil » ou « mémoire » n'est ajoutée. Réservée au rejeu
+     * hors base du pipeline de distillation, qui ne transmet que des messages
+     * déjà anonymisés et ne doit donc pas y mêler de données personnelles.
+     *
+     * @param array<int, array{role: string, content: string}> $history messages antérieurs au message courant
+     *
+     * @return array<int, array{role: string, content: string}>
+     */
+    public function buildSynthesisFromMessages(string $systemPrompt, array $history, string $currentUserContent): array
+    {
+        $prompt = [['role' => 'system', 'content' => $systemPrompt]];
+        foreach ($history as $message) {
+            $prompt[] = ['role' => $message['role'], 'content' => $message['content']];
+        }
+        $prompt[] = ['role' => 'user', 'content' => $currentUserContent];
+
+        return $prompt;
+    }
+
+    /**
      * @return array<int, array{role: string, content: string}>
      */
     private function buildWithSystem(string $systemPrompt, ChatConversation $conversation, ?DashboardUser $user, int $window): array

@@ -550,6 +550,25 @@ PROMPT;
      */
     public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
+        return $this->planQueriesWithContext(
+            $question,
+            $level,
+            $this->hasPriorReply($conversation),
+            $this->planningContext($conversation),
+        );
+    }
+
+    /**
+     * Planification à partir d'un contexte récent déjà mis en forme, sans
+     * lecture de la conversation en base : partagée par planQueries() et par le
+     * rejeu hors base de la distillation.
+     *
+     * @param string $recentContext derniers échanges déjà mis en forme ('' si aucun)
+     *
+     * @return array{web: array<int, string>, shopping: array<int, string>}
+     */
+    private function planQueriesWithContext(string $question, ChatMessageLevel $level, bool $followup, string $recentContext): array
+    {
         if (trim($question) === '') {
             return ['web' => [], 'shopping' => []];
         }
@@ -557,12 +576,11 @@ PROMPT;
         // Relance (réponse assistant antérieure) : le profil avec raisonnement
         // léger décide si une recherche est nécessaire ; première question :
         // recherche systématique via le profil « fast » habituel.
-        $followup = $this->hasPriorReply($conversation);
         try {
             $raw = $this->middlewareClient->chat(
                 [
                     ['role' => 'system', 'content' => $this->planSystemPrompt($followup)],
-                    ['role' => 'user', 'content' => $this->planningUserPrompt($question, $conversation)],
+                    ['role' => 'user', 'content' => $this->planningUserPromptFromContext($question, $recentContext)],
                 ],
                 300,
                 0.15,
@@ -644,7 +662,11 @@ PROMPT;
      */
     private function planningUserPrompt(string $question, ChatConversation $conversation): string
     {
-        $context = $this->planningContext($conversation);
+        return $this->planningUserPromptFromContext($question, $this->planningContext($conversation));
+    }
+
+    private function planningUserPromptFromContext(string $question, string $context): string
+    {
         if ($context === '') {
             return $question;
         }
@@ -1072,38 +1094,42 @@ PROMPT;
         $lengthRules = $this->replyLengthRules($level);
         $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
 
+        return $this->contextBuilder->buildSynthesis(
+            $this->synthesisSystemPrompt($level, $maxWords, direct: $sources === []),
+            $conversation,
+            $conversation->getUser(),
+            $this->synthesisUserContent($question, $queries, $sources),
+            self::HISTORY_MESSAGES,
+        );
+    }
+
+    /**
+     * Message user de la synthèse : question courante, requêtes effectuées et
+     * extraits des sources. Factorisé pour que le rejeu hors base transmette au
+     * modèle exactement le même contenu que le flux normal.
+     *
+     * @param array<int, string>                                                     $queries
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     */
+    private function synthesisUserContent(string $question, array $queries, array $sources): string
+    {
         if ($sources === []) {
             // Relance sans recherche : réponse directe, sans extraits ni citations.
-            $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
+            return "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
                 ."QUESTION :\n".$question."\n\n"
                 ."Aucune recherche web n'a été effectuée pour cette réponse : réponds directement à partir de la conversation, sans citer de sources.";
-
-            return $this->contextBuilder->buildSynthesis(
-                $this->synthesisSystemPrompt($level, $maxWords, direct: true),
-                $conversation,
-                $conversation->getUser(),
-                $user,
-                self::HISTORY_MESSAGES,
-            );
         }
 
         $sourceBlocks = [];
         foreach ($sources as $source) {
             $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
         }
-        $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
+
+        return "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
             ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
             ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse.";
-
-        return $this->contextBuilder->buildSynthesis(
-            $this->synthesisSystemPrompt($level, $maxWords),
-            $conversation,
-            $conversation->getUser(),
-            $user,
-            self::HISTORY_MESSAGES,
-        );
     }
 
     /** Vrai si la conversation contient déjà une réponse assistant (échange précédent). */
@@ -1117,5 +1143,142 @@ PROMPT;
         }
 
         return false;
+    }
+
+    /**
+     * Découpe un préfixe de conversation en historique et question courante.
+     *
+     * @param array<int, array{role: string, content: string}> $messages
+     *
+     * @return array{0: array<int, array{role: string, content: string}>, 1: string}
+     */
+    private function splitPrefix(array $messages): array
+    {
+        $lastUserIndex = null;
+        foreach ($messages as $index => $message) {
+            if (($message['role'] ?? '') === 'user') {
+                $lastUserIndex = $index;
+            }
+        }
+        if ($lastUserIndex === null) {
+            throw new \InvalidArgumentException('Le préfixe de conversation doit se terminer par un message utilisateur.');
+        }
+
+        $history = [];
+        foreach (array_slice($messages, 0, $lastUserIndex) as $message) {
+            $role = (string) ($message['role'] ?? '');
+            if ($role === 'system') {
+                // Le prompt système du mode est ajouté par la synthèse.
+                continue;
+            }
+            $history[] = ['role' => $role, 'content' => (string) ($message['content'] ?? '')];
+        }
+
+        return [$history, (string) ($messages[$lastUserIndex]['content'] ?? '')];
+    }
+
+    /**
+     * Récupération web d'un tour hors base : planification puis SearXNG et
+     * extraction plein texte, exactement comme le flux normal. Le résultat est
+     * le « cliché de récupération » partagé par le rejeu local et le modèle
+     * enseignant : il ne doit jamais être recalculé entre les deux appels.
+     *
+     * @param array<int, array{role: string, content: string}> $messages préfixe se terminant par le message user du tour
+     *
+     * @return array{queries: array<int, string>, sources: array<int, array{id: int, title: string, url: string, content: string}>}
+     */
+    public function retrieveForPrefix(array $messages, ChatMessageLevel $level): array
+    {
+        [$history, $question] = $this->splitPrefix($messages);
+        $followup = $this->hasAssistantReply($history);
+        $plan = $this->planQueriesWithContext($question, $level, $followup, $this->planningContextFromHistory($history));
+        $sources = ($plan['web'] !== [] || $plan['shopping'] !== [])
+            ? $this->enrichWithFullText($this->searchWeb($plan['web'], $level, $plan['shopping']), $level)
+            : [];
+
+        return ['queries' => $plan['web'], 'sources' => $sources];
+    }
+
+    /**
+     * Prompt de synthèse d'un tour hors base, à partir d'un cliché de
+     * récupération déjà obtenu : le même prompt sert au rejeu local et, après
+     * remplacement du message système, au modèle enseignant.
+     *
+     * @param array<int, array{role: string, content: string}>                     $messages
+     * @param array{queries: array<int, string>, sources: array<int, array{id: int, title: string, url: string, content: string}>} $snapshot
+     *
+     * @return array<int, array{role: string, content: string}>
+     */
+    public function synthesisMessagesForPrefix(array $messages, array $snapshot, ChatMessageLevel $level): array
+    {
+        [$history, $question] = $this->splitPrefix($messages);
+        $lengthRules = $this->replyLengthRules($level);
+        $maxWords = $this->hasAssistantReply($history) ? $lengthRules['followup'] : $lengthRules['first'];
+
+        return $this->contextBuilder->buildSynthesisFromMessages(
+            $this->synthesisSystemPrompt($level, $maxWords, direct: $snapshot['sources'] === []),
+            $history,
+            $this->synthesisUserContent($question, $snapshot['queries'], $snapshot['sources']),
+        );
+    }
+
+    /**
+     * Rejeu local d'un tour hors base : synthèse par le modèle local du
+     * middleware, avec le prompt de l'application et le cliché de récupération
+     * fourni. Aucune lecture ni écriture en base.
+     *
+     * @param array<int, array{role: string, content: string}>                     $messages
+     * @param array{queries: array<int, string>, sources: array<int, array{id: int, title: string, url: string, content: string}>} $snapshot
+     *
+     * @return array{content: string, prompt: array<int, array{role: string, content: string}>}
+     */
+    public function replayWithSnapshot(array $messages, array $snapshot, ChatMessageLevel $level): array
+    {
+        $prompt = $this->synthesisMessagesForPrefix($messages, $snapshot, $level);
+        $content = $this->middlewareClient->chat($prompt, 2000, 0.15, $level->value);
+
+        return [
+            'content' => $this->cleanCitations($content, count($snapshot['sources'])),
+            'prompt' => $prompt,
+        ];
+    }
+
+    /**
+     * Vrai si l'historique contient déjà une réponse assistant non vide (tour
+     * de suivi). Équivalent de hasPriorReply() pour un historique fourni.
+     *
+     * @param array<int, array{role: string, content: string}> $history
+     */
+    public function hasAssistantReply(array $history): bool
+    {
+        foreach ($history as $message) {
+            if ($message['role'] === 'assistant' && trim($message['content']) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Équivalent de planningContext() pour un historique déjà connu : derniers
+     * messages avant la question courante, tronqués (bornage du budget de
+     * contexte du profil « fast »).
+     *
+     * @param array<int, array{role: string, content: string}> $history messages antérieurs à la question courante
+     */
+    private function planningContextFromHistory(array $history): string
+    {
+        $lines = [];
+        foreach (array_slice($history, -self::PLANNING_CONTEXT_MESSAGES) as $message) {
+            $content = trim($message['content']);
+            if ($content === '') {
+                continue;
+            }
+            $label = $message['role'] === 'user' ? 'Utilisateur' : 'Assistant (extrait)';
+            $lines[] = $label.' : '.$this->truncate($content, self::PLANNING_CONTEXT_MAX_CHARS);
+        }
+
+        return implode("\n", $lines);
     }
 }

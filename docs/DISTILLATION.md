@@ -1,0 +1,206 @@
+# Distillation nocturne (Minichat local vs modèle enseignant)
+
+Run nocturne qui rejoue les conversations du Minichat sur le modèle local
+LFM3, interroge un modèle enseignant **OpenRouter** sur exactement le même
+contexte, et exporte un jeu de **candidats d'entraînement** anonymisé (JSONL).
+
+Ce document est la référence d'exploitation. La conception transverse (rôle des
+serveurs, pipeline du chat) reste dans le dossier `architecture/` hors dépôt
+(`architecture/distillation-lfm3.md`).
+
+## 1. Ce que fait le run
+
+Pour chaque tour utilisateur terminé de la journée locale ciblée :
+
+1. lecture du préfixe de conversation, en **lecture seule** ;
+2. caviardage local (courriels, téléphones, secrets, IBAN, adresses, URL…)
+   puis scan de contrôle ; un tour douteux est **écarté**, jamais envoyé ;
+3. récupération web **unique** (planification → SearXNG → extraction plein
+   texte), le même cliché servant aux deux modèles ;
+4. appel du modèle enseignant, avec politique de confidentialité stricte ;
+5. rejeu local LFM3 avec **le même prompt** et le même cliché ;
+6. export JSONL déterministe + journal d'exécution.
+
+Les deux modèles reçoivent donc des messages identiques : seule la cible change.
+L'équivalence de contexte est enregistrée (`retrieval.context_equivalence`).
+
+## 2. Découverte de l'environnement (état vérifié)
+
+| Élément | Valeur constatée | Preuve |
+|---|---|---|
+| Historique des conversations | MySQL, tables `chat_conversation` / `chat_message` (Doctrine, `dashboard_user`) | `symfony/src/Entity/ChatMessage.php`, migration `Version20261204153814.php` |
+| Rôles stockés | `user` / `assistant` uniquement (pas de message `system` en base) | `symfony/src/Enum/ChatMessageRole.php` |
+| Tour terminé | message assistant `status = done` (terminal : `done`, `error`, `stopped`) | `symfony/src/Enum/ChatMessageStatus.php` |
+| Niveaux rejouables | `standard`, `deep` (les niveaux `research` et `assistant` ont leur propre pipeline, hors V1) | `symfony/src/Enum/ChatMessageLevel.php` |
+| Sources archivées | `chat_message.sources` = `{id,title,url}` seulement (aucun extrait, aucun score) | `Version20261204173704.php` |
+| Pipeline local | `ChatResearchService` (planification, SearXNG, extraction, synthèse) + `ChatMiddlewareClient` | `symfony/src/Service/Chat/` |
+| Modèle local | middleware `POST /v1/chat/completions` avec `level=standard`, sur `127.0.0.1:8090` côté serveur public (tunnel inverse `research-tunnel.service` depuis le serveur home) | `config/services.yaml`, `research-tunnel.service` |
+| Extraction plein texte | `POST /extract` du middleware (trafilatura, cache 7 j), limites 15 URL / 6 000 caractères | `local-research-agent/middleware.py`, `extractor.py` |
+| Base de production | MySQL 8 sans port publié → le run doit tourner **sur le serveur public** | `compose.prod.yml` |
+
+Le cahier des charges initial supposait un service Node.js appelant
+`http://127.0.0.1:8088` (`app.py`). La découverte montre que `app.py` est une UI
+de recherche autonome que le Minichat n'appelle jamais : le vrai pipeline est
+celui des services PHP ci-dessus, joint par le middleware. L'implémentation
+réutilise donc directement ce code (voir §3).
+
+## 3. Architecture retenue
+
+Le code vit dans le dépôt `dashboard` (aucune duplication de prompt, aucun
+second pipeline de récupération) :
+
+| Fichier | Rôle |
+|---|---|
+| `symfony/src/Service/Distill/DistillRunner.php` | orchestration d'un run, reprise, arrêts |
+| `symfony/src/Service/Distill/TurnReader.php` | SELECT en session MySQL read-only, découpage des tours (fonctions pures testables) |
+| `symfony/src/Service/Distill/Anonymizer.php` | caviardage déterministe + scan post-caviardage |
+| `symfony/src/Service/Distill/OpenRouterTeacher.php` | quota `/key`, appel `/chat/completions`, politique stricte |
+| `symfony/src/Service/Distill/CheckpointStore.php` | état de reprise JSON privé (0600), écriture atomique |
+| `symfony/src/Service/Distill/DistillExporter.php` | JSONL déterministe (régénéré + renommage atomique) et journal |
+| `symfony/src/Service/Distill/DistillRecordValidator.php` | contrôle du contrat d'export avant écriture |
+| `symfony/src/Service/Distill/DistillWindow.php` | fenêtre d'exécution et bornes de journée locale |
+| `symfony/src/Command/Distill*Command.php` | `app:distill:inspect`, `app:distill:run`, `app:distill:canary` |
+| `symfony/src/Service/Chat/ChatResearchService.php` | ajout de `retrieveForPrefix()`, `synthesisMessagesForPrefix()`, `replayWithSnapshot()` (mêmes prompts, historique fourni) |
+| `symfony/src/Service/Chat/ChatContextBuilder.php` | ajout de `buildSynthesisFromMessages()` (sans lecture en base, sans profil/mémoire) |
+
+Les unités systemd, le script d'installation et le modèle de variables vivent
+hors dépôt, dans `~/Nextcloud/Logiciels/lfm3-distill/` (paquet de déploiement,
+comme `doc-classifier` et `Caddy-front`).
+
+Deux écarts assumés au cahier des charges :
+
+- **Pas de SQLite** pour l'état : l'extension `pdo_sqlite` n'est pas compilée
+  dans l'image PHP du projet. L'état est écrit en JSON privé (0600) hors de la
+  base métier, plutôt que dans `KeyValue` : ce n'est pas de l'état applicatif du
+  tableau de bord, il doit rester exportable et supprimable indépendamment.
+- **Pas de détection NER locale** (aucun modèle hors ligne installé côté PHP) :
+  le caviardage repose sur des reconnaissance par expressions régulières, une
+  liste de sujets exclus et un scan de contrôle, avec `redaction_confidence`
+  dégradée en conséquence. Un tour douteux est écarté.
+
+## 4. Fenêtre d'exécution
+
+| Créneau (Europe/Paris) | Service |
+|---|---|
+| 00:00 → 02:00 | `doc-classifier` (`--until 02:00`, ramené de 06:00) |
+| 02:00 → 04:00 | `app:distill:run --live --until 04:00` |
+
+Les deux runs partagent le même middleware LLM local : ne pas décaler l'un sans
+revoir l'autre. L'échéance est aussi vérifiée par le code (`DistillWindow`) :
+un run démarré à 02:00 s'arrête proprement à 04:00, état sauvegardé.
+
+## 5. Commandes
+
+```bash
+# Inventaire en lecture seule (aucun contenu affiché)
+bin/console app:distill:inspect --date=2026-12-09
+
+# Simulation : lecture, caviardage, écriture d'état ; aucun appel réseau
+bin/console app:distill:run --dry-run --limit=3
+
+# Run réel borné à la fenêtre
+bin/console app:distill:run --live --until 04:00
+
+# Canari synthétique (une requête, aucun contenu privé)
+bin/console app:distill:canary --live
+```
+
+Sans `--date`, la journée ciblée est la plus ancienne journée incomplète, sinon
+la veille. `--live` exige `DISTILL_ENABLED=true` et une configuration
+OpenRouter complète.
+
+## 6. Sorties et reprise
+
+```
+var/distill/output/AAAA-MM-JJ.training.jsonl   # candidats (unreleased, unreviewed)
+var/distill/output/AAAA-MM-JJ.run.log         # journal JSON Lines
+var/distill/state/AAAA-MM-JJ.json             # état de reprise (0600)
+```
+
+- Le JSONL est **régénéré** depuis l'état à chaque tour abouti, puis renommé
+  atomiquement : ni doublon ni ligne partielle après interruption.
+- Une réponse enseignante déjà obtenue est conservée : une reprise ne
+  redemande jamais un appel externe déjà payé en quota.
+- Un tour dont la réponse assistant manque reste `pending` (`awaiting_assistant`)
+  et sera réexaminé au run suivant.
+
+## 7. Variables d'environnement
+
+| Variable | Rôle |
+|---|---|
+| `DISTILL_ENABLED` | `true` requis pour `--live` (défaut `false`) |
+| `DISTILL_DEADLINE` | fin de fenêtre, défaut `04:00` |
+| `DISTILL_OPENROUTER_MODEL` | modèle épinglé, doit finir par `:free` |
+| `DISTILL_OPENROUTER_FALLBACK_MODELS` | modèles de secours séparés par des virgules, essayés dans l'ordre sur absence d'endpoint (404) uniquement |
+| `OPENROUTER_API_KEY` | clé OpenRouter (requise même en gratuit), jamais commitée |
+| `DISTILL_SOURCE_DATABASE_URL` | connexion source ; défaut `DATABASE_URL`, à remplacer en production par un compte MySQL `SELECT` seul |
+| `DISTILL_STATE_DIR`, `DISTILL_OUTPUT_DIR` | répertoires d'état et de sortie |
+
+La session MySQL de la source est basculée en `TRANSACTION READ ONLY` et le
+serveur le vérifie (`SELECT @@transaction_read_only`) avant toute lecture.
+
+## 8. Politique de fournisseur et modèle enseignant
+
+Décision d'exploitant du 2026-12-10 : l'anonymisation locale systématique étant
+la barrière de confidentialité, la politique envoyée à OpenRouter est
+configurable et a été relâchée pour permettre l'exécution sur le palier gratuit.
+
+| Réglage | Défaut (strict) | Valeur retenue |
+|---|---|---|
+| `DISTILL_PROVIDER_DATA_COLLECTION_DENY` | `true` | `false` → `data_collection: allow` |
+| `DISTILL_PROVIDER_ZDR` | `true` | `false` |
+| `DISTILL_ENFORCE_DISTILLABLE_TEXT` | `true` | `true` — **non relâchable** |
+
+Constat de la vérification (compte gratuit, tous les modèles `:free` balayés) :
+
+| Filtre | Réponse OpenRouter |
+|---|---|
+| `data_collection: deny` + `zdr: true` | `404 no endpoints matching your data policy (Zero data retention)` |
+| `data_collection: deny` seul | `404 … (Free model training)` |
+| certains modèles, tous filtres | `404 no endpoints found with models that allow text distillation` |
+
+Autrement dit, sous politique stricte aucun endpoint gratuit n'existe pour ce
+compte : le run s'arrêtait en fail-closed. Avec `data_collection: allow` et
+`zdr: false`, `enforce_distillable_text: true` continue de garantir que seuls
+les modèles dont l'auteur autorise la distillation sont utilisés.
+
+Chaque enregistrement exporté conserve la politique **réellement appliquée** :
+`teacher.provider_policy` (`data_collection=allow|zdr=false|enforce_distillable_text=true`)
+et les booléens `data_collection_denied`, `zdr_requested`,
+`distillable_filter_enforced`. Un export produit sous politique relâchée ne
+prétend donc jamais avoir été produit sous politique stricte.
+
+Modèles retenus, vérifiés le 2026-12-10 (11 modèles `:free` balayés sous cette
+politique ; les 7 autres sont rejetés comme non distillables) :
+
+| Rang | Modèle | Fournisseur servi |
+|---|---|---|
+| principal | `nvidia/nemotron-3-ultra-550b-a55b:free` | Nvidia |
+| secours 1 | `nvidia/nemotron-3.5-lightning:free` | Nvidia |
+| secours 2 | `nvidia/nemotron-3.5-super-vl:free` | Nvidia |
+| secours 3 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Nvidia |
+
+La bascule est ordonnée et **restreinte** : elle ne s'applique qu'à une absence
+d'endpoint conforme (HTTP 404 de routage). Un 402, un 403, un 429 ou un état
+ambigu arrêtent le run, comme avant.
+
+Limite à connaître : les quatre modèles éligibles sont servis par **le même
+fournisseur** (Nvidia). Il n'existe aucune diversité de fournisseur parmi les
+modèles gratuits distillables de ce compte : si Nvidia devient indisponible, le
+run s'arrête (fail-closed) plutôt que de sortir du périmètre.
+
+## 9. Vérifications effectuées
+
+- `bin/console lint:yaml config/` et `lint:container` : OK.
+- `bin/phpunit tests/Service/Distill` : 76 tests, 221 assertions, OK
+  (caviardage, quota, mapping d'erreurs, reconstruction des tours, fenêtre,
+  export déterministe, refus des enregistrements non conformes, politique
+  relâchée enregistrée fidèlement).
+- `app:distill:inspect` sur la base de dev : SELECT réel en session read-only
+  (0 tour : la base de dev ne contient pas l'historique de production).
+- `app:distill:canary --live` : quota lu (0/50), appel réel **réussi** —
+  modèle demandé = modèle servi `nvidia/nemotron-3-ultra-550b-a55b:free`,
+  fournisseur Nvidia, 3,2 s, 123 → 206 jetons, réponse de 558 caractères.
+- Non exécuté : run réel sur les conversations de production (nécessite le
+  déploiement du paquet sur le serveur public et le middleware joignable), et
+  activation du timer.

@@ -125,6 +125,35 @@ parameters:
     officeAiToken: '%env(string:default:officeAiTokenDefault:OFFICE_AI_TOKEN)%'
     officeAiBackendDefault: 'local'
     officeAiBackend: '%env(string:default:officeAiBackendDefault:OFFICE_AI_BACKEND)%'
+    # Distillation nocturne : comparaison du Minichat local à un modèle enseignant
+    # OpenRouter. Désactivée par défaut ; le mode simulation est le défaut du CLI.
+    distillEnabledDefault: 'false'
+    distillEnabled: '%env(bool:default:distillEnabledDefault:DISTILL_ENABLED)%'
+    distillDeadlineDefault: '04:00'
+    distillDeadline: '%env(default:distillDeadlineDefault:DISTILL_DEADLINE)%'
+    # Politique de fournisseur envoyée à OpenRouter. Défauts = les plus stricts.
+    # Les relâcher est une décision d'exploitant (anonymisation locale en
+    # amont) ; l'export enregistre la politique réellement appliquée.
+    distillProviderDataCollectionDenyDefault: 'true'
+    distillProviderDataCollectionDeny: '%env(bool:default:distillProviderDataCollectionDenyDefault:DISTILL_PROVIDER_DATA_COLLECTION_DENY)%'
+    distillProviderZdrDefault: 'true'
+    distillProviderZdr: '%env(bool:default:distillProviderZdrDefault:DISTILL_PROVIDER_ZDR)%'
+    distillEnforceDistillableTextDefault: 'true'
+    distillEnforceDistillableText: '%env(bool:default:distillEnforceDistillableTextDefault:DISTILL_ENFORCE_DISTILLABLE_TEXT)%'
+    distillOpenRouterFallbackModelsDefault: ''
+    distillOpenRouterFallbackModels: '%env(default:distillOpenRouterFallbackModelsDefault:DISTILL_OPENROUTER_FALLBACK_MODELS)%'
+    distillOpenRouterModelDefault: ''
+    distillOpenRouterModel: '%env(default:distillOpenRouterModelDefault:DISTILL_OPENROUTER_MODEL)%'
+    openRouterApiKeyDefault: ''
+    openRouterApiKey: '%env(string:default:openRouterApiKeyDefault:OPENROUTER_API_KEY)%'
+    distillOutputDirDefault: '%kernel.project_dir%/var/distill/output'
+    distillOutputDir: '%env(default:distillOutputDirDefault:DISTILL_OUTPUT_DIR)%'
+    distillStateDirDefault: '%kernel.project_dir%/var/distill/state'
+    distillStateDir: '%env(default:distillStateDirDefault:DISTILL_STATE_DIR)%'
+    # Connexion source : par défaut la base de l'application. En production, une
+    # connexion MySQL dédiée en SELECT seul peut être fournie ici.
+    distillSourceDatabaseUrlDefault: '%env(resolve:DATABASE_URL)%'
+    distillSourceDatabaseUrl: '%env(default:distillSourceDatabaseUrlDefault:DISTILL_SOURCE_DATABASE_URL)%'
 
 services:
     # default configuration for services in *this* file
@@ -237,6 +266,63 @@ services:
         arguments:
             - '@app.valkey'
             - { prefix: 'dashboard_session_' }
+
+    # Distillation nocturne (Minichat local vs modèle enseignant OpenRouter).
+    # Les réglages viennent de l'environnement ; les valeurs par défaut sont
+    # sûres (désactivé, simulation, aucune donnée personnelle transmise).
+    App\Service\Distill\DistillSettings:
+        arguments:
+            $config:
+                enabled: '%distillEnabled%'
+                timezone: '%appTimezone%'
+                deadline: '%distillDeadline%'
+                max_turns_per_run: 50
+                max_days_per_run: 1
+                context_max_tokens: 8192
+                context_safety_margin_tokens: 1024
+                local_model_label: 'LiquidAI/LFM3-1.7B-GGUF:Q4_K_M'
+                replay_level: 'standard'
+                openrouter_base_url: 'https://openrouter.ai/api/v1'
+                openrouter_api_key: '%openRouterApiKey%'
+                openrouter_model: '%distillOpenRouterModel%'
+                openrouter_fallback_models: '%distillOpenRouterFallbackModels%'
+                openrouter_max_output_tokens: 2048
+                openrouter_temperature: 0.2
+                provider_data_collection_deny: '%distillProviderDataCollectionDeny%'
+                provider_zdr: '%distillProviderZdr%'
+                enforce_distillable_text: '%distillEnforceDistillableText%'
+                request_interval_ms: 5000
+                quota_recheck_every: 5
+                output_dir: '%distillOutputDir%'
+                state_dir: '%distillStateDir%'
+                sensitive_keywords:
+                    - 'ordonnance'
+                    - 'diagnostic médical'
+                    - 'arrêt de travail'
+                    - 'avocat'
+                    - 'divorce'
+                    - 'mot de passe'
+                    - 'iban'
+                    - 'numéro de carte bancaire'
+                    - 'carte de crédit'
+
+    App\Service\Distill\CheckpointStore:
+        arguments:
+            $projectDir: '%kernel.project_dir%'
+
+    # Lecture seule garantie : session MySQL en read-only et aucune écriture
+    # dans le code du lecteur. En production, DISTILL_SOURCE_DATABASE_URL peut
+    # pointer vers un compte MySQL limité à SELECT.
+    distill.source_connection:
+        class: Doctrine\DBAL\Connection
+        factory: ['Doctrine\DBAL\DriverManager', 'getConnection']
+        arguments:
+            - url: '%distillSourceDatabaseUrl%'
+
+    App\Service\Distill\TurnReader:
+        arguments:
+            $sourceConnection: '@distill.source_connection'
+
 # The SSE streams run long-lived loops in production; shrink their
 # lifetimes so the functional tests complete after a single event.
 when@test:
