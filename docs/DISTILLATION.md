@@ -89,6 +89,13 @@ Les deux runs partagent le même middleware LLM local : ne pas décaler l'un san
 revoir l'autre. L'échéance est aussi vérifiée par le code (`DistillWindow`) :
 un run démarré à 02:00 s'arrête proprement à 04:00, état sauvegardé.
 
+Les deux fenêtres sont exprimées en **heure de Paris** et chacune est rendue
+explicite côté système, un décalage d'une heure suffisant à les faire mordre :
+le serveur public est en UTC (`OnCalendar=*-*-* 02:00:00 Europe/Paris` dans
+`lfm3-distill.timer`) et le conteneur du doc-classifier aussi
+(`TZ=Europe/Paris` dans son compose, sinon son `--until 02:00` valait 03:00
+heure de Paris).
+
 ## 5. Commandes
 
 ```bash
