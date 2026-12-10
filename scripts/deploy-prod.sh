@@ -121,6 +121,12 @@ echo "=== Démarrage des services applicatifs ==="
 compose up -d php scheduler messenger webcam-ws
 compose exec --user www-data --no-TTY php php bin/console about --env=prod
 
+# Le volume nommé distill_data est créé en root au premier montage : les runs
+# nocturnes tournent en www-data et doivent pouvoir y écrire l'état de reprise.
+echo "=== Volume de distillation (distill_data) ==="
+compose exec --no-TTY --user root php sh -c \
+    'mkdir -p /var/www/html/var/distill && chown -R www-data:www-data /var/www/html/var/distill'
+
 echo
 echo "Déploiement Docker terminé : ${TIMESTAMP} (branche ${BRANCH})"
 echo "Le proxy Caddy public est déployé séparément ; consulter docs/PRODUCTION_DEPLOYMENT.md."

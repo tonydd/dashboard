@@ -109,6 +109,24 @@ Sans `--date`, la journée ciblée est la plus ancienne journée incomplète, si
 la veille. `--live` exige `DISTILL_ENABLED=true` et une configuration
 OpenRouter complète.
 
+### 5.1 En production (serveur public)
+
+Les secrets ne sont déchiffrés qu'au déploiement, en RAM, par
+`scripts/deploy-prod.sh` : hors déploiement, les commandes passent donc par
+`docker exec` dans le conteneur php démarré, jamais par `docker compose run`
+(qui réclamerait `.env.compose.prod` et `SYMFONY_ENV_FILE`).
+
+```bash
+CID=$(docker ps -q --filter name=dashboard-prod-php --filter status=running)
+docker exec -u www-data "$CID" php bin/console app:distill:inspect --env=prod
+docker exec -u www-data "$CID" php bin/console app:distill:run --oldest --live --limit=1 --env=prod
+```
+
+Le run nocturne (`lfm3-distill.timer`, paquet `~/Nextcloud/Logiciels/lfm3-distill`)
+utilise exactement cette invocation, avec `--until 04:00`. Le volume nommé
+`distill_data` est créé en `root` au premier montage : `deploy-prod.sh` le
+repasse en `www-data` après le démarrage des services.
+
 ## 6. Sorties et reprise
 
 ```
@@ -192,7 +210,7 @@ run s'arrête (fail-closed) plutôt que de sortir du périmètre.
 ## 9. Vérifications effectuées
 
 - `bin/console lint:yaml config/` et `lint:container` : OK.
-- `bin/phpunit tests/Service/Distill` : 76 tests, 221 assertions, OK
+- `bin/phpunit tests/Service/Distill` : 81 tests, 234 assertions, OK
   (caviardage, quota, mapping d'erreurs, reconstruction des tours, fenêtre,
   export déterministe, refus des enregistrements non conformes, politique
   relâchée enregistrée fidèlement).
@@ -201,6 +219,13 @@ run s'arrête (fail-closed) plutôt que de sortir du périmètre.
 - `app:distill:canary --live` : quota lu (0/50), appel réel **réussi** —
   modèle demandé = modèle servi `nvidia/nemotron-3-ultra-550b-a55b:free`,
   fournisseur Nvidia, 3,2 s, 123 → 206 jetons, réponse de 558 caractères.
-- Non exécuté : run réel sur les conversations de production (nécessite le
-  déploiement du paquet sur le serveur public et le middleware joignable), et
-  activation du timer.
+- **Run réel en production** (2026-12-10 après déploiement, base MySQL de prod,
+  `--oldest --live`) : journée 2026-12-04, 13 tours découverts, 3 tours traités
+  sur deux invocations (`--limit=1` puis `--limit=2`), 3 enregistrements
+  exportés, 0 échec, 0 enregistrement rejeté, quota 7 → 8 / 50. Chaque
+  enregistrement porte le modèle servi, le fournisseur, la politique appliquée,
+  les cinq sources et leurs empreintes SHA-256 ; `redaction_count` à 0 et
+  `post_scan_passed` à `true` (aucune donnée personnelle dans ces tours). La
+  reprise est confirmée sur le volume de production : la seconde invocation a
+  compté `already_done: 1` sans redemander l'appel déjà payé.
+- Non exécuté : activation du timer `lfm3-distill.timer` (étape d'exploitant).
