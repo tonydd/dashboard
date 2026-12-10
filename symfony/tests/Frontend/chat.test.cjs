@@ -399,3 +399,41 @@ test('buildMessagesPayload détoure le contenu et refuse les espaces', () => {
   assert.throws(() => logic.buildMessagesPayload('   ', 'local:standard'), /vide/);
   assert.throws(() => logic.buildMessagesPayload('\n\t ', 'pro'), /vide/);
 });
+
+test('isNearBottom détecte la position au bas du conteneur défilant', () => {
+  // 1000 px de contenu pour 400 px visibles : défilement maximal de 600 px.
+  // Exactement au bas (1000 - 600 - 400 = 0).
+  assert.equal(logic.isNearBottom({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
+  // À 24 px du bas : dans la tolérance par défaut.
+  assert.equal(logic.isNearBottom({ scrollTop: 576, scrollHeight: 1000, clientHeight: 400 }), true);
+  // À 25 px : au-delà de la tolérance par défaut.
+  assert.equal(logic.isNearBottom({ scrollTop: 575, scrollHeight: 1000, clientHeight: 400 }), false);
+  // Contenu non défilant : considéré au bas.
+  assert.equal(logic.isNearBottom({ scrollTop: 0, scrollHeight: 300, clientHeight: 400 }), true);
+  // Entrées absentes ou non finies : false.
+  assert.equal(logic.isNearBottom({}), false);
+  assert.equal(logic.isNearBottom({ scrollTop: NaN, scrollHeight: 1000, clientHeight: 400 }), false);
+  assert.equal(logic.isNearBottom({ scrollTop: 0, scrollHeight: null, clientHeight: 400 }), false);
+  // Tolérance explicite respectée (ici 120 px).
+  assert.equal(logic.isNearBottom({ scrollTop: 480, scrollHeight: 1000, clientHeight: 400 }, 120), true);
+  assert.equal(logic.isNearBottom({ scrollTop: 479, scrollHeight: 1000, clientHeight: 400 }, 120), false);
+});
+
+test('followTarget borne la cible de défilement entre 0 et maxScroll', () => {
+  // Message déjà visible : aucune descente nécessaire (cible <= scrollTop).
+  assert.ok(logic.followTarget({ scrollTop: 500, rowBottom: 300, clientHeight: 400, maxScroll: 2000 }) <= 500);
+  // Message qui dépasse de 100 px : 500 + 100 + 16 = 616, plafonné à maxScroll.
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: 616 }), 616);
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: 550 }), 550);
+  // maxScroll atteint : la cible ne dépasse pas le bas possible.
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 2000, clientHeight: 400, maxScroll: 800 }), 800);
+  // rowBottom très petit et scrollTop 0 : jamais négatif.
+  assert.equal(logic.followTarget({ scrollTop: 0, rowBottom: 0, clientHeight: 400, maxScroll: 100 }), 0);
+  // Margin personnalisée : 500 + 100 + 50 = 650.
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: 2000, margin: 50 }), 650);
+  // Arrondi entier de valeurs fractionnaires.
+  assert.equal(logic.followTarget({ scrollTop: 10.4, rowBottom: 390.4, clientHeight: 400, maxScroll: 2000, margin: 16 }), 17);
+  // maxScroll absent ou négatif : ramené à 0.
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400 }), 0);
+  assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: -50 }), 0);
+});

@@ -423,6 +423,46 @@
   border-radius: 4px;
 }
 
+/* Pastille « Nouveau texte » : posée sur le bas du fil quand l'utilisateur lit
+   plus haut pendant une génération. Hors flux visuel (top + margin-bottom
+   négatifs de même valeur que sa hauteur) : le fil ne bouge pas quand elle
+   apparaît. */
+.chat-jump {
+  position: relative;
+  top: -2.4rem;
+  align-self: center;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.9rem;
+  margin-bottom: -1.9rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--chat-accent);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--chat-accent);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(16 24 40 / 18%);
+}
+
+.chat-jump:hover {
+  background: var(--chat-accent-soft);
+}
+
+.chat-jump svg {
+  flex-shrink: 0;
+}
+
+/* L'attribut hidden doit gagner sur display:inline-flex (même motif que
+   .chat-similar[hidden]). */
+.chat-jump[hidden] {
+  display: none;
+}
+
 .chat-message {
   display: flex;
   gap: 0.6rem;

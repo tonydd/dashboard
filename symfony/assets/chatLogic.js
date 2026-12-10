@@ -114,6 +114,36 @@
     return Math.round(height);
   }
 
+  /**
+   * true si le conteneur défilant est au bas, à `tolerance` px près. Source
+   * unique de la décision « le fil suit le texte qui arrive » : une mesure de
+   * distance recalculée après chaque rendu coupait le suivi dès qu'un bloc
+   * dépassait le seuil.
+   */
+  function isNearBottom({ scrollTop, scrollHeight, clientHeight }, tolerance = 24) {
+    // Mesures absentes (DOM non rendu, null) : on ne suit pas plutôt que de
+    // comparer des zéros trompeurs (Number(null) vaut 0).
+    if (!Number.isFinite(scrollTop) || !Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return false;
+    const gap = Number.isFinite(tolerance) ? Math.max(0, tolerance) : 0;
+    return scrollHeight - scrollTop - clientHeight <= gap;
+  }
+
+  /**
+   * Défilement à appliquer pour garder le bas du message en cours à `margin` px
+   * du bas du conteneur. `rowBottom` est mesuré depuis le haut visible du
+   * conteneur (rect du message moins rect de la liste). Borné au défilement
+   * possible : la carte de jeu placée après le message ne pousse plus la
+   * réponse hors de l'écran.
+   */
+  function followTarget({ scrollTop, rowBottom, clientHeight, maxScroll, margin = 16 }) {
+    const top = Number(scrollTop) || 0;
+    const bottom = Number(rowBottom) || 0;
+    const visible = Number(clientHeight) || 0;
+    const max = Math.max(0, Number(maxScroll) || 0);
+    const pad = Math.max(0, Number(margin) || 0);
+    return Math.min(max, Math.max(0, Math.round(top + bottom - visible + pad)));
+  }
+
   /** Normalise un message API pour le rendu (jamais de HTML, texte brut uniquement). */
   function formatMessage(msg) {
     const labels = {
@@ -532,6 +562,8 @@
     stopTarget,
     sidebarSignature,
     clampPageHeight,
+    isNearBottom,
+    followTarget,
     formatMessage,
     parseModeSelection,
     formatRelativeDate,

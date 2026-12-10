@@ -240,4 +240,79 @@ test.describe('chat streaming', () => {
       await deleteConversation(context, conversationId);
     }
   });
+
+  test('le texte streamé reste visible pendant la génération et le suivi reprend après remontée', async ({ page, context }) => {
+    const conversationId = await createConversation(context);
+    try {
+      // Petit viewport : la réponse complète déborde vraiment du fil.
+      await page.setViewportSize({ width: 1000, height: 420 });
+      await page.goto('/chat');
+      // Une seule génération par utilisateur côté serveur : le verrou de la
+      // génération du test précédent peut n'être relâché qu'après son « done ».
+      // Un envoi refusé retire sa bulle temporaire ; on réessaie dans ce cas.
+      const bubble = page.locator('.chat-bubble-assistant').last();
+      for (let i = 0; i < 10; i++) {
+        await page.locator('[data-chat-input]').fill('Question e2e suivi');
+        await page.locator('[data-chat-send]').click();
+        const started = await bubble
+          .waitFor({ state: 'visible', timeout: 3_000 })
+          .then(() => page.waitForTimeout(1_500).then(() => bubble.isVisible()))
+          .catch(() => false);
+        if (started) break;
+        await page.waitForTimeout(1_000);
+      }
+
+      // Du texte streamé apparaît dans la bulle (tokens espacés de ~400 ms).
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse', { timeout: 15_000 });
+
+      // Vérifie que le bas de la dernière bulle assistant est DANS la zone
+      // visible de la liste des messages (non-régression : le texte ne doit
+      // pas rester caché sous le bas de l'écran pendant la génération).
+      const messages = page.locator('.chat-messages');
+      // Le bas de la bulle porte le texte le plus récent : c'est lui qui était
+      // caché sous l'écran. Le haut de la bulle peut légitimement dépasser le
+      // haut de la liste quand la réponse est plus haute que la zone visible.
+      const assertBubbleBottomVisible = async (libellé) => {
+        const bubbleBox = await bubble.boundingBox();
+        const listBox = await messages.boundingBox();
+        expect(bubbleBox, `${libellé} : bulle mesurable`).not.toBeNull();
+        expect(listBox, `${libellé} : liste mesurable`).not.toBeNull();
+        expect(
+          bubbleBox.y + bubbleBox.height,
+          `${libellé} : le bas de la bulle doit rester au-dessus du bas visible de la liste`,
+        ).toBeLessThanOrEqual(listBox.y + listBox.height + 4);
+        expect(
+          bubbleBox.y + bubbleBox.height,
+          `${libellé} : le bas de la bulle doit rester sous le haut visible de la liste`,
+        ).toBeGreaterThan(listBox.y);
+      };
+
+      // Boucle courte : on attend que la bulle soit assez haute pour que le
+      // suivi du bas soit réellement sollicité, sans timing serré.
+      for (let i = 0; i < 15; i++) {
+        await page.waitForTimeout(400);
+        const box = await bubble.boundingBox();
+        if (box && box.height > 100) break;
+      }
+      await assertBubbleBottomVisible('pendant le flux');
+
+      // L'utilisateur remonte dans le fil : le suivi du bas se coupe et la
+      // pastille « Nouveau texte » apparaît.
+      await page.mouse.move(500, 200);
+      await page.mouse.wheel(0, -600);
+      await expect(page.locator('[data-chat-jump]')).toBeVisible({ timeout: 10_000 });
+
+      // Cliquer la pastille ramène sur le message en cours : le suivi reprend,
+      // la pastille disparaît et le bas de la bulle est de nouveau visible.
+      await page.locator('[data-chat-jump]').click();
+      await expect(page.locator('[data-chat-jump]')).toBeHidden({ timeout: 10_000 });
+      await assertBubbleBottomVisible('après reprise du suivi');
+
+      // Fin du flux, comme les autres tests.
+      await expect(page.locator('.chat-bubble-assistant').last()).toContainText('Réponse e2e complète', { timeout: 40_000 });
+      await expect(page.locator('.chat-progress')).toHaveCount(0, { timeout: 40_000 });
+    } finally {
+      await deleteConversation(context, conversationId);
+    }
+  });
 });

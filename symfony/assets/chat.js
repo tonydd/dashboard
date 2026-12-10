@@ -33,6 +33,7 @@ if (chatPage) {
   const modeTrigger = form.querySelector('[data-chat-mode-trigger]');
   const modeMenu = form.querySelector('[data-chat-mode-menu]');
   const modeTriggerIcon = form.querySelector('[data-chat-mode-icon]');
+  const jumpButton = chatPage.querySelector('[data-chat-jump]');
 
   const MODE_STORAGE_KEY = 'minichat-mode';
   const SIMILAR_DEBOUNCE_MS = 400;
@@ -65,6 +66,18 @@ if (chatPage) {
   let liveBubble = null;
   let liveProgressLabel = null;
   let liveProgressFill = null;
+  // Le fil suit-il le texte qui arrive ? Vrai au démarrage d'un flux, faux dès
+  // que l'utilisateur remonte lire plus haut (c'est lui qui a la main), vrai de
+  // nouveau quand il redescend sur le message en cours ou utilise la pastille
+  // « Nouveau texte ». Une intention explicite remplace l'ancienne heuristique
+  // de distance, qui coupait le suivi dès qu'un bloc dépassait son seuil.
+  let followStream = true;
+  // Nombre de poses de défilement programmatiques dont l'événement `scroll`
+  // n'est pas encore arrivé : ils ne traduisent aucune intention et sont donc
+  // ignorés par l'écouteur. Le navigateur peut coalescer deux poses en un seul
+  // événement, d'où la remise à zéro différée (voir expectScroll).
+  let pendingScrolls = 0;
+  let pendingScrollTimer = null;
   // Signature du dernier volet rendu : un rendu identique est ignoré.
   let renderedSidebar = '';
   // Séquence de sélection : une réponse API obsolète (clics rapides) est ignorée.
@@ -128,6 +141,108 @@ if (chatPage) {
     statusEl.textContent = text;
   }
 
+  /* ---------- Suivi du bas du fil ---------- */
+
+  // Tolérance (px) : en deçà, le fil est considéré comme posé sur le bas.
+  const BOTTOM_TOLERANCE = 24;
+  // Marge (px) laissée sous le message en cours quand le fil le suit.
+  const FOLLOW_MARGIN = 16;
+
+  /** Annonce une pose de défilement programmatique, ignorée par l'écouteur. */
+  function expectScroll() {
+    // Une pose = au plus un événement `scroll` (le navigateur peut aussi
+    // coalescer deux poses d'une même tâche) : un compteur remis à 1 ne peut
+    // donc pas avaler plusieurs gestes de l'utilisateur.
+    pendingScrolls = 1;
+    if (pendingScrollTimer !== null) clearTimeout(pendingScrollTimer);
+    pendingScrollTimer = setTimeout(() => {
+      pendingScrolls = 0;
+      pendingScrollTimer = null;
+    }, 150);
+  }
+
+  /** Applique une position de défilement voulue par le code. */
+  function scrollMessagesTo(target) {
+    expectScroll();
+    messagesEl.scrollTop = target;
+  }
+
+  /** Défilement maximal de la liste des messages. */
+  function maxScrollTop() {
+    return Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
+  }
+
+  /**
+   * Position qui garde le texte en cours visible ; à défaut de message en cours
+   * rendu, le bas du fil. L'ancre est le bas du message (progress, étapes,
+   * sources, heure) quand cet habillage tient dans la zone visible, sinon le bas
+   * de la bulle : un journal d'étapes plus haut que l'écran ne doit pas repousser
+   * le texte streamé hors du champ. Viser la bulle et non le bas absolu évite
+   * aussi que la carte de jeu, montée après elle, le pousse hors de l'écran.
+   */
+  function followScrollTarget() {
+    const bubble = liveBubble;
+    const row = bubble !== null ? bubble.closest('.chat-message') : null;
+    const max = maxScrollTop();
+    if (row === null) return max;
+    const listRect = messagesEl.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const bubbleRect = bubble.getBoundingClientRect();
+    const visible = messagesEl.clientHeight;
+    const chrome = rowRect.bottom - bubbleRect.bottom;
+    const anchorBottom = chrome <= visible - 2 * FOLLOW_MARGIN ? rowRect.bottom : bubbleRect.bottom;
+    return logic.followTarget({
+      scrollTop: messagesEl.scrollTop,
+      rowBottom: anchorBottom - listRect.top,
+      clientHeight: visible,
+      maxScroll: max,
+      margin: FOLLOW_MARGIN,
+    });
+  }
+
+  /**
+   * Ramène le fil sur le message en cours quand l'utilisateur suit la
+   * génération. Le suivi tient une position (le bas du message), dans les deux
+   * sens : un bloc markdown qui grandit d'un coup ne peut plus laisser le texte
+   * hors de l'écran, ni sous le bas, ni au-dessus du haut.
+   */
+  function followLive({ force = false } = {}) {
+    if (force || followStream) {
+      const target = followScrollTarget();
+      if (Math.abs(messagesEl.scrollTop - target) > 1) scrollMessagesTo(target);
+    }
+    syncJumpButton();
+  }
+
+  /**
+   * Pastille « Nouveau texte » : visible seulement pendant une génération que
+   * l'utilisateur ne suit plus, pour lui rendre le bas du fil d'un geste.
+   */
+  function syncJumpButton() {
+    if (jumpButton === null) return;
+    const busy = sending || generating !== null || liveStream !== null;
+    jumpButton.hidden = !busy || followStream;
+  }
+
+  // Seul l'utilisateur qui défile exprime une intention : il suit tant qu'il
+  // reste sur la position du message en cours, et reprend la main dès qu'il
+  // s'en écarte (pour relire plus haut ou regarder la carte de jeu).
+  messagesEl.addEventListener('scroll', () => {
+    if (pendingScrolls > 0) {
+      pendingScrolls -= 1;
+      return;
+    }
+    followStream = Math.abs(messagesEl.scrollTop - followScrollTarget()) <= BOTTOM_TOLERANCE;
+    syncJumpButton();
+  }, { passive: true });
+
+  if (jumpButton !== null) {
+    jumpButton.addEventListener('click', () => {
+      followStream = true;
+      followLive({ force: true });
+    });
+  }
+
   /* ---------- Tiroir latéral mobile (off-canvas) ---------- */
 
   const mobileQuery = window.matchMedia('(max-width: 860px)');
@@ -182,9 +297,7 @@ if (chatPage) {
       ? logic.clampPageHeight(globalThis.visualViewport, globalThis.innerHeight)
       : null;
     chatPage.style.height = height === null ? '' : `${height}px`;
-    if (height !== null && document.activeElement === input) {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    }
+    if (height !== null && document.activeElement === input) followLive();
   }
 
   if (globalThis.visualViewport) {
@@ -247,7 +360,7 @@ if (chatPage) {
   function openGame() {
     if (gameCard === null || gameView.isOpen()) return;
     gameView.open(messagesEl);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    scrollMessagesTo(maxScrollTop());
     syncGameToggle();
   }
 
@@ -258,6 +371,7 @@ if (chatPage) {
     syncSendMode();
     // Pastille « en cours » du volet : elle dépend de `generating`.
     renderSidebar();
+    syncJumpButton();
   }
 
   /** Oublie la génération connue (terminée, en erreur ou arrêtée). */
@@ -266,6 +380,7 @@ if (chatPage) {
     stopRequested = false;
     syncSendMode();
     renderSidebar();
+    syncJumpButton();
   }
 
   /**
@@ -478,15 +593,18 @@ if (chatPage) {
   }
 
   function renderMessages() {
-    // Le défilement n'est forcé que si l'utilisateur était déjà en bas : un
-    // rendu ne doit pas lui reprendre la main pendant qu'il relit plus haut.
-    const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+    // Le suivi n'est rétabli qu'en fin de rendu et seulement si l'utilisateur
+    // suivait déjà : un rendu ne doit pas lui reprendre la main pendant qu'il
+    // relit plus haut. Vider la liste remet le défilement à zéro, d'où la pose
+    // annoncée avant (sinon l'utilisateur serait censé avoir remonté).
+    const follow = followStream;
     // Le fil est vidé, donc la carte de jeu en est détachée : elle perd le
     // focus s'il était dedans. Le nœud survit, on le réinsère et on rend le
     // focus au même élément.
     const focused = gameCard !== null && gameCard.contains(document.activeElement)
       ? document.activeElement
       : null;
+    expectScroll();
     messagesEl.replaceChildren();
     liveBubble = null;
     liveProgressLabel = null;
@@ -603,7 +721,8 @@ if (chatPage) {
     }
     mountGameCard();
     if (focused !== null) focused.focus({ preventScroll: true });
-    if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (follow) followLive({ force: true });
+    else syncJumpButton();
   }
 
   /**
@@ -627,8 +746,10 @@ if (chatPage) {
     if (liveProgressFill !== null) {
       liveProgressFill.style.width = `${Math.max(0, Math.min(100, Number(liveStream.progress) || 0))}%`;
     }
-    const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 120;
-    if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+    // Le texte vient de grandir : on recolle le fil dessus si l'utilisateur le
+    // suit. Aucune mesure de distance ici, sinon un bloc plus haut que le seuil
+    // arrêterait définitivement le suivi.
+    followLive();
     return true;
   }
 
@@ -826,6 +947,10 @@ if (chatPage) {
     }
     // On quitte la conversation propriétaire du flux : détachement explicite.
     if (streamingConversationId !== null && streamingConversationId !== id) detachStream();
+    // Nouvelle conversation affichée : on repart du bas du fil. Un simple
+    // rafraîchissement de la même conversation (fin de génération) ne doit pas
+    // ramener de force celui qui relit plus haut.
+    if (activeId !== id) followStream = true;
     activeId = id;
     // Réanime l'apparition des bulles à chaque changement de conversation.
     animatedMessageKeys = new Set();
@@ -1086,6 +1211,7 @@ if (chatPage) {
     const controller = new AbortController();
     activeAbort = controller;
     streamingConversationId = conversationId;
+    followStream = true;
     liveStream = { conversationId, messageId, text: '', stageMessage: 'Reconnexion au flux…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     trackGeneration(conversationId, messageId);
     renderActive();
@@ -1147,6 +1273,7 @@ if (chatPage) {
     const tempAssistant = { id: null, role: 'assistant', content: '', mode: payload.mode, level: payload.level, status: 'running', error: '', sources: [], createdAt: now };
     activeConversation.messages.push(tempUser, tempAssistant);
     streamingConversationId = conversationId;
+    followStream = true;
     liveStream = { conversationId, messageId: null, text: '', stageMessage: 'Envoi…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     renderActive();
     setStatus('Génération en cours…');
@@ -1230,6 +1357,7 @@ if (chatPage) {
       target.error = '';
     }
     streamingConversationId = conversationId;
+    followStream = true;
     liveStream = { conversationId, messageId, text: '', stageMessage: 'Relance…', steps: [], progress: 2, etaSeconds: null, startedAt: Date.now() };
     trackGeneration(conversationId, messageId);
     renderActive();
