@@ -58,6 +58,10 @@ services:
     volumes:
       - ${BACKGROUND_HOST_PATH:-./symfony/var/backgrounds}:/srv/backgrounds:ro
       - camera_media:/srv/camera-media
+      # État de reprise et jeu de données de la distillation nocturne : hors de
+      # l'image, sinon ils disparaissent à chaque redéploiement (reprise et
+      # idempotence de l'export perdus).
+      - distill_data:/var/www/html/var/distill
       # APK du client Android, déposé hors déploiement : le volume nommé le
       # conserve d'un redéploiement à l'autre (voir docs/CAMERA_APP_ROLLOUT.md).
       - apk_media:/srv/apk:ro
@@ -156,3 +160,4 @@ volumes:
   valkey_data:
   camera_media:
   apk_media:
+  distill_data:
