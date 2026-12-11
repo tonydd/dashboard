@@ -10,9 +10,16 @@ module.exports = defineConfig({
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // The E2E container runs the PHP built-in server with PHP_CLI_SERVER_WORKERS,
-  // so a second worker no longer queues behind the first one.
-  workers: 2,
+  // The E2E tests share one seeded user: the server allows a single generation
+  // per user and the chat page selects the most recent conversation on load, so
+  // two projects running chat.spec.js at once steal each other's conversation
+  // and see each other's running generation. CI therefore runs one worker; the
+  // second one only helps locally, where the PHP built-in server is the only
+  // queue (PHP_CLI_SERVER_WORKERS).
+  workers: process.env.CI ? 1 : 2,
+  // chat.spec.js waits up to 40 s for a streamed answer, which the 30 s default
+  // per-test budget cannot honour.
+  timeout: 90_000,
   reporter: process.env.CI
     ? [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]]
     : 'list',

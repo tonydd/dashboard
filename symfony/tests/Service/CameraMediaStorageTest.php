@@ -43,10 +43,12 @@ final class CameraMediaStorageTest extends TestCase
         foreach ($storage->scanFiles() as $path => $size) {
             $relative[$path] = $size;
         }
+        // L’ordre de parcours dépend du système de fichiers : on trie avant de comparer.
+        ksort($relative);
         self::assertSame(
             [
-                '2025/01/02/11-snapshot.jpg' => 5,
                 '2025/01/02/11-clip.webm' => 3,
+                '2025/01/02/11-snapshot.jpg' => 5,
                 '2025/06/07/42-clip.mp4' => 4,
             ],
             $relative,
