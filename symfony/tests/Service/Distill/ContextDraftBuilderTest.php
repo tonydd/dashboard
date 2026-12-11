@@ -146,7 +146,7 @@ final class ContextDraftBuilderTest extends TestCase
         self::assertSame('<!-- context: v1 -->', $lines[0], 'La première ligne est la marque de version du contrat.');
         $body = implode("\n", array_slice($lines, 2));
         $body = preg_replace('/\n$/', '', $body);
-        self::assertSame('<!-- sha256:'.hash('sha256', $body).' -->', $lines[1], 'La deuxième ligne embarque le sha256 hex complet du corps.');
+        self::assertSame('<!-- sha256: '.hash('sha256', $body).' -->', $lines[1], 'La deuxième ligne embarque le sha256 hex complet du corps (espace après « sha256: », contrat du chargeur).');
         self::assertSame('0600', substr(sprintf('%o', fileperms((string) $summary['output_path'])), -4));
     }
 

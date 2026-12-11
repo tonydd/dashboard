@@ -21,7 +21,7 @@ use App\Exception\DistillTeacherException;
  * Le brouillon est écrit en context-draft-v<N>-<sha256[:12]>.md dans le
  * répertoire de sortie, avec l'en-tête en deux lignes attendu par le chargeur
  * côté home-server : ligne 1 « <!-- context: v1 --> », ligne 2 « <!--
- * sha256:<empreinte SHA-256 complète du corps> --> », puis le corps tel quel. Le hash du contenu est l'identifiant du bloc injecté : un changement
+ * sha256: <empreinte SHA-256 complète du corps> --> », puis le corps tel quel. Le hash du contenu est l'identifiant du bloc injecté : un changement
  * de contenu invalide le cache KV exactement une fois (règle PROMPT_CACHE.md).
  */
 class ContextDraftBuilder
@@ -323,7 +323,7 @@ class ContextDraftBuilder
         }
         $hash = hash('sha256', $body);
         $short = substr($hash, 0, 12);
-        $header = "<!-- context: v1 -->\n<!-- sha256:".$hash." -->\n";
+        $header = "<!-- context: v1 -->\n<!-- sha256: ".$hash." -->\n";
         $path = $outputDirectory.'/context-draft-v'.$nextVersion.'-'.$short.'.md';
 
         $temporary = $path.'.tmp-'.bin2hex(random_bytes(6));
