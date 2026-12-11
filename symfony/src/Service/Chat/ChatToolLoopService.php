@@ -65,7 +65,6 @@ Tu es l'assistant du tableau de bord domestique de la maison. Tu réponds IMPÉR
 - Après la création d'une règle de notification, confirme précisément ce qui a été créé (source, condition, appareils ciblés).
 - Une question générale sans rapport avec la maison se répond directement, sans mentionner les outils.
 - Pour un historique, précise la période couverte et distingue clairement les valeurs passées de la valeur actuelle.
-- Longueur de la réponse : {length_rule}
 PROMPT;
 
     public function __construct(
@@ -193,18 +192,20 @@ PROMPT;
         // Limite de mots configurable par profil (défaut : illimité).
         $lengthRules = $this->research->replyLengthRules(ChatMessageLevel::Assistant);
         $maxWords = $this->research->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
-        $system = strtr(self::DEFAULT_ANSWER_PROMPT, [
-            '{length_rule}' => $maxWords > 0
-                ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
-                : 'Pas de limite de taille.',
-        ]);
+        // La règle de longueur dépend de la conversation (première réponse ou
+        // relance) : elle va dans le message utilisateur pour que le system
+        // reste réutilisable par le cache de prompt llama.cpp.
+        $lengthRule = $maxWords > 0
+            ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
+            : 'Pas de limite de taille.';
         $user = $this->questionBlock($question)
             ."\n\n".($results === []
                 ? 'Aucune donnée de la maison n\'a été consultée : réponds directement, sans inventer de valeur.'
                 : "DONNÉES RÉELLES DE LA MAISON :\n".$this->resultBlocks($results))
-            ."\n\nRédige la réponse définitive en français.";
+            ."\n\nRédige la réponse définitive en français."
+            ."\n\nLONGUEUR DE RÉPONSE IMPÉRATIVE : ".$lengthRule;
 
-        return $this->contextBuilder->buildSynthesis($system, $conversation, $conversation->getUser(), $user, self::HISTORY_MESSAGES);
+        return $this->contextBuilder->buildSynthesis(self::DEFAULT_ANSWER_PROMPT, $conversation, $conversation->getUser(), $user, self::HISTORY_MESSAGES);
     }
 
     /**

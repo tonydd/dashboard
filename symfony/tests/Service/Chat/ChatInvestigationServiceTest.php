@@ -555,10 +555,17 @@ final class ChatInvestigationServiceTest extends TestCase
             'Le tour en cours suit l\'avancement de la recherche.',
         );
 
-        // Synthèse : prompt figé, {preferred_sources} substitué.
+        // Synthèse : prompt figé, {preferred_sources} substitué, règle de
+        // longueur déplacée en fin de message utilisateur.
         $synthesis = $chatBodies[3]['messages'][0]['content'];
         self::assertStringStartsWith('Tu es un assistant de recherche web de haute fiabilité.', $synthesis);
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis);
         self::assertStringNotContainsString('{preferred_sources}', $synthesis);
+        self::assertStringNotContainsString('{length_rule}', $synthesis);
+        self::assertStringContainsString(
+            'LONGUEUR DE RÉPONSE IMPÉRATIVE :',
+            $chatBodies[3]['messages'][array_key_last($chatBodies[3]['messages'])]['content'],
+            'La règle de longueur est portée par le message utilisateur.',
+        );
     }
 }

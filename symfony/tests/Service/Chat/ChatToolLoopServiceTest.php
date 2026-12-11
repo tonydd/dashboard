@@ -266,6 +266,15 @@ final class ChatToolLoopServiceTest extends TestCase
         $finalPrompt = json_encode(json_decode((string) $requests[3]['body'], true)['messages'], JSON_UNESCAPED_UNICODE);
         $this->assertStringContainsString('solar_production', $finalPrompt);
         $this->assertStringContainsString('fuel_prices', $finalPrompt);
+        // La règle de longueur dépend de la conversation : message utilisateur,
+        // jamais le system (cache de prompt llama.cpp).
+        $finalMessages = json_decode((string) $requests[3]['body'], true)['messages'];
+        $this->assertStringNotContainsString('{length_rule}', $finalMessages[0]['content']);
+        $this->assertStringNotContainsString('Longueur de la réponse', $finalMessages[0]['content']);
+        $this->assertStringContainsString(
+            'LONGUEUR DE RÉPONSE IMPÉRATIVE :',
+            $finalMessages[array_key_last($finalMessages)]['content'],
+        );
     }
 
     public function testLoopIsBoundedByMaxSteps(): void
