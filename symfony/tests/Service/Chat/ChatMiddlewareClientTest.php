@@ -67,7 +67,7 @@ final class ChatMiddlewareClientTest extends TestCase
                 self::assertSame(2000, $body['max_tokens']);
                 self::assertSame(0.3, $body['temperature']);
                 self::assertSame('user', $body['messages'][1]['role']);
-                self::assertEquals(300, $options['timeout']);
+                self::assertEquals(600, $options['timeout']);
 
                 return new MockResponse(json_encode([
                     'choices' => [['message' => ['role' => 'assistant', 'content' => 'Bonjour !']]],

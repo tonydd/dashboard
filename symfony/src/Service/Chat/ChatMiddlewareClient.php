@@ -14,7 +14,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final readonly class ChatMiddlewareClient
 {
-    private const TIMEOUT_SECONDS = 300;
+    private const TIMEOUT_SECONDS = 600;
 
     /**
      * Profil interne du middleware (planification des requêtes, résumés

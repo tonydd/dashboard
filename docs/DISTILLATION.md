@@ -164,6 +164,23 @@ var/distill/state/AAAA-MM-JJ.json             # état de reprise (0600)
 La session MySQL de la source est basculée en `TRANSACTION READ ONLY` et le
 serveur le vérifie (`SELECT @@transaction_read_only`) avant toute lecture.
 
+### 7.1 Compteur de quota gratuit
+
+`GET /key` renvoie `free_model_daily_requests {used, limit, remaining}` :
+requêtes vers les modèles `:free` enregistrées depuis **00:00 UTC**, remises à
+zéro à cette heure-là. Ce n'est **pas** une fenêtre glissante de 24 h —
+vérifié le 2026-12-11 : 8 appels le 2026-12-10 entre 22:30 et 23:00 UTC, puis
+`used = 0` à 01:00:30 UTC, et `used = 3` (les seuls appels de la nouvelle
+journée) à 10:37 UTC, alors qu'une fenêtre glissante aurait affiché 11.
+
+La comptabilisation est **différée de plusieurs minutes** : mesuré le même
+jour, un appel réussi à 10:31 UTC n'apparaît qu'après 10:37 (relevés : `used`
+= 3 à 10:31, 10:32, 10:33 et 10:37, puis 4 à 10:41), soit 6 à 10 minutes de
+retard. Pendant un run nocturne, la valeur lue entre deux tours est donc en
+retard de quelques unités : le garde-fou `REASON_QUOTA_EXHAUSTED` est
+indicatif, ce sont les plafonds réels (50 requêtes par jour UTC, 20 par
+minute) qui arrêtent le run.
+
 ## 8. Politique de fournisseur et modèle enseignant
 
 Décision d'exploitant du 2026-12-10 : l'anonymisation locale systématique étant
@@ -235,4 +252,11 @@ run s'arrête (fail-closed) plutôt que de sortir du périmètre.
   `post_scan_passed` à `true` (aucune donnée personnelle dans ces tours). La
   reprise est confirmée sur le volume de production : la seconde invocation a
   compté `already_done: 1` sans redemander l'appel déjà payé.
-- Non exécuté : activation du timer `lfm3-distill.timer` (étape d'exploitant).
+- **Première nuit non surveillée** (timer, 2026-12-11 02:00 → 03:13 Paris) :
+  journée 2026-12-10, 9 tours découverts, 3 appels enseignants réussis,
+  2 enregistrements exportés, arrêt `local_llm_unavailable`. Le rejeu local
+  du 3e tour (prompt de 5 497 jetons) a dépassé le timeout de 300 s du client
+  (`ChatMiddlewareClient`), relevé à 600 s depuis. Le tour correspondant reste
+  marqué `failed`, statut non rejouable : sa réponse enseignante est perdue
+  alors qu'elle est déjà comptée en quota.
+- Non exécuté : reprise automatique des tours `failed` (décision d'exploitant en attente).
