@@ -31,6 +31,32 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
    `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md` et lui donner un test de
    stabilité du `system`.
 
+## Le bloc de contexte injecté
+
+Un bloc d'instructions permanent produit par le mode fill/condensation
+(`app:distill:context:build`, voir `docs/DISTILLATION.md` §5.3) peut être
+injecté en **tête du message `system`**, avant les règles du mode, sous la
+forme d'un bloc délimité :
+
+```
+<injected-context version="vN" sha256="…12car…">
+…contenu byte-stable…
+</injected-context>
+<system prompt existant du mode, inchangé>
+```
+
+Règles associées :
+
+- **Le bloc est une constante sans placeholder** : une fois écrit, son contenu
+  est stable octet pour octet ; tout le dynamique reste en fin du message
+  `user` (règles 1 et 2 ci-dessus). Le bloc est donc accepté par le test de
+  stabilité comme une constante, sans entrée de liste blanche.
+- **Version + empreinte** : le nom du fichier (`context-draft-vN-<sha256>.md`)
+  porte version et hash du contenu ; le hash du bloc injecté est l'identifiant
+  de l'invalidation KV — un changement de contenu invalide le cache **une
+  seule fois** (règle 3), jamais tour par tour.
+- Rien entre le bloc et le `system` du mode, rien avant le bloc.
+
 ## Ce que le test refuse
 
 `symfony/tests/Service/Chat/PromptCacheStabilityTest.php` échoue si :

@@ -59,7 +59,11 @@ second pipeline de récupération) :
 | `symfony/src/Service/Distill/DistillExporter.php` | JSONL déterministe (régénéré + renommage atomique) et journal |
 | `symfony/src/Service/Distill/DistillRecordValidator.php` | contrôle du contrat d'export avant écriture |
 | `symfony/src/Service/Distill/DistillWindow.php` | fenêtre d'exécution et bornes de journée locale |
-| `symfony/src/Command/Distill*Command.php` | `app:distill:inspect`, `app:distill:run`, `app:distill:canary` |
+| `symfony/src/Command/Distill*Command.php` | `app:distill:inspect`, `app:distill:run`, `app:distill:fill`, `app:distill:context:build`, `app:distill:canary` |
+| `symfony/src/Service/Distill/SyntheticTaskGenerator.php` | tâches 100 % synthétiques du mode « fill » (sujets, graines, aucun contenu utilisateur) |
+| `symfony/src/Service/Distill/FillRunner.php` | boucle fill : quota (marge, plafond journalier, rythme), export des tâches synthétiques |
+| `symfony/src/Service/Distill/TeacherQuotaGuard.php` | garde-fous de quota partagés (lecture `/key` avant chaque appel, marge, intervalle, fail-closed) |
+| `symfony/src/Service/Distill/ContextDraftBuilder.php` | brouillon de contexte : filtrage des JSONL, condensation par le teacher, écriture versionnée |
 | `symfony/src/Service/Chat/ChatResearchService.php` | ajout de `retrieveForPrefix()`, `synthesisMessagesForPrefix()`, `replayWithSnapshot()` (mêmes prompts, historique fourni) |
 | `symfony/src/Service/Chat/ChatContextBuilder.php` | ajout de `buildSynthesisFromMessages()` (sans lecture en base, sans profil/mémoire) |
 
@@ -83,7 +87,7 @@ Deux écarts assumés au cahier des charges :
 | Créneau (Europe/Paris) | Service |
 |---|---|
 | 00:00 → 02:00 | `doc-classifier` (`--until 02:00`, ramené de 06:00) |
-| 02:00 → 04:00 | `app:distill:run --live --until 04:00` |
+| 02:00 → 04:00 | `app:distill:run --live --until 04:00`, puis `app:distill:fill --live --until 04:00` |
 
 Les deux runs partagent le même middleware LLM local : ne pas décaler l'un sans
 revoir l'autre. L'échéance est aussi vérifiée par le code (`DistillWindow`) :
@@ -110,6 +114,14 @@ bin/console app:distill:run --live --until 04:00
 
 # Canari synthétique (une requête, aucun contenu privé)
 bin/console app:distill:canary --live
+
+# Mode fill : tâches synthétiques sur le quota restant (simulation par défaut)
+bin/console app:distill:fill --max 3
+bin/console app:distill:fill --live --until 04:00
+
+# Brouillon de contexte : filtrage puis condensation par le teacher
+bin/console app:distill:context:build --input=var/distill/output/2026-12-10.training.jsonl --output=var/distill/context
+bin/console app:distill:context:build --input=... --output=... --live
 ```
 
 Sans `--date`, la journée ciblée est la plus ancienne journée incomplète, sinon
@@ -134,16 +146,83 @@ utilise exactement cette invocation, avec `--until 04:00`. Le volume nommé
 `distill_data` est créé en `root` au premier montage : `deploy-prod.sh` le
 repasse en `www-data` après le démarrage des services.
 
+### 5.2 Mode « fill » (`app:distill:fill`)
+
+Exploiter les 50 requêtes OpenRouter/jour (UTC) même quand aucun tour de chat
+n'est à distiller : la commande lance des tâches **100 % synthétiques**
+(`SyntheticTaskGenerator`) sur les compétences visées du LLM local —
+planification de requêtes de recherche, choix/pondération des sources,
+croisement des sources (contradictions, citations `[S1]..[Sn]`, désaccords),
+rédaction française (reformulation, registre, synthèse), classification,
+résumé, détection d'entités. Chaque tâche est déterministe (sujet, variante,
+graine) et ne contient **aucune donnée utilisateur** : rien n'est lu en base.
+
+Gouvernance du quota (`FillRunner` + `TeacherQuotaGuard`) :
+
+- lecture `GET /key` **avant chaque appel** ; arrêt si `remaining` descend à
+  `DISTILL_FILL_QUOTA_MARGIN` (défaut 5) — le compteur est différé de 6 à
+  10 minutes (§7.1), et tout état inconnu est un arrêt fail-closed ;
+- rythme plafonné par `request_interval_ms` (≥ 3 s, soit ≤ 20/min) ;
+- plafond `DISTILL_FILL_MAX_PER_DAY` appels par jour UTC ;
+- 402/403/429 et tout état ambigu : arrêt fail-closed, la tâche n'est pas
+  figée et reste retentable ;
+- l'état passe par `CheckpointStore` : une reprise ne repaie jamais un appel
+  déjà obtenu ; **aucun rejeu local** (champ `local_replay.pipeline` =
+  `synthetic_no_replay`).
+
+Les enregistrements sortent dans le même JSONL que les tours « chat », avec
+`origin: "synthetic"`, `topic` et `seed`.
+
+### 5.3 Brouillon de contexte (`app:distill:context:build`)
+
+À partir de JSONL de distillation filtrés, le modèle enseignant produit un
+**brouillon de contexte injectable** : un bloc d'instructions concis (1 à 3 k
+jetons), en français, de style system prompt, destiné à être injecté en tête du
+message `system` de chaque requête vers le LLM local (règle
+`docs/PROMPT_CACHE.md`).
+
+- Filtrage des entrées (`ContextDraftBuilder`) : `privacy.post_scan_passed`
+  = `true`, réponse enseignante en français (champ `language` s'il existe,
+  sinon heuristique locale) et de longueur bornée, déduplication par empreinte
+  SHA-256 de la réponse, plafond d'enregistrements par sujet. Les tâches
+  synthétiques (`origin: "synthetic"`) n'y contribuent pas : le contexte se
+  construit à partir de l'usage réel.
+- Les appels de condensation comptent dans le **même budget de quota** et
+  passent par les mêmes garde-fous (`TeacherQuotaGuard`) que le run et le fill.
+- Sans `--live` : sélection affichée, aucun appel, aucun fichier écrit. Avec
+  `--live` : exige `DISTILL_ENABLED=true` (comme `app:distill:run`).
+
+Sortie : `context-draft-v<N>-<sha256[:12]>.md` dans le répertoire donné par
+`--output`, au **contrat de fichier du chargeur côté home-server**
+(`context_loader.parse_context_file`, installé tel quel par
+`tools/build_context.py`) :
+
+```
+ligne 1 : <!-- context: v1 -->
+ligne 2 : <!-- sha256:<empreinte SHA-256 hex complète (64 car.) du corps, sans le newline final> -->
+puis    : le corps tel quel
+```
+
+La première ligne est la marque de version du contrat ; la deuxième porte
+l'empreinte **du corps**, qui est identifiée par le nom de fichier (version
+humaine + empreinte courte). Le hash du contenu est ce que compare le
+chargeur, et son changement pilote l'invalidation KV côté backend (une
+seule fois). L'activation de la version retenue sur home-server est une
+décision d'exploitant, hors dépôt (plan
+`architecture/_kb-work/PLAN-injection-contexte-llm-local.md`).
+
 ## 6. Sorties et reprise
 
 ```
-var/distill/output/AAAA-MM-JJ.training.jsonl   # candidats (unreleased, unreviewed)
+var/distill/output/AAAA-MM-JJ.training.jsonl   # candidats (unreleased, unreviewed) + tâches synthétiques (origin: synthetic)
 var/distill/output/AAAA-MM-JJ.run.log         # journal JSON Lines
 var/distill/state/AAAA-MM-JJ.json             # état de reprise (0600)
+<répertoire --output>/context-draft-vN-<sha256[:12]>.md  # brouillon de contexte (app:distill:context:build)
 ```
 
 - Le JSONL est **régénéré** depuis l'état à chaque tour abouti, puis renommé
-  atomiquement : ni doublon ni ligne partielle après interruption.
+  atomiquement : ni doublon ni ligne partielle après interruption. Le mode
+  fill y ajoute ses enregistrements synthétiques, jamais rejoués localement.
 - Une réponse enseignante déjà obtenue est conservée : une reprise ne
   redemande jamais un appel externe déjà payé en quota.
 - Un tour dont la réponse assistant manque reste `pending` (`awaiting_assistant`)
@@ -160,6 +239,10 @@ var/distill/state/AAAA-MM-JJ.json             # état de reprise (0600)
 | `OPENROUTER_API_KEY` | clé OpenRouter (requise même en gratuit), jamais commitée |
 | `DISTILL_SOURCE_DATABASE_URL` | connexion source ; défaut `DATABASE_URL`, à remplacer en production par un compte MySQL `SELECT` seul |
 | `DISTILL_STATE_DIR`, `DISTILL_OUTPUT_DIR` | répertoires d'état et de sortie |
+| `DISTILL_FILL_ENABLED` | `true` requis pour `app:distill:fill --live` (défaut `false`) |
+| `DISTILL_FILL_QUOTA_MARGIN` | marge de sécurité sur le quota (défaut 5, à cause du retard de `GET /key`) |
+| `DISTILL_FILL_MAX_PER_DAY` | plafond d'appels synthétiques par jour UTC (défaut 50) |
+| `DISTILL_CONTEXT_MAX_TOKENS` | budget de jetons du brouillon de contexte (défaut 6000) |
 
 La session MySQL de la source est basculée en `TRANSACTION READ ONLY` et le
 serveur le vérifie (`SELECT @@transaction_read_only`) avant toute lecture.

@@ -1,0 +1,213 @@
+<?php
+
+namespace App\Tests\Service\Distill;
+
+use App\Service\Distill\CheckpointStore;
+use App\Service\Distill\ContextDraftBuilder;
+use App\Service\Distill\DistillExporter;
+use App\Service\Distill\DistillRecordValidator;
+use App\Service\Distill\DistillSettings;
+use App\Service\Distill\TeacherQuotaGuard;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+
+/**
+ * Construction du brouillon de contexte : filtrage des JSONL d'entrée, budget
+ * de quota partagé, fichier écrit en context-draft-v<N>-<sha256[:12]>.md.
+ */
+final class ContextDraftBuilderTest extends TestCase
+{
+    private string $root;
+    private string $inputPath;
+    private string $outputDir;
+
+    protected function setUp(): void
+    {
+        $this->root = sys_get_temp_dir().'/distill-context-test-'.bin2hex(random_bytes(4));
+        mkdir($this->root, 0700, true);
+        $this->inputPath = $this->root.'/input.training.jsonl';
+        $this->outputDir = $this->root.'/context';
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->root.'/*') ?: [] as $path) {
+            is_dir($path) ? $this->rrmdir($path) : @unlink($path);
+        }
+        @rmdir($this->root);
+    }
+
+    private function rrmdir(string $dir): void
+    {
+        foreach (glob($dir.'/*') ?: [] as $entry) {
+            is_dir($entry) ? $this->rrmdir($entry) : @unlink($entry);
+        }
+        @rmdir($dir);
+    }
+
+    private function settings(array $overrides = []): DistillSettings
+    {
+        return new DistillSettings(array_merge([
+            'output_dir' => $this->root.'/unused-output',
+            'state_dir' => $this->root.'/state',
+            'request_interval_ms' => 0,
+            'openrouter_base_url' => 'https://openrouter.test/api/v1',
+            'openrouter_api_key' => 'sk-test-secret-key',
+            'openrouter_model' => 'nvidia/test:free',
+        ], $overrides));
+    }
+
+    /** Ligne JSONL d'un enregistrement « chat » valide pour la condensation. */
+    private function record(string $answer, array $overrides = []): string
+    {
+        $record = array_merge([
+            'origin' => 'chat',
+            'schema_version' => '1.0',
+            'record_id' => 'sha256:record',
+            'target_date_local' => '2026-12-11',
+            'training_messages' => [
+                ['role' => 'system', 'content' => 'Tu réponds en français.'],
+                ['role' => 'user', 'content' => 'Explique la mise en cache des préfixes.'],
+            ],
+            'teacher' => ['content' => $answer],
+            'privacy' => ['post_scan_passed' => true],
+        ], $overrides);
+
+        return json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    private const FRENCH_ANSWER = 'Le réemploi du cache KV repose sur le plus long préfixe identique octet pour octet. La réponse est donc stable et en français, avec des règles claires.';
+
+    private function builder(?callable $handler = null, array $overrides = []): ContextDraftBuilder
+    {
+        $settings = $this->settings($overrides);
+        $teacher = new \App\Service\Distill\OpenRouterTeacher(
+            new MockHttpClient($handler ?? function (string $method, string $url): MockResponse {
+                if (str_ends_with($url, '/key')) {
+                    return new MockResponse(json_encode([
+                        'data' => ['free_model_daily_requests' => ['used' => 0, 'limit' => 50, 'remaining' => 40]],
+                    ]));
+                }
+
+                return new MockResponse(json_encode([
+                    'model' => 'nvidia/test:free',
+                    'provider' => 'Nvidia',
+                    'choices' => [['message' => ['role' => 'assistant', 'content' => 'Règles condensées : planifier les requêtes, citer les sources [S1]..[Sn], rédiger en français.']]],
+                    'usage' => ['prompt_tokens' => 300, 'completion_tokens' => 90],
+                ]));
+            }),
+            $settings,
+        );
+        $store = new CheckpointStore($settings, $this->root);
+        $exporter = new DistillExporter($store, new DistillRecordValidator(), $settings);
+        $guard = new TeacherQuotaGuard($settings, $teacher, $exporter);
+
+        return new ContextDraftBuilder($settings, $teacher, $guard, $exporter);
+    }
+
+    private function writeInput(string ...$lines): void
+    {
+        file_put_contents($this->inputPath, implode("\n", $lines)."\n");
+    }
+
+    public function testDryRunSelectsWithoutCallingOrWriting(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER), $this->record('English answer, not French at all, so filtered out by the heuristic. This is long enough.'));
+        $builder = $this->builder(function (): never {
+            self::fail('Aucun appel réseau en simulation.');
+        });
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, false);
+
+        self::assertSame('dry_run', $summary['stop_reason']);
+        self::assertSame(1, $summary['counters']['selected'], 'Seule la réponse française est retenue.');
+        self::assertSame(1, $summary['counters']['skipped']);
+        self::assertNull($summary['output_path'], 'Aucun fichier écrit sans --live.');
+        self::assertFileDoesNotExist($this->outputDir);
+    }
+
+    public function testLiveWritesVersionedDraftWithSha256Header(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $builder = $this->builder();
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true);
+
+        self::assertNotNull($summary['output_path']);
+        $name = basename((string) $summary['output_path']);
+        self::assertMatchesRegularExpression('/^context-draft-v1-[0-9a-f]{12}\.md$/', $name, 'Le nom suit le contrat version + empreinte courte.');
+        $content = (string) file_get_contents($summary['output_path']);
+        $lines = explode("\n", $content);
+        // Contrat du chargeur côté home-server (context_loader.parse_context_file,
+        // installé tel quel par tools/build_context.py) : deux lignes d'en-tête
+        // exactes, puis le corps tel quel (le sha256 est calculé sans le newline
+        // final).
+        self::assertSame('<!-- context: v1 -->', $lines[0], 'La première ligne est la marque de version du contrat.');
+        $body = implode("\n", array_slice($lines, 2));
+        $body = preg_replace('/\n$/', '', $body);
+        self::assertSame('<!-- sha256:'.hash('sha256', $body).' -->', $lines[1], 'La deuxième ligne embarque le sha256 hex complet du corps.');
+        self::assertSame('0600', substr(sprintf('%o', fileperms((string) $summary['output_path'])), -4));
+    }
+
+    public function testSecondBuildIncrementsTheVersionAndHashesTheNewContent(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $builder = $this->builder();
+        $builder->build([$this->inputPath], $this->outputDir, true);
+        $second = $builder->build([$this->inputPath], $this->outputDir, true);
+
+        $name = basename((string) $second['output_path']);
+        self::assertMatchesRegularExpression('/^context-draft-v2-[0-9a-f]{12}\.md$/', $name);
+    }
+
+    public function testFiltersPrivacyLanguageLengthDuplicatesAndSynthetic(): void
+    {
+        $this->writeInput(
+            $this->record(self::FRENCH_ANSWER),
+            $this->record(self::FRENCH_ANSWER), // doublon
+            $this->record('Court.'), // trop court
+            $this->record(self::FRENCH_ANSWER, ['privacy' => ['post_scan_passed' => false]]), // scan non passé
+            $this->record(self::FRENCH_ANSWER, ['language' => 'en']),
+            $this->record(self::FRENCH_ANSWER, ['origin' => 'synthetic', 'topic' => 'resume', 'seed' => 1]),
+            'not json',
+        );
+        $builder = $this->builder();
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, false);
+
+        self::assertSame(1, $summary['counters']['selected']);
+        self::assertSame(5, $summary['counters']['skipped']);
+        self::assertSame(1, $summary['counters']['invalid_json']);
+    }
+
+    public function testTeacherCallsCountInTheSameQuotaBudgetAndStopFailClosed(): void
+    {
+        $this->writeInput(...array_fill(0, 14, $this->record(self::FRENCH_ANSWER)));
+        $builder = $this->builder(function (string $method, string $url): MockResponse {
+            if (str_ends_with($url, '/key')) {
+                return new MockResponse(json_encode([
+                    'data' => ['free_model_daily_requests' => ['used' => 48, 'limit' => 50, 'remaining' => 2]],
+                ]));
+            }
+
+            return new MockResponse(json_encode([
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Bloc.']]],
+            ]));
+        });
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true);
+
+        self::assertSame(0, $summary['counters']['condensed'], 'Sous la marge de sécurité, aucun appel de condensation.');
+        self::assertSame('free_daily_quota_exhausted', $summary['stop_reason']);
+        self::assertNull($summary['output_path']);
+    }
+
+    public function testMissingInputFileFailsFast(): void
+    {
+        $builder = $this->builder();
+
+        $this->expectException(\RuntimeException::class);
+        $builder->build([$this->root.'/inexistant.jsonl'], $this->outputDir, false);
+    }
+}

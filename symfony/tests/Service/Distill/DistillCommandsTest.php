@@ -1,0 +1,130 @@
+<?php
+
+namespace App\Tests\Service\Distill;
+
+use App\Command\DistillContextBuildCommand;
+use App\Command\DistillFillCommand;
+use App\Service\Distill\ContextDraftBuilder;
+use App\Service\Distill\DistillSettings;
+use App\Service\Distill\FillRunner;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+/**
+ * Gardes de sécurité des commandes fill et context:build : --live exige les
+ * variables d'environnement dédiées, les options sont validées, la simulation
+ * n'appelle rien.
+ */
+final class DistillCommandsTest extends TestCase
+{
+    private function fillCommand(FillRunner $runner, array $settings = []): DistillFillCommand
+    {
+        return new DistillFillCommand($runner, new DistillSettings($settings));
+    }
+
+    private function contextCommand(ContextDraftBuilder $builder, array $settings = []): DistillContextBuildCommand
+    {
+        return new DistillContextBuildCommand($builder, new DistillSettings($settings));
+    }
+
+    /** Double du FillRunner : renvoie un résumé minimal, sans réseau. */
+    private function fakeFillRunner(array $summary): FillRunner
+    {
+        return new class($summary) extends FillRunner {
+            public function __construct(private readonly array $fakeSummary)
+            {
+                // Construction sans dépendances : le test ne doit jamais
+                // déclencher d'appel réel.
+            }
+
+            public function run(bool $live, ?string $until = null, ?int $max = null, ?string $targetDate = null): array
+            {
+                return $this->fakeSummary;
+            }
+        };
+    }
+
+    /** Double du ContextDraftBuilder : renvoie un résumé minimal, sans réseau. */
+    private function fakeContextBuilder(array $summary): ContextDraftBuilder
+    {
+        return new class($summary) extends ContextDraftBuilder {
+            public function __construct(private readonly array $fakeSummary)
+            {
+            }
+
+            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null): array
+            {
+                return $this->fakeSummary;
+            }
+        };
+    }
+
+    public function testFillLiveRequiresDistillFillEnabled(): void
+    {
+        $command = $this->fillCommand($this->fakeFillRunner([]), ['fill_enabled' => false]);
+
+        $exit = $command->run(new ArrayInput(['--live' => true]), $out = new BufferedOutput());
+
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('DISTILL_FILL_ENABLED', $out->fetch());
+    }
+
+    public function testFillDryRunSucceedsWithoutNetworkAndShowsPlan(): void
+    {
+        $summary = [
+            'run_id' => 'fill-x', 'live' => false, 'stop_reason' => 'tasks_exhausted',
+            'counters' => ['planned' => 3, 'requested' => 0, 'succeeded' => 0, 'already_done' => 0, 'dry_run' => 3, 'failed' => 0, 'exported' => 0],
+            'quota' => [], 'dataset_path' => '/tmp/x.jsonl', 'log_path' => '/tmp/x.log', 'rejected_records' => [],
+        ];
+        $command = $this->fillCommand($this->fakeFillRunner($summary), ['fill_enabled' => false]);
+
+        $exit = $command->run(new ArrayInput(['--max' => '3']), $out = new BufferedOutput());
+
+        self::assertSame(0, $exit);
+        self::assertStringContainsString('simulation', $out->fetch());
+    }
+
+    public function testFillRejectsInvalidOptions(): void
+    {
+        $command = $this->fillCommand($this->fakeFillRunner([]), ['fill_enabled' => false]);
+        self::assertSame(2, $command->run(new ArrayInput(['--until' => '25h00']), new BufferedOutput()));
+        self::assertSame(2, $command->run(new ArrayInput(['--max' => '-2']), new BufferedOutput()));
+        self::assertSame(2, $command->run(new ArrayInput(['--date' => 'demain']), new BufferedOutput()));
+    }
+
+    public function testContextBuildWithoutInputOptionIsRejected(): void
+    {
+        $command = $this->contextCommand($this->fakeContextBuilder([]), []);
+
+        $exit = $command->run(new ArrayInput([]), $out = new BufferedOutput());
+
+        self::assertSame(2, $exit);
+        self::assertStringContainsString('--input', $out->fetch());
+    }
+
+    public function testContextBuildLiveRequiresDistillEnabled(): void
+    {
+        $command = $this->contextCommand($this->fakeContextBuilder([]), ['enabled' => false]);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--live' => true]), $out = new BufferedOutput());
+
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('DISTILL_ENABLED', $out->fetch());
+    }
+
+    public function testContextBuildDryRunShowsSelectionWithoutWriting(): void
+    {
+        $summary = [
+            'run_id' => 'cb-x', 'live' => false, 'stop_reason' => 'dry_run',
+            'counters' => ['lines' => 4, 'invalid_json' => 0, 'skipped' => 1, 'selected' => 3, 'dry_run' => 1, 'condensed' => 0],
+            'quota' => [], 'output_path' => null,
+        ];
+        $command = $this->contextCommand($this->fakeContextBuilder($summary), []);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c']), $out = new BufferedOutput());
+
+        self::assertSame(0, $exit);
+        self::assertStringContainsString('simulation', $out->fetch());
+    }
+}

@@ -37,6 +37,37 @@ final class DistillRecordValidator
         }
         $errors = array_merge($errors, $this->validateRecordConstants($record));
         $errors = array_merge($errors, $this->validateRecordShapes($record));
+        $errors = array_merge($errors, $this->validateOrigin($record));
+
+        return $errors;
+    }
+
+    /**
+     * Origine de l'enregistrement : « chat » (run nocturne, défaut des
+     * enregistrements antérieurs) ou « synthetic » (mode « fill », avec son
+     * sujet et sa graine déterministe).
+     *
+     * @param array<string, mixed> $record
+     *
+     * @return array<int, string>
+     */
+    private function validateOrigin(array $record): array
+    {
+        $errors = [];
+        $origin = $record['origin'] ?? 'chat';
+        if (!in_array($origin, ['chat', 'synthetic'], true)) {
+            $errors[] = 'origin_invalid';
+
+            return $errors;
+        }
+        if ($origin === 'synthetic') {
+            if (!is_string($record['topic'] ?? null) || ((string) $record['topic']) === '') {
+                $errors[] = 'synthetic_topic_missing';
+            }
+            if (!is_int($record['seed'] ?? null)) {
+                $errors[] = 'synthetic_seed_invalid';
+            }
+        }
 
         return $errors;
     }
@@ -92,7 +123,11 @@ final class DistillRecordValidator
             }
         }
         $localReplay = is_array($record['local_replay'] ?? null) ? $record['local_replay'] : [];
-        if (($localReplay['pipeline'] ?? null) !== 'existing_application_pipeline') {
+        // Le mode « fill » (tâches synthétiques) ne rejoue pas localement : le
+        // pipeline est alors « synthetic_no_replay » ; les enregistrements « chat »
+        // conservent le pipeline applicatif existant.
+        $expectedPipeline = ($record['origin'] ?? 'chat') === 'synthetic' ? 'synthetic_no_replay' : 'existing_application_pipeline';
+        if (($localReplay['pipeline'] ?? null) !== $expectedPipeline) {
             $errors[] = 'local_replay_pipeline_invalid';
         }
         $privacy = is_array($record['privacy'] ?? null) ? $record['privacy'] : [];

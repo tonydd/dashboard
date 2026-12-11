@@ -57,6 +57,22 @@ final class DayState
         );
     }
 
+    /**
+     * Tâches synthétiques du mode « fill » prêtes à l'export : appel
+     * enseignant disponible, AUCUN rejeu local (règle du mode fill).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function exportableSyntheticTurns(): array
+    {
+        return array_filter(
+            $this->turns,
+            static fn (array $turn): bool => ($turn['origin'] ?? null) === 'synthetic'
+                && ($turn['status'] ?? null) === self::STATUS_COMPLETED
+                && isset($turn['teacher']['content']),
+        );
+    }
+
     /** @return array<string, int> */
     public function countByStatus(): array
     {

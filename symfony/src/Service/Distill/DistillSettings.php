@@ -154,6 +154,37 @@ final readonly class DistillSettings
         return max(1, (int) ($this->config['quota_recheck_every'] ?? 5));
     }
 
+    /**
+     * Mode « fill » : tâches 100 % synthétiques pour exploiter le quota
+     * quotidien restant. Désactivé par défaut (fail-closed) : l'exécution
+     * réelle exige DISTILL_FILL_ENABLED=true, en plus de --live.
+     */
+    public function fillEnabled(): bool
+    {
+        return filter_var($this->config['fill_enabled'] ?? false, FILTER_VALIDATE_BOOL);
+    }
+
+    /**
+     * Marge de sécurité sur le quota : le compteur lu via GET /key est différé
+     * de 6 à 10 minutes, on s'arrête avant d'approcher le plafond réel.
+     */
+    public function fillQuotaMargin(): int
+    {
+        return max(0, (int) ($this->config['fill_quota_margin'] ?? 5));
+    }
+
+    /** Plafond d'appels synthétiques par jour UTC (le palier gratuit est 50). */
+    public function fillMaxPerDay(): int
+    {
+        return max(1, (int) ($this->config['fill_max_per_day'] ?? 50));
+    }
+
+    /** Plafond de jetons du brouillon de contexte produit par le teacher. */
+    public function contextDraftMaxTokens(): int
+    {
+        return max(1024, (int) ($this->config['context_draft_max_tokens'] ?? 6000));
+    }
+
     public function outputDir(): string
     {
         return (string) ($this->config['output_dir'] ?? 'var/distill/output');

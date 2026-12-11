@@ -154,6 +154,15 @@ parameters:
     # connexion MySQL dédiée en SELECT seul peut être fournie ici.
     distillSourceDatabaseUrlDefault: '%env(resolve:DATABASE_URL)%'
     distillSourceDatabaseUrl: '%env(default:distillSourceDatabaseUrlDefault:DISTILL_SOURCE_DATABASE_URL)%'
+    # Mode « fill » : tâches synthétiques pour exploiter le quota restant.
+    distillFillEnabledDefault: 'false'
+    distillFillEnabled: '%env(bool:default:distillFillEnabledDefault:DISTILL_FILL_ENABLED)%'
+    distillFillQuotaMarginDefault: '5'
+    distillFillQuotaMargin: '%env(int:default:distillFillQuotaMarginDefault:DISTILL_FILL_QUOTA_MARGIN)%'
+    distillFillMaxPerDayDefault: '50'
+    distillFillMaxPerDay: '%env(int:default:distillFillMaxPerDayDefault:DISTILL_FILL_MAX_PER_DAY)%'
+    distillContextMaxTokensDefault: '6000'
+    distillContextMaxTokens: '%env(int:default:distillContextMaxTokensDefault:DISTILL_CONTEXT_MAX_TOKENS)%'
 
 services:
     # default configuration for services in *this* file
@@ -293,6 +302,10 @@ services:
                 enforce_distillable_text: '%distillEnforceDistillableText%'
                 request_interval_ms: 5000
                 quota_recheck_every: 5
+                fill_enabled: '%distillFillEnabled%'
+                fill_quota_margin: '%distillFillQuotaMargin%'
+                fill_max_per_day: '%distillFillMaxPerDay%'
+                context_draft_max_tokens: '%distillContextMaxTokens%'
                 output_dir: '%distillOutputDir%'
                 state_dir: '%distillStateDir%'
                 sensitive_keywords:

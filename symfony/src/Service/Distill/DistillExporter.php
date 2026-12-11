@@ -55,9 +55,19 @@ final class DistillExporter
         $dataCollection = (string) ($policy['data_collection'] ?? 'deny');
         $zdr = ($policy['zdr'] ?? true) === true;
         $distillable = ($policy['enforce_distillable_text'] ?? true) === true;
+        // Origine de l'enregistrement : « chat » (tour du Minichat, défaut des
+        // enregistrements antérieurs) ou « synthetic » (mode « fill »), avec le
+        // sujet et la graine déterministe du générateur de tâches.
+        $origin = (string) ($turn['origin'] ?? 'chat');
+        $originFields = $origin === 'synthetic' ? [
+            'topic' => (string) ($turn['topic'] ?? ''),
+            'seed' => (int) ($turn['seed'] ?? 0),
+        ] : [];
 
         return [
             'schema_version' => self::SCHEMA_VERSION,
+            'origin' => $origin,
+            ...$originFields,
             'record_id' => $this->recordId($targetDate, $turnHash),
             'target_date_local' => $targetDate,
             'conversation_id_hash' => (string) ($turn['conversation_id_hash'] ?? ''),
@@ -91,7 +101,9 @@ final class DistillExporter
             'local_replay' => [
                 'model' => (string) ($local['model'] ?? $this->settings->localModelLabel()),
                 'latency_ms' => (int) ($local['latency_ms'] ?? 0),
-                'pipeline' => 'existing_application_pipeline',
+                // « synthetic_no_replay » pour les tâches du mode fill
+                // (aucun rejeu local), sinon le pipeline applicatif existant.
+                'pipeline' => (string) ($local['pipeline'] ?? ($origin === 'synthetic' ? 'synthetic_no_replay' : 'existing_application_pipeline')),
                 'prompt_template_hash' => $local['prompt_template_hash'] ?? null,
                 'retrieval_snapshot_hash' => $local['retrieval_snapshot_hash'] ?? null,
                 'source_level' => $turn['level'] ?? null,
@@ -132,7 +144,9 @@ final class DistillExporter
     {
         $records = [];
         $rejected = [];
-        foreach ($state->exportableTurns() as $turnHash => $turn) {
+        // Tours « chat » aboutis + tâches synthétiques du mode « fill » : les
+        // deux familles partagent le même schéma et le même JSONL.
+        foreach ($state->exportableTurns() + $state->exportableSyntheticTurns() as $turnHash => $turn) {
             $record = $this->buildRecord($state->targetDate, (string) $turnHash, $turn);
             $errors = $this->validator->validateRecord($record);
             if ($errors !== []) {
