@@ -256,7 +256,7 @@ PROMPT;
     public function lengthRule(int $maxWords): string
     {
         return $maxWords > 0
-            ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
+            ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles, et termine toujours par une phrase complète.', $maxWords)
             : 'Pas de limite de taille.';
     }
 
@@ -436,7 +436,7 @@ PROMPT;
         $content = $this->synthesize($question, $plan['web'], $sources, $conversation, $level);
 
         return [
-            'content' => $this->cleanCitations($content, count($sources)),
+            'content' => $this->finalizeContent($content, count($sources), $this->replyMaxWords($conversation, $level)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -474,7 +474,7 @@ PROMPT;
             $content = $this->synthesizeStream($question, [], [], $conversation, $level, $emit);
 
             return [
-                'content' => $this->cleanCitations($content, 0),
+                'content' => $this->finalizeContent($content, 0, $this->replyMaxWords($conversation, $level)),
                 'sources' => [],
             ];
         }
@@ -508,7 +508,7 @@ PROMPT;
         $content = $this->synthesizeStream($question, $plan['web'], $sources, $conversation, $level, $emit);
 
         return [
-            'content' => $this->cleanCitations($content, count($sources)),
+            'content' => $this->finalizeContent($content, count($sources), $this->replyMaxWords($conversation, $level)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -956,12 +956,59 @@ PROMPT;
     }
 
     /**
+     * Texte final d'une réponse : hygiène des citations et de la liste de
+     * sources déjà affichée sous la réponse, puis respect de la limite de mots
+     * du mode (0 = illimité).
+     *
+     * La limite est appliquée ici et pas seulement par le prompt : le plafond
+     * de jetons du profil LLM coupe la génération au milieu d'un mot, donc une
+     * réponse trop longue est recoupée sur sa dernière phrase complète.
+     * Public : pendant de cleanCitations() pour les modes locaux qui ont une
+     * limite de mots (0 = illimité, texte inchangé).
+     */
+    public function finalizeContent(string $content, int $sourceCount, int $maxWords = 0): string
+    {
+        return $this->enforceWordLimit($this->cleanCitations($content, $sourceCount), $maxWords);
+    }
+
+    /**
+     * Ramène un texte à $maxWords mots sans jamais couper au milieu d'une
+     * phrase : le texte est gardé jusque la dernière ponctuation forte comprise
+     * dans la limite. Faute de ponctuation (liste, texte d'un seul tenant), il
+     * est coupé à la fin d'un mot et clos par une ellipsis.
+     */
+    private function enforceWordLimit(string $content, int $maxWords): string
+    {
+        if ($maxWords <= 0) {
+            return $content;
+        }
+
+        $text = trim($content);
+        preg_match_all('/\S+/u', $text, $matches, PREG_OFFSET_CAPTURE);
+        if (count($matches[0]) <= $maxWords) {
+            return $content;
+        }
+
+        [$word, $offset] = $matches[0][$maxWords - 1];
+        $kept = substr($text, 0, $offset + strlen($word));
+
+        // Ponctuation suivie d'un blanc (un point décimal ou une URL n'en est pas une).
+        if (preg_match_all('/[.!?…]["»)\]]*(?=\s|$)/u', $kept, $ends, PREG_OFFSET_CAPTURE) > 0) {
+            $last = end($ends[0]);
+
+            return trim(substr($kept, 0, $last[1] + strlen($last[0])));
+        }
+
+        return rtrim($kept).'…';
+    }
+
+    /**
      * Retire une liste de sources terminant la réponse (« Sources : [1] … — url »,
      * « ## Références » + entrées) : les sources numérotées sont déjà affichées
      * sous la réponse. Conservateur : le bloc n'est retiré que si le titre
-     * « Sources »/« Références »/« Bibliographie » est suivi uniquement d'entrées
-     * de liste, donc une fin de prose, une section « Limites et points à
-     * vérifier » ou une liste d'étapes numérotées sans titre sont préservées.
+     * « Sources »/« Références »/« Bibliographie »/« Liens » est suivi uniquement
+     * d'entrées de liste, donc une fin de prose, une section « Limites et points
+     * à vérifier » ou une liste d'étapes numérotées sans titre sont préservées.
      */
     private function stripTrailingSourceList(string $content): string
     {
@@ -977,8 +1024,7 @@ PROMPT;
         $tail = trim($lines[$last]);
 
         // Variante condensée sur une ligne : « Sources : [1] … — https://… ».
-        if (preg_match('/^(?:\*\*)?(?:sources?|références?|bibliographie)(?:\*\*)?\s*:/iu', $tail) === 1
-            && (preg_match('/\[\d{1,3}\]/u', $tail) === 1 || preg_match('#https?://#u', $tail) === 1)) {
+        if ($this->isCondensedSourceLine($tail)) {
             return rtrim(implode("\n", array_slice($lines, 0, $last)));
         }
 
@@ -994,21 +1040,56 @@ PROMPT;
         return rtrim(implode("\n", array_slice($lines, 0, $start)));
     }
 
-    /** Entrée d'une liste de sources : « [1] … », « - [1] … », « 1. … », URL seule. */
+    /** Ligne unique terminant la réponse : titre de sources puis marqueurs de source (« Sources : [1] … »). */
+    private function isCondensedSourceLine(string $line): bool
+    {
+        if (preg_match('/^(?:#{1,6}\s*|\*\*)?(?:sources?|références?|bibliographie|liens)\b[^.!?]{0,50}?:/iu', $line) !== 1) {
+            return false;
+        }
+
+        return preg_match('/\[\d{1,3}\]/u', $line) === 1 || preg_match('#https?://#u', $line) === 1;
+    }
+
+    /**
+     * Entrée d'une liste de sources : « [1] … », « - [1] … », « 1. … », URL
+     * seule, et les variantes des petits modèles (« **[1]** … », « - Titre —
+     * https://… », « [Titre](https://…) »).
+     */
     private function isSourceListEntry(string $line): bool
     {
         if ($line === '') {
             return true; // lignes vides entre deux entrées
         }
 
-        return preg_match('/^(?:[-*•]\s*)?(?:\[\d{1,3}\]|\d{1,3}[.)])\s*\S/u', $line) === 1
-            || preg_match('#^<?https?://\S+>?$#u', $line) === 1;
+        $plain = trim(str_replace(['**', '__'], '', $line));
+        if (preg_match('/^(?:[-*•]\s*)?(?:\[\d{1,3}\]|\d{1,3}[.)])\s*\S/u', $plain) === 1
+            || preg_match('#^<?https?://\S+>?$#u', $plain) === 1) {
+            return true;
+        }
+
+        // Entrée sans numéro mais porteuse d'un lien.
+        return preg_match('#https?://#u', $plain) === 1
+            && preg_match('/^(?:[-*•]\s*|\[[^\]]+\]\(https?:\/\/)/u', $plain) === 1;
     }
 
-    /** Titre d'une liste de sources : « Sources », « **Références** », « ## Sources utilisées : ». */
+    /**
+     * Titre d'une liste de sources : « Sources », « **Références** »,
+     * « ## Sources utilisées : », « Sources consultées : », « Liens ».
+     * Ligne courte et sans ponctuation de fin de phrase, pour ne pas confondre
+     * un titre avec une phrase de prose commençant par « Sources : ».
+     */
     private function isSourceListHeading(string $line): bool
     {
-        return preg_match('/^(?:#{1,6}\s*|\*\*)?(?:sources?|références?|bibliographie)(?:\s*utilisées?)?\s*:?(?:\*\*)?$/iu', $line) === 1;
+        if ($line === '' || mb_strlen($line) > 60) {
+            return false;
+        }
+
+        $plain = trim(str_replace(['**', '__'], '', preg_replace('/^#{1,6}\s*/u', '', $line) ?? $line));
+        if (preg_match('/[.!?]\s*$/u', $plain) === 1) {
+            return false;
+        }
+
+        return preg_match('/^(?:sources?|références?|bibliographie|liens)\b[\p{L}\p{N}\s,()\'’:\-–—]{0,50}$/iu', $plain) === 1;
     }
 
     /**
@@ -1097,8 +1178,7 @@ PROMPT;
     {
         // Première réponse de la conversation : limite courte et synthétique ;
         // échanges suivants : la limite configurée « approfondissement ».
-        $lengthRules = $this->replyLengthRules($level);
-        $maxWords = $this->hasPriorReply($conversation) ? $lengthRules['followup'] : $lengthRules['first'];
+        $maxWords = $this->replyMaxWords($conversation, $level);
 
         return $this->contextBuilder->buildSynthesis(
             $this->synthesisSystemPrompt($level, direct: $sources === []),
@@ -1154,6 +1234,14 @@ PROMPT;
         }
 
         return false;
+    }
+
+    /** Limite de mots appliquée à la réponse en cours (première réponse ou échange suivant). */
+    private function replyMaxWords(ChatConversation $conversation, ChatMessageLevel $level): int
+    {
+        $rules = $this->replyLengthRules($level);
+
+        return $this->hasPriorReply($conversation) ? $rules['followup'] : $rules['first'];
     }
 
     /**
@@ -1223,8 +1311,7 @@ PROMPT;
     public function synthesisMessagesForPrefix(array $messages, array $snapshot, ChatMessageLevel $level): array
     {
         [$history, $question] = $this->splitPrefix($messages);
-        $lengthRules = $this->replyLengthRules($level);
-        $maxWords = $this->hasAssistantReply($history) ? $lengthRules['followup'] : $lengthRules['first'];
+        $maxWords = $this->maxWordsForHistory($history, $level);
 
         return $this->contextBuilder->buildSynthesisFromMessages(
             $this->synthesisSystemPrompt($level, direct: $snapshot['sources'] === []),
@@ -1249,7 +1336,11 @@ PROMPT;
         $content = $this->middlewareClient->chat($prompt, 2000, 0.15, $level->value);
 
         return [
-            'content' => $this->cleanCitations($content, count($snapshot['sources'])),
+            'content' => $this->finalizeContent(
+                $content,
+                count($snapshot['sources']),
+                $this->maxWordsForHistory($this->splitPrefix($messages)[0], $level),
+            ),
             'prompt' => $prompt,
         ];
     }
@@ -1269,6 +1360,19 @@ PROMPT;
         }
 
         return false;
+    }
+
+    /**
+     * Limite de mots d'un tour hors base : équivalent de replyMaxWords() pour
+     * un historique fourni (première réponse ou échange suivant).
+     *
+     * @param array<int, array{role: string, content: string}> $history
+     */
+    private function maxWordsForHistory(array $history, ChatMessageLevel $level): int
+    {
+        $rules = $this->replyLengthRules($level);
+
+        return $this->hasAssistantReply($history) ? $rules['followup'] : $rules['first'];
     }
 
     /**
