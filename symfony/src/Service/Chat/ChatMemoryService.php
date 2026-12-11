@@ -31,7 +31,7 @@ final readonly class ChatMemoryService
 
     private const SUMMARIZE_MAX_TOKENS = 600;
 
-    private const MEMORY_SECTION_HEADER = 'Mémoire (déjà connu) :';
+    private const MEMORY_SECTION_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
 
     private const MEMORY_SUMMARY_MAX_CHARS = 300;
 
@@ -205,8 +205,11 @@ final readonly class ChatMemoryService
     }
 
     /**
-     * Bloc texte injecté dans le prompt système, borné (max 3 résumés,
-     * ~300 caractères chacun). Chaîne vide si aucune mémoire.
+     * Bloc texte des souvenirs pertinents, borné (max 3 résumés, ~300
+     * caractères chacun). Chaîne vide si aucune mémoire. Les modes locaux
+     * l'ajoutent en fin du message user courant et non au prompt système : la
+     * sélection dépend de la question posée, donc l'y placer invaliderait le
+     * préfixe mis en cache par llama.cpp à chaque tour.
      *
      * @param array<int, array{summary: string, keywords: array<int, string>, score: int, date: string|null}> $memories
      */

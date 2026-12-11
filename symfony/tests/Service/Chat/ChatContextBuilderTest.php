@@ -19,6 +19,9 @@ use PHPUnit\Framework\TestCase;
 
 final class ChatContextBuilderTest extends TestCase
 {
+    /** Libellé de la section mémoire, tel qu'ajouté au prompt (cf. ChatMemoryService). */
+    private const MEMORY_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
+
     public function testBuildReturnsStableSystemPromptAndSlidingWindow(): void
     {
         $conversation = new ChatConversation();
@@ -93,7 +96,7 @@ final class ChatContextBuilderTest extends TestCase
 
         self::assertSame('system', $prompt[0]['role']);
         self::assertStringContainsString('Tu es l\'assistant', $prompt[0]['content']);
-        self::assertStringContainsString('Mémoire (déjà connu) :', $prompt[0]['content'], 'Section mémoire injectée après le system prompt.');
+        self::assertStringContainsString(self::MEMORY_HEADER, $prompt[0]['content'], 'Section mémoire injectée après le system prompt.');
         self::assertStringContainsString('La chaudière chauffe bien.', $prompt[0]['content']);
         self::assertCount(4, $prompt);
     }
@@ -122,9 +125,9 @@ final class ChatContextBuilderTest extends TestCase
         $system = $prompt[0]['content'];
         self::assertStringContainsString('Profil utilisateur :', $system, 'Section profil injectée.');
         self::assertStringContainsString('Habite à Lyon, préfère les réponses courtes.', $system);
-        self::assertStringContainsString('Mémoire (déjà connu) :', $system, 'Section mémoire toujours injectée.');
+        self::assertStringContainsString(self::MEMORY_HEADER, $system, 'Section mémoire toujours injectée.');
         self::assertLessThan(
-            mb_strpos($system, 'Mémoire'),
+            mb_strpos($system, self::MEMORY_HEADER),
             mb_strpos($system, 'Profil utilisateur'),
             'Le profil (stable) précède la mémoire (variable) dans le system prompt.',
         );
@@ -173,7 +176,7 @@ final class ChatContextBuilderTest extends TestCase
         ]);
         $prompt = (new ChatContextBuilder($repository, $this->memoryService()))->build($conversation);
         self::assertCount(2, $prompt);
-        self::assertStringNotContainsString('Mémoire', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
+        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
     }
 
     public function testSystemPromptAlwaysForcesFrench(): void
@@ -366,8 +369,49 @@ final class ChatContextBuilderTest extends TestCase
         );
 
         self::assertSame('system', $prompt[0]['role']);
-        self::assertStringContainsString('Mémoire (déjà connu) :', $prompt[0]['content']);
-        self::assertStringContainsString('La chaudière fonctionne bien.', $prompt[0]['content']);
+        // La mémoire dépend de la question courante : elle va en fin du message
+        // user, pas dans le system, pour laisser [system + historique] en cache.
+        self::assertStringNotContainsString(self::MEMORY_HEADER, $prompt[0]['content'], 'Mémoire hors du system prompt.');
+        self::assertSame('user', $prompt[array_key_last($prompt)]['role']);
+        self::assertStringStartsWith('Question', $prompt[array_key_last($prompt)]['content']);
+        self::assertStringEndsWith('La chaudière fonctionne bien.', $prompt[array_key_last($prompt)]['content']);
+        self::assertStringContainsString(self::MEMORY_HEADER, $prompt[array_key_last($prompt)]['content']);
+    }
+
+    public function testBuildSynthesisKeepsSystemByteIdenticalWhenMemoryChanges(): void
+    {
+        $user = new DashboardUser('kv-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?')->setStatus(ChatMessageStatus::Done),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon.'));
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($this->memoryRepository($conversation, 'La chaudière chauffe bien.'), $profiles));
+        $first = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question 1', 20);
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($this->memoryRepository($conversation, 'Le portail grince.'), $profiles));
+        $second = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question 2', 20);
+
+        // Deux requêtes du même mode, même profil : le préfixe [system] reste
+        // réutilisable par le cache de prompt llama.cpp malgré la mémoire.
+        self::assertSame($first[0]['content'], $second[0]['content'], 'System identique octet pour octet malgré un changement de mémoire.');
+        self::assertNotSame($first[1]['content'], $second[1]['content'], 'Seul le message user courant varie.');
+    }
+
+    private function memoryRepository(ChatConversation $conversation, string $summary): ChatMessageRepository
+    {
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary($summary)->setKeywords(['chaudière']),
+        ]);
+
+        return $repository;
     }
 
     public function testBuildSynthesisNoMemorySectionWithoutUser(): void
@@ -390,7 +434,7 @@ final class ChatContextBuilderTest extends TestCase
         );
 
         self::assertSame('system', $prompt[0]['role']);
-        self::assertStringNotContainsString('Mémoire', $prompt[0]['content']);
+        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $prompt[0]['content']);
         self::assertStringNotContainsString('déjà connu', $prompt[0]['content']);
     }
 }

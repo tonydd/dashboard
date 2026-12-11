@@ -165,10 +165,11 @@ final class ChatResearchServiceTest extends TestCase
         self::assertStringContainsString('sources françaises', $synthesisBody['messages'][0]['content'], 'Question en français => priorité aux sources françaises.');
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesisBody['messages'][0]['content'], 'Fallback : sources prioritaires indiquées dans le prompt système.');
         self::assertStringContainsString(
-            sprintf('Réponds directement en %d mots maximum', ChatResearchService::DEFAULT_MAX_WORDS_FIRST),
-            $synthesisBody['messages'][0]['content'],
-            'Première réponse de la conversation => limite courte par défaut.',
+            'LONGUEUR DE RÉPONSE IMPÉRATIVE : '.sprintf('Réponds directement en %d mots maximum', ChatResearchService::DEFAULT_MAX_WORDS_FIRST),
+            $synthesisBody['messages'][array_key_last($synthesisBody['messages'])]['content'],
+            'Première réponse de la conversation => limite courte en fin de message user.',
         );
+        self::assertStringNotContainsString('mots maximum', $synthesisBody['messages'][0]['content'], 'Règle de longueur hors du system prompt.');
         self::assertStringContainsString('LANGUE DE RÉPONSE IMPÉRATIVE : FRANÇAIS', $synthesisBody['messages'][1]['content']);
 
         // Extraction plein texte : POST /extract avec les 3 meilleures URLs
@@ -299,7 +300,7 @@ final class ChatResearchServiceTest extends TestCase
         $assistant = $firstHistory[1];
         $service->run($assistant);
         $body = json_decode((string) $requests[count($requests) - 1]['options']['body'], true);
-        self::assertStringContainsString('Réponds directement en 50 mots maximum', $body['messages'][0]['content']);
+        self::assertStringContainsString('Réponds directement en 50 mots maximum', $body['messages'][array_key_last($body['messages'])]['content']);
 
         // Échange suivant : une réponse antérieure existe => limite « followup » (500).
         $followupHistory = [
@@ -321,7 +322,8 @@ final class ChatResearchServiceTest extends TestCase
         $service2 = new ChatResearchService(new ChatMiddlewareClient($http2, 'http://127.0.0.1:8090', 'token'), $messagesRepo2, $keyValues, $this->contextBuilder($messagesRepo2), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
         $service2->run($followupHistory[3]);
         $body2 = json_decode((string) $requests2[count($requests2) - 1]['options']['body'], true);
-        self::assertStringContainsString('Réponds directement en 500 mots maximum', $body2['messages'][0]['content']);
+        self::assertStringContainsString('Réponds directement en 500 mots maximum', $body2['messages'][array_key_last($body2['messages'])]['content'], 'Limite « followup » en fin de message user.');
+        self::assertSame($body['messages'][0]['content'], $body2['messages'][0]['content'], 'System identique entre première réponse et relance (cache KV).');
     }
 
     public function testBuiltInPromptsSubstitutePlaceholders(): void
@@ -352,16 +354,18 @@ final class ChatResearchServiceTest extends TestCase
         self::assertStringContainsString('en français', $plan, '{language} substitué.');
         self::assertStringNotContainsString('{language}', $plan);
 
-        $synthesis = json_decode((string) $requests[3]['options']['body'], true)['messages'][0]['content'];
+        $synthesisBody = json_decode((string) $requests[3]['options']['body'], true);
+        $synthesis = $synthesisBody['messages'][0]['content'];
         self::assertStringStartsWith('Tu es un assistant de recherche web.', $synthesis);
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis, '{preferred_sources} substitué.');
         self::assertStringContainsString('sources françaises', $synthesis, '{french_context} rempli pour une question en français.');
-        self::assertStringContainsString(
-            sprintf('Réponds directement en %d mots maximum', ChatResearchService::DEFAULT_MAX_WORDS_FIRST),
-            $synthesis,
-            '{length_rule} rempli avec la limite de première réponse.',
-        );
         self::assertStringNotContainsString('{length_rule}', $synthesis);
+        self::assertStringNotContainsString('mots maximum', $synthesis, 'La règle de longueur n\'est plus dans le system.');
+        self::assertStringContainsString(
+            'LONGUEUR DE RÉPONSE IMPÉRATIVE : '.sprintf('Réponds directement en %d mots maximum', ChatResearchService::DEFAULT_MAX_WORDS_FIRST),
+            $synthesisBody['messages'][array_key_last($synthesisBody['messages'])]['content'],
+            'Limite de première réponse portée par le message user.',
+        );
     }
 
     public function testCleanCitationsStripsTrailingSourceListAlreadyDisplayedUnderTheReply(): void
@@ -667,12 +671,12 @@ final class ChatResearchServiceTest extends TestCase
         self::assertSame('standard', $synthesisBody['level']);
         self::assertStringContainsString('aucune recherche web', $synthesisBody['messages'][0]['content']);
         self::assertStringNotContainsString('Cite les sources', $synthesisBody['messages'][0]['content'], 'Prompt direct : pas de règle de citation.');
-        self::assertStringContainsString(
-            sprintf('Réponds directement en %d mots maximum', 300),
-            $synthesisBody['messages'][0]['content'],
-            'Relance sans recherche => limite « followup ».',
-        );
         $last = $synthesisBody['messages'][count($synthesisBody['messages']) - 1];
+        self::assertStringContainsString(
+            'LONGUEUR DE RÉPONSE IMPÉRATIVE : '.sprintf('Réponds directement en %d mots maximum', 300),
+            $last['content'],
+            'Relance sans recherche => limite « followup » en fin de message user.',
+        );
         self::assertStringNotContainsString('SOURCES ET EXTRAITS', $last['content']);
         self::assertStringContainsString('Peux-tu approfondir ?', $last['content']);
 

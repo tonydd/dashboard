@@ -63,6 +63,10 @@ Ce dépôt contient un dashboard domestique rendu côté serveur, une API Symfon
 - Garder les appels d’API relatifs (`/api/...`) et les identifiants DOM cohérents entre Twig et JavaScript. Ne pas ajouter de dépendance de build frontend sans raison et sans mettre à jour le mode de livraison.
 - La caméra utilise un serveur de signalisation WebSocket distinct (`app:camera:ws`). Le backend délivre un jeton temporaire via `/api/camera/token`; la signalisation relaie SDP/ICE et le média passe en pair-à-pair WebRTC. Préserver la validation du rôle, du jeton et le routage WebSocket lors de toute évolution caméra.
 
+### Modifier un prompt du LLM local
+
+Voir `docs/PROMPT_CACHE.md`. Le system prompt d'un mode reste constant ; tout contenu variable va en fin du message user (cache KV llama.cpp). Si un placeholder est ajouté, mettre à jour le test `PromptCacheStabilityTest` (liste blanche par fichier).
+
 ## Tests et commandes
 
 - Tests PHPUnit : `cd symfony && php bin/phpunit`; test ciblé : `php bin/phpunit tests/Service/DashboardSettingsServiceTest.php` (remplacer par le fichier concerné).

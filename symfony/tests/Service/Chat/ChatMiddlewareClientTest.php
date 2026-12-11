@@ -5,6 +5,7 @@ namespace App\Tests\Service\Chat;
 use App\Exception\ChatMiddlewareException;
 use App\Service\Chat\ChatMiddlewareClient;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -351,5 +352,46 @@ final class ChatMiddlewareClientTest extends TestCase
         );
         $events = iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]), false);
         self::assertSame([['type' => 'token', 'content' => 'ok']], $events);
+    }
+
+    public function testChatStreamExposesAndLogsCachedPromptTokens(): void
+    {
+        // Dernière frame du flux : usage + timings de llama.cpp, dont le nombre de
+        // jetons de prompt réemployés depuis le cache KV.
+        $usageFrame = 'data: '.json_encode([
+            'choices' => [],
+            'usage' => ['prompt_tokens' => 400, 'completion_tokens' => 12, 'prompt_tokens_details' => ['cached_tokens' => 336]],
+            'timings' => ['prompt_n' => 400, 'prompt_ms' => 900.0, 'predicted_n' => 12, 'predicted_per_second' => 7.5],
+        ])."\n\n";
+
+        $logger = new class extends AbstractLogger {
+            /** @var array<int, array{level: mixed, message: string, context: array<string, mixed>}> */
+            public array $records = [];
+
+            public function log($level, $message, array $context = []): void
+            {
+                $this->records[] = ['level' => $level, 'message' => (string) $message, 'context' => $context];
+            }
+        };
+
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse([
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+                $usageFrame,
+            ])),
+            'http://127.0.0.1:8090',
+            'token',
+            $logger,
+        );
+
+        $events = iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]), false);
+        $usage = $events[count($events) - 1];
+        self::assertSame('usage', $usage['type']);
+        self::assertSame(400, $usage['prompt_tokens']);
+        self::assertSame(336, $usage['cached_tokens'], 'Jetons de prompt réemployés exposés au client.');
+
+        self::assertCount(1, $logger->records, 'Une ligne de journal par génération locale.');
+        self::assertSame('info', $logger->records[0]['level']);
+        self::assertSame(['cached' => 336, 'prompt' => 400], $logger->records[0]['context']);
     }
 }

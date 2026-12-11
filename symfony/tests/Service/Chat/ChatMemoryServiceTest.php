@@ -238,7 +238,7 @@ final class ChatMemoryServiceTest extends TestCase
             ['summary' => $long, 'keywords' => [], 'score' => 1],
         ]);
 
-        self::assertStringStartsWith('Mémoire (déjà connu) :', $section);
+        self::assertStringStartsWith('CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :', $section);
         self::assertStringContainsString('- [01/12/2025] Court.', $section, 'Date de l\'échange en préfixe de ligne.');
         self::assertStringContainsString('…', $section, 'Résumé tronqué à ~300 caractères.');
         $lines = explode("\n", $section);

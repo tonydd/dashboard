@@ -11,12 +11,15 @@ use App\Repository\ChatMessageRepository;
 /**
  * Construit le prompt OpenAI d'une conversation : un system prompt stable
  * (identique à chaque appel, pour maximiser le cache de prompt llama.cpp en
- * local), enrichi des sections « profil » et « mémoire » de l'utilisateur
- * quand il est fourni, suivi des derniers messages de la conversation
- * (fenêtre glissante).
+ * local), enrichi de la section « profil » de l'utilisateur quand il est
+ * fourni, suivi des derniers messages de la conversation (fenêtre glissante).
  * buildPro() utilise le system prompt « expert » du mode pro (Mistral) et
  * buildSynthesis() le prompt de synthèse des modes locaux (Recherche/Réflexion),
  * où le dernier message user porte la question courante et les sources.
+ * Les modes locaux n'ajoutent au system que ce qui ne change pas d'une requête
+ * à l'autre : la section « mémoire », choisie en fonction de la question, est
+ * ajoutée en fin du message user courant par buildSynthesis() — placée dans le
+ * system, elle invaliderait le préfixe [system + historique] à chaque tour.
  */
 final readonly class ChatContextBuilder
 {
@@ -62,6 +65,9 @@ PROMPT;
      * comme un texte collé. Le system prompt fourni par l'appelant contient
      * déjà la règle de langue de la synthèse.
      *
+     * Le system ne reçoit que le profil (durable) ; la mémoire, choisie d'après
+     * la question courante, est ajoutée à la fin de $currentUserContent.
+     *
      * @return array<int, array{role: string, content: string}>
      */
     public function buildSynthesis(string $systemPrompt, ChatConversation $conversation, ?DashboardUser $user, string $currentUserContent, int $window = 20): array
@@ -69,8 +75,7 @@ PROMPT;
         $recent = $this->recentTurns($conversation, $window);
         $lastUserMessage = $this->lastUserMessage($recent);
 
-        $system = $systemPrompt;
-        $system .= $this->userContextSections($user, $lastUserMessage);
+        $system = $systemPrompt.$this->profileSection($user);
 
         $prompt = [['role' => 'system', 'content' => $system]];
         foreach ($recent as $message) {
@@ -80,7 +85,7 @@ PROMPT;
             }
             $prompt[] = ['role' => $message->getRole()->value, 'content' => $message->getContent()];
         }
-        $prompt[] = ['role' => 'user', 'content' => $currentUserContent];
+        $prompt[] = ['role' => 'user', 'content' => $currentUserContent.$this->memorySection($user, $lastUserMessage)];
 
         return $prompt;
     }
@@ -158,33 +163,38 @@ PROMPT;
     }
 
     /**
-     * Sections « profil » et « mémoire » de l'utilisateur, dans cet ordre : le
-     * profil (durable, change rarement) devant pour le cache de prompt
+     * Sections « profil » et « mémoire » de l'utilisateur, dans cet ordre :
+     * le profil (durable, change rarement) devant pour le cache de prompt
      * llama.cpp, la mémoire (variable à chaque prompt) derrière. Chaîne vide
-     * si aucune des deux.
+     * si aucune des deux. Réservé au mode pro (API distante) : les modes
+     * locaux répartissent ces deux sections entre le system et le message
+     * user, voir buildSynthesis().
      */
     private function userContextSections(?DashboardUser $user, ?ChatMessage $lastUserMessage): string
+    {
+        return $this->profileSection($user).$this->memorySection($user, $lastUserMessage);
+    }
+
+    /**
+     * Section « profil » durable de l'utilisateur, précédée d'une ligne vide,
+     * ou chaîne vide si aucun profil extrait. Seule section variable destinée
+     * au system prompt : elle change rarement d'une requête à l'autre.
+     */
+    private function profileSection(?DashboardUser $user): string
     {
         if (!$user instanceof DashboardUser) {
             return '';
         }
 
-        $sections = '';
         $profile = $this->memoryService->buildProfileSection($user);
-        if ($profile !== '') {
-            $sections .= "\n\n".$profile;
-        }
-        $memory = $this->memorySection($user, $lastUserMessage);
-        if ($memory !== '') {
-            $sections .= "\n\n".$memory;
-        }
 
-        return $sections;
+        return $profile === '' ? '' : "\n\n".$profile;
     }
 
     /**
      * Section « mémoire » (résumés indexés de l'utilisateur) cherchée à partir
      * du dernier message user, ou chaîne vide si aucune mémoire pertinente.
+     * Précédée d'une ligne vide.
      */
     private function memorySection(?DashboardUser $user, ?ChatMessage $lastUserMessage): string
     {
@@ -192,8 +202,10 @@ PROMPT;
             return '';
         }
 
-        return $this->memoryService->buildMemorySection(
+        $memory = $this->memoryService->buildMemorySection(
             $this->memoryService->findRelevantMemories($user, $lastUserMessage->getContent()),
         );
+
+        return $memory === '' ? '' : "\n\n".$memory;
     }
 }

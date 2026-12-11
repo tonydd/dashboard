@@ -3,6 +3,8 @@
 namespace App\Service\Chat;
 
 use App\Exception\ChatMiddlewareException;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -40,6 +42,7 @@ final readonly class ChatMiddlewareClient
         private HttpClientInterface $httpClient,
         private string $researchMiddlewareUrl,
         private string $researchMiddlewareToken,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
@@ -59,6 +62,9 @@ final readonly class ChatMiddlewareClient
             'max_tokens' => $maxTokens,
             'temperature' => $temperature,
             'stream' => false,
+            // Réemploi explicite du préfixe déjà en cache KV côté llama.cpp :
+            // le défaut du serveur est déjà actif, on ne dépend pas de lui.
+            'cache_prompt' => true,
         ];
         if ($level !== null) {
             $payload['level'] = $level;
@@ -122,6 +128,7 @@ final readonly class ChatMiddlewareClient
             // Dernier événement du flux : usage (jetons réels) et timings (débits
             // mesurés) de llama.cpp — ignorés par les moteurs qui ne les gèrent pas.
             'stream_options' => ['include_usage' => true],
+            'cache_prompt' => true,
         ];
         if ($level !== null) {
             $payload['level'] = $level;
@@ -213,6 +220,11 @@ final readonly class ChatMiddlewareClient
      * Événement « usage » du dernier morceau du flux (choix vide) : jetons réels
      * et débits mesurés par llama.cpp. Vide si le moteur ne les renvoie pas.
      *
+     * `cached_tokens` (prompt_tokens_details) est le nombre de jetons de prompt
+     * réemployés depuis le cache KV : c'est la mesure directe de l'efficacité
+     * du préfixe stable (voir docs/PROMPT_CACHE.md). Journalisé à chaque
+     * génération locale pour qu'une régression soit visible sans sonde.
+     *
      * @param array<string, mixed> $chunk
      * @return array<int, array<string, mixed>>
      */
@@ -224,10 +236,20 @@ final readonly class ChatMiddlewareClient
             return [];
         }
 
+        $promptTokens = (int) ($usage['prompt_tokens'] ?? $timings['prompt_n'] ?? 0);
+        $cachedTokens = (int) ($usage['prompt_tokens_details']['cached_tokens'] ?? 0);
+        if ($promptTokens > 0) {
+            $this->logger->info('llama KV cache: {cached}/{prompt} prompt tokens reused', [
+                'cached' => $cachedTokens,
+                'prompt' => $promptTokens,
+            ]);
+        }
+
         return [[
             'type' => 'usage',
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? $timings['predicted_n'] ?? 0),
-            'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? $timings['prompt_n'] ?? 0),
+            'prompt_tokens' => $promptTokens,
+            'cached_tokens' => $cachedTokens,
             'prompt_ms' => (float) ($timings['prompt_ms'] ?? 0.0),
             'predicted_per_second' => (float) ($timings['predicted_per_second'] ?? 0.0),
         ]];
