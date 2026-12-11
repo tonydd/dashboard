@@ -59,5 +59,6 @@ Le parcours ciblé `npx playwright test tests/notifications.spec.js` teste l'ins
 | Recettes | WebTestCase (listes, ressource inconnue, refus viewer, cycle création/lecture/suppression admin) |
 | Ingrédients, unités et tags | WebTestCase (listes, pagination, autocomplete et JSON) |
 | Intégrations fournisseurs externes | Tests de services avec clients/réponses simulés; aucun appel réel en E2E |
+| Prompts LLM locaux / cache KV | PHPUnit (`PromptCacheStabilityTest`: placeholders des system prompts, stabilité octet pour octet du préfixe) |
 
 Le relevé initial avant l’ajout de ces cas était de **68 tests / 211 assertions** avec **20,78 % de lignes** couvertes (Xdebug, 30 novembre 2026). La suite compte maintenant **83 tests / 294 assertions** et atteint **33,92 % de lignes** couvertes; elle reste pilotée par la matrice fonctionnelle, sans seuil global arbitraire.

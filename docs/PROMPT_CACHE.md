@@ -1,0 +1,69 @@
+# Prompts LLM locaux et cache KV — règle de construction
+
+Date : 2026-12-12. Statut : **règle applicable**, vérifiée par un test (voir plus bas).
+Public : toute personne qui écrit ou modifie un prompt envoyé au LLM local (llama.cpp / LFM3).
+
+## Pourquoi
+
+Le backend local réemploie le cache KV du **plus long préfixe identique octet pour octet** entre deux
+requêtes. Tout contenu qui change tôt dans la séquence invalide tout ce qui le suit : la génération
+recalcule alors le prompt entier (≈ 13 ms par jeton sur CPU). À l'inverse, un préfixe stable fait passer
+une relance de plusieurs dizaines de secondes à quelques dizaines de millisecondes.
+
+Conséquence directe : **ce qui varie d'une requête à l'autre ne doit pas se trouver dans le prompt
+système**, mais après le dernier bloc stable — c'est-à-dire en fin du message `user` courant.
+
+## Les cinq règles
+
+1. **System prompt constant par mode.** Un mode = une constante de prompt. Aucune valeur dépendant du
+   tour, de la conversation, de l'horloge ou de l'utilisateur dans le `system`.
+2. **Le variable va en fin de message `user`.** Question courante, extraits de sources, tour de
+   recherche, règle de longueur, mémoire pertinente : tous en fin du dernier message `user`, avec un
+   libellé explicite en majuscules quand l'information doit faire autorité (« LONGUEUR DE RÉPONSE
+   IMPÉRATIVE : … », « CONTEXTE MÉMOIRE (rappels fiables …) : … »).
+3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : profil durable de
+   l'utilisateur, liste d'outils (`{tools}`), sources prioritaires (`{preferred_sources}`), langue.
+   Un changement de configuration admin invalide le cache **une fois** : acceptable.
+4. **`cache_prompt: true` explicite** dans tout payload vers le middleware local
+   (`ChatMiddlewareClient::chat()` / `chatStream()`). Ne pas dépendre du défaut du serveur. Un seul
+   slot côté backend : pas d'`id_slot`.
+5. **Un nouveau mode = une ligne d'inventaire + un test.** Ajouter le mode au tableau de
+   `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md` et lui donner un test de
+   stabilité du `system`.
+
+## Ce que le test refuse
+
+`symfony/tests/Service/Chat/PromptCacheStabilityTest.php` échoue si :
+
+- une constante de prompt (`*PROMPT*`) contient un placeholder absent de sa liste blanche par fichier
+  (`{\w+}`) — en ajouter est donc un choix explicite, à justifier en commentaire ;
+- `{turn}`, `{min_turns}` ou `{length_rule}` réapparaissent dans une constante de prompt.
+
+Exception assumée et écrite : `ChatResearchService` (Recherche/Réflexion) garde `{length_rule}` dans son
+`system` ; à aligner sur Investigation et Assistant.
+
+## Avant de livrer
+
+```bash
+# tests ciblés des prompts (docker compose, depuis la racine du dépôt)
+docker compose run --rm php sh -c 'cd /var/www/html && php bin/phpunit --filter "PromptCacheStabilityTest|ChatContextBuilderTest|ChatInvestigationServiceTest|ChatToolLoopServiceTest"'
+```
+
+Mesure réelle, après déploiement (déploiement manuel du propriétaire) :
+
+```bash
+# sonde de divergence : index du premier jeton divergent + cached_tokens
+python3 ~/Workspace/architecture/docs/audits/kv-cache-divergence.py --send
+```
+
+Côté serveur, la valeur qui prouve le réemploi est `usage.prompt_tokens_details.cached_tokens` sur la
+deuxième requête d'une même conversation.
+
+## Où est quoi
+
+- Inventaire des appelants et faits mesurés : `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md`
+  et `kv-cache-audit-lfm3.md` (ne pas recopier les chiffres ici : une source, un endroit).
+- Code concerné : `symfony/src/Service/Chat/` — `ChatContextBuilder` (assemblage), `ChatMiddlewareClient`
+  (payload), les services de mode (`ChatResearchService`, `ChatInvestigationService`,
+  `ChatToolLoopService`, `ChatOfficeCompletionsService`, `ChatMemoryService`).
+- Backend et middleware : `~/Workspace/architecture/interfaces/research-middleware--llama--searxng--shopping--loopback.md`.

@@ -13,3 +13,4 @@ guidelines pass should confirm or amend each item.
 - Tests : PHPUnit ciblé en local, suites complètes en CI (GitHub Actions) ; E2E Playwright dans `e2e/`.
 - Docs en français dans `docs/` ; chaque procédure datée/vérifiée ; la conception transverse vit dans `~/Workspace/architecture/` (hors dépôt).
 - Git : branches `feat/…`, `explore/…`, `revamp-…` ; ne pas push depuis un agent.
+- Prompts du LLM local : suivre `docs/PROMPT_CACHE.md` (system prompt constant par mode, contenu variable en fin de message user, `cache_prompt` explicite) — vérifié par `PromptCacheStabilityTest`.

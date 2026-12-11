@@ -38,6 +38,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - Déploiement prod → `docs/PRODUCTION_DEPLOYMENT.md` + runbook `dashboard-prod.md`.
 - Collecteurs (solaire/HA) → `docs/SOLAR_LOCAL_COLLECTOR.md`, `docs/HA_LOCAL_COLLECTOR.md` + `ha-collector/`.
 - Distillation LFM3 → `docs/DISTILLATION.md`. Tests → `docs/TESTING.md`. Setup local → `docs/LOCAL_SETUP.md`.
+- Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` + `symfony/tests/Service/Chat/PromptCacheStabilityTest.php`.
 - Environnements/serveurs/vue d'ensemble → `~/Workspace/architecture/` (lire `registry/INDEX.md` d'abord).
 
 ## Règles critiques
@@ -45,6 +46,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - Ne jamais modifier les deux côtés d'un contrat sans mettre à jour le contrat (voir règle de maintenance ci-dessous).
 - `KeyValue` entity pour l'état clé-valeur (pas de tables one-off) — `symfony/src/Entity/KeyValue.php`, enum `KeyValueKey`.
 - Les secrets prod ne vivent que dans l'archive GPG ; ne pas les recopier ailleurs.
+- Prompts du LLM local : le system prompt d'un mode doit rester constant (aucune valeur qui varie d'un tour ou d'une conversation à l'autre) ; ce qui varie va en fin du message user — cache KV llama.cpp, voir `docs/PROMPT_CACHE.md`.
 
 ## Maintenance documentaire
 - Si vous changez A, mettez à jour B : un contrat d'interface (`interfaces/…`) → les deux côtés + le fichier de contrat + l'entrée `registry/components.yaml` ; une route/API → `docs/API_BACKEND.md` + contrat ; un déploiement → `runbooks/dashboard-prod.md` + registry. Ne jamais dupliquer un fait : pointer vers le registry/contrat.
