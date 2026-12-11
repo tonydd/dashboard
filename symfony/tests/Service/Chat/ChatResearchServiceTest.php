@@ -185,7 +185,82 @@ final class ChatResearchServiceTest extends TestCase
         ], $extractBody['urls'], 'Extraction des 3 meilleures sources du niveau standard.');
         self::assertStringContainsString('TEXTE COMPLET ISOLANT', $synthesisBody['messages'][1]['content'], 'Texte extrait injecté à la place de l\'extrait SearXNG.');
         self::assertStringContainsString('TEXTE COMPLET PRIX', $synthesisBody['messages'][1]['content']);
-        self::assertStringContainsString('Retour d’expérience…', $synthesisBody['messages'][1]['content'], 'Extraction ratée : repli sur l\'extrait du moteur.');
+        // Source restée au stade du snippet alors que d'autres pages ont été
+        // lues en entier : seule sa référence est envoyée, son texte n'apporte
+        // pas de matière à la réponse.
+        self::assertStringContainsString('[2] Reddit — isolants — https://www.reddit.com/r/bricolage/isolants', $synthesisBody['messages'][1]['content']);
+        self::assertStringNotContainsString('Retour d’expérience…', $synthesisBody['messages'][1]['content'], 'Snippet écarté quand des extraits pleine page existent.');
+        // Le plafond de tokens du niveau est transmis à la requête.
+        self::assertSame(700, $synthesisBody['max_tokens'], 'max_tokens = plafond du niveau standard, pas une constante.');
+    }
+
+    /** Service sans HTTP ni base : pour tester le seul rendu du bloc sources. */
+    private function sourceBlocksService(): ChatResearchService
+    {
+        $keyValues = $this->keyValues();
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+
+        return new ChatResearchService(
+            new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
+        );
+    }
+
+    public function testSourceBlocksSkipPagesNotReadInFull(): void
+    {
+        $sources = [
+            ['id' => 1, 'title' => 'Page lue', 'url' => 'https://lue.example/a', 'content' => 'TEXTE COMPLET LUE', 'extracted' => true],
+            ['id' => 2, 'title' => 'Snippet seul', 'url' => 'https://snippet.example/b', 'content' => 'extrait de moteur'],
+        ];
+
+        $blocks = $this->sourceBlocksService()->sourceBlocks($sources, ChatMessageLevel::Standard);
+
+        self::assertStringContainsString("[1] Page lue — https://lue.example/a\nTEXTE COMPLET LUE", $blocks);
+        // La numérotation est conservée : les citations [n] pointent la bonne
+        // source affichée sous le message.
+        self::assertStringContainsString("[2] Snippet seul — https://snippet.example/b\n(page non consultée", $blocks);
+        self::assertStringNotContainsString('extrait de moteur', $blocks, 'Snippet écarté : la page n\'a pas été lue en entier.');
+    }
+
+    public function testSourceBlocksKeepSnippetsWhenNoPageCouldBeRead(): void
+    {
+        $sources = [
+            ['id' => 1, 'title' => 'A', 'url' => 'https://a.example', 'content' => 'extrait A'],
+            ['id' => 2, 'title' => 'B', 'url' => 'https://b.example', 'content' => 'extrait B'],
+        ];
+
+        $blocks = $this->sourceBlocksService()->sourceBlocks($sources, ChatMessageLevel::Standard);
+
+        // Extraction indisponible : les snippets sont la seule matière.
+        self::assertStringContainsString('extrait A', $blocks);
+        self::assertStringContainsString('extrait B', $blocks);
+        self::assertStringNotContainsString('page non consultée', $blocks);
+    }
+
+    public function testSourceBlocksAreBoundedByLevelBudget(): void
+    {
+        $sources = [];
+        for ($i = 1; $i <= 20; ++$i) {
+            $sources[] = [
+                'id' => $i,
+                'title' => 'Source '.$i,
+                'url' => 'https://s'.$i.'.example',
+                'content' => str_repeat('x', 3000),
+                'extracted' => true,
+            ];
+        }
+
+        $blocks = $this->sourceBlocksService()->sourceBlocks($sources, ChatMessageLevel::Deep);
+
+        // 20 × 3000 caractères = 60 000 : le bloc reste sous le budget du niveau
+        // (24 000) augmenté des lignes de référence des sources écartées.
+        self::assertLessThan(40000, mb_strlen($blocks), 'Bloc sources plafonné.');
+        self::assertStringContainsString(' […]', $blocks, 'La source qui dépasse le budget est coupée.');
+        self::assertStringContainsString("[20] Source 20 — https://s20.example\n(page non consultée", $blocks, 'Les dernières sources passent en référence seule, numérotation intacte.');
     }
 
     public function testEngineNamePreferenceSendsEnginesParamAndReordersLocally(): void

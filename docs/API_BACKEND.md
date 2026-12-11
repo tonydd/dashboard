@@ -3607,6 +3607,26 @@ Pipelines réellement exécutés (choisis par `mode` puis `level`, `ChatStreamSe
 | `local` | `assistant` | `ChatToolLoopService::runWithEvents()` (outils maison) |
 | `local` | `standard` ou `deep` | `ChatResearchService::runWithEvents()` (recherche web) |
 
+### Synthèse des modes de recherche : sources et plafonds
+
+Le bloc « sources » de la synthèse (`ChatResearchService::sourceBlocks()`, public, réutilisé par
+Investigation) est construit ainsi :
+
+- dès qu'au moins une page a été lue en entier (extraction plein texte), les sources restées au
+  stade du snippet de moteur ne sont plus envoyées que comme référence : ligne
+  `[n] titre — url` suivie de `(page non consultée : référence seule, pas d'extrait disponible)` ;
+- si aucune page n'a pu être extraite, les snippets sont envoyés comme avant ;
+- budget de caractères du bloc par niveau, avec troncature par la fin
+  (`SOURCES_BLOCK_MAX_CHARS`) : standard 12 000, deep 24 000, research 24 000 ; la source qui
+  dépasse est coupée avec la marque ` […] `, les suivantes passent en référence seule ;
+- la numérotation `[n]` et l'ordre ne changent jamais : les citations de la réponse pointent la
+  bonne source affichée sous le message.
+
+Le `max_tokens` envoyé à la synthèse est calculé par `effectiveMaxTokens($level)` partout
+(snapshot admin ChatLlmProfiles, sinon défauts 700/3000/8000 selon le niveau) — dans
+`ChatResearchService::synthesize()`/`synthesizeStream()`/`replayWithSnapshot()` comme dans
+`ChatInvestigationService::streamSynthesis()`.
+
 ### Protocole SSE des trois flux du chat
 
 Concerne `POST /api/chat/conversations/{id}/messages/stream`, `POST /api/chat/conversations/{id}/messages/{messageId}/retry` et `GET /api/chat/conversations/{id}/messages/{messageId}/stream`. Les trois passent par le même relais (`ChatController::relayStream()` → `ChatStreamRelay::relay()`).

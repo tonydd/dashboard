@@ -16,10 +16,12 @@ use App\Repository\ChatMessageRepository;
  * buildPro() utilise le system prompt « expert » du mode pro (Mistral) et
  * buildSynthesis() le prompt de synthèse des modes locaux (Recherche/Réflexion),
  * où le dernier message user porte la question courante et les sources.
- * Les modes locaux n'ajoutent au system que ce qui ne change pas d'une requête
- * à l'autre : la section « mémoire », choisie en fonction de la question, est
- * ajoutée en fin du message user courant par buildSynthesis() — placée dans le
- * system, elle invaliderait le préfixe [system + historique] à chaque tour.
+ * Les modes locaux n'ajoutent rien au system prompt : la mémoire (choisie en
+ * fonction de la question) et le profil utilisateur sont ajoutés en fin du
+ * message user courant par buildSynthesis(). Le profil est pourtant présenté
+ * comme durable, mais il est reconsolidé par ChatMemoryService::summarize()
+ * après chaque réponse assistant : placé en tête du system, il changerait le
+ * préfixe [system + historique] à chaque tour et ferait perdre le cache KV.
  */
 final readonly class ChatContextBuilder
 {
@@ -65,8 +67,9 @@ PROMPT;
      * comme un texte collé. Le system prompt fourni par l'appelant contient
      * déjà la règle de langue de la synthèse.
      *
-     * Le system ne reçoit que le profil (durable) ; la mémoire, choisie d'après
-     * la question courante, est ajoutée à la fin de $currentUserContent.
+     * Le system ne reçoit aucune section variable : le profil (durable) et la
+     * mémoire (choisie d'après la question courante) sont ajoutés à la fin de
+     * $currentUserContent, le profil d'abord.
      *
      * @return array<int, array{role: string, content: string}>
      */
@@ -75,9 +78,7 @@ PROMPT;
         $recent = $this->recentTurns($conversation, $window);
         $lastUserMessage = $this->lastUserMessage($recent);
 
-        $system = $systemPrompt.$this->profileSection($user);
-
-        $prompt = [['role' => 'system', 'content' => $system]];
+        $prompt = [['role' => 'system', 'content' => $systemPrompt]];
         foreach ($recent as $message) {
             if ($lastUserMessage !== null && $message === $lastUserMessage) {
                 // Question courante : jamais dupliquée dans l'historique.
@@ -85,7 +86,10 @@ PROMPT;
             }
             $prompt[] = ['role' => $message->getRole()->value, 'content' => $message->getContent()];
         }
-        $prompt[] = ['role' => 'user', 'content' => $currentUserContent.$this->memorySection($user, $lastUserMessage)];
+        $prompt[] = [
+            'role' => 'user',
+            'content' => $currentUserContent.$this->profileSection($user).$this->memorySection($user, $lastUserMessage),
+        ];
 
         return $prompt;
     }
@@ -164,11 +168,10 @@ PROMPT;
 
     /**
      * Sections « profil » et « mémoire » de l'utilisateur, dans cet ordre :
-     * le profil (durable, change rarement) devant pour le cache de prompt
-     * llama.cpp, la mémoire (variable à chaque prompt) derrière. Chaîne vide
-     * si aucune des deux. Réservé au mode pro (API distante) : les modes
-     * locaux répartissent ces deux sections entre le system et le message
-     * user, voir buildSynthesis().
+     * le profil (durable) devant, la mémoire (variable à chaque prompt)
+     * derrière. Chaîne vide si aucune des deux. Réservé au mode pro (API
+     * distante, pas de cache KV local) : les modes locaux placent ces deux
+     * sections en fin du message user, voir buildSynthesis().
      */
     private function userContextSections(?DashboardUser $user, ?ChatMessage $lastUserMessage): string
     {
@@ -176,9 +179,10 @@ PROMPT;
     }
 
     /**
-     * Section « profil » durable de l'utilisateur, précédée d'une ligne vide,
-     * ou chaîne vide si aucun profil extrait. Seule section variable destinée
-     * au system prompt : elle change rarement d'une requête à l'autre.
+     * Section « profil » de l'utilisateur, précédée d'une ligne vide, ou chaîne
+     * vide si aucun profil extrait. Destinée au mode pro uniquement : elle est
+     * reconsolidée après chaque réponse assistant, donc en fin du message user
+     * pour les modes locaux (cache de prompt llama.cpp).
      */
     private function profileSection(?DashboardUser $user): string
     {

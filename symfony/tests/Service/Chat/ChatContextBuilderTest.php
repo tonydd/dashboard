@@ -163,8 +163,13 @@ final class ChatContextBuilderTest extends TestCase
 
         $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20);
 
-        self::assertStringContainsString('Profil utilisateur :', $prompt[0]['content']);
-        self::assertStringContainsString('Préfère le français.', $prompt[0]['content']);
+        // Le profil est reconsolidé après chaque réponse assistant : dans le
+        // system il invaliderait le cache KV à chaque tour.
+        self::assertSame('System prompt', $prompt[0]['content'], 'System prompt transmis tel quel, sans section profil.');
+        $last = $prompt[array_key_last($prompt)];
+        self::assertSame('user', $last['role']);
+        self::assertStringContainsString('Profil utilisateur :', $last['content']);
+        self::assertStringContainsString('Préfère le français.', $last['content']);
     }
 
     public function testBuildWithoutUserSkipsMemory(): void
@@ -400,6 +405,16 @@ final class ChatContextBuilderTest extends TestCase
         // réutilisable par le cache de prompt llama.cpp malgré la mémoire.
         self::assertSame($first[0]['content'], $second[0]['content'], 'System identique octet pour octet malgré un changement de mémoire.');
         self::assertNotSame($first[1]['content'], $second[1]['content'], 'Seul le message user courant varie.');
+
+        // Même garantie quand le profil est reconsolidé entre deux tours
+        // (ChatMemoryService::summarize() après chaque réponse assistant).
+        $rewrittenProfiles = $this->createMock(ChatUserProfileRepository::class);
+        $rewrittenProfiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon, préfère les réponses courtes.'));
+        $third = (new ChatContextBuilder($repository, $this->memoryService($this->memoryRepository($conversation, 'La chaudière chauffe bien.'), $rewrittenProfiles)))
+            ->buildSynthesis('System prompt', $conversation, $user, 'Question 3', 20);
+
+        self::assertSame($first[0]['content'], $third[0]['content'], 'System identique octet pour octet malgré un changement de profil.');
+        self::assertStringContainsString('préfère les réponses courtes', $third[array_key_last($third)]['content'], 'Profil courant transmis en fin de message user.');
     }
 
     private function memoryRepository(ChatConversation $conversation, string $summary): ChatMessageRepository

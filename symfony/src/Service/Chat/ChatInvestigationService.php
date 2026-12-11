@@ -79,9 +79,6 @@ final readonly class ChatInvestigationService
     /** Évaluation : JSON court, mais les tokens de raisonnement comptent dans le budget. */
     private const ASSESSMENT_MAX_TOKENS = 800;
 
-    /** Plafond de requête pour la synthèse finale (le profil « research » du middleware borne aussi). */
-    private const SYNTHESIS_MAX_TOKENS = 8000;
-
     /** Requêtes d'approfondissement maximales par tour (venant de l'évaluation). */
     private const MAX_NEXT_QUERIES = 5;
 
@@ -350,7 +347,7 @@ PROMPT;
             ."QUESTION :\n".$question."\n\n"
             ."TOUR DE RECHERCHE : ".$turn." (minimum imposé : ".self::MIN_TURNS.")\n\n"
             ."RECHERCHES DÉJÀ EFFECTUÉES :\n- ".implode("\n- ", $allQueries === [] ? [$question] : $allQueries)."\n\n"
-            ."SOURCES ET EXTRAITS :\n".$this->sourceBlocks($sources)."\n\n"
+            ."SOURCES ET EXTRAITS :\n".$this->research->sourceBlocks($sources, ChatMessageLevel::Investigation)."\n\n"
             ."Évalue si ces éléments suffisent pour répondre avec fiabilité.";
         $messages = $this->contextBuilder->buildSynthesis(
             $system,
@@ -403,7 +400,7 @@ PROMPT;
         $user = "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(ChatResearchService::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."RECHERCHES EFFECTUÉES :\n- ".implode("\n- ", $allQueries === [] ? [$question] : $allQueries)."\n\n"
-            ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source : dis-le explicitement, n\'invente rien)' : $this->sourceBlocks($sources))."\n\n"
+            ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source : dis-le explicitement, n\'invente rien)' : $this->research->sourceBlocks($sources, ChatMessageLevel::Investigation))."\n\n"
             ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse."
             ."\n\nLONGUEUR DE RÉPONSE IMPÉRATIVE : ".$lengthRule;
 
@@ -434,7 +431,7 @@ PROMPT;
             ."INFORMATIONS MANQUANTES IDENTIFIÉES :\n".($missing === []
                 ? "(l'évaluation a conclu qu'une précision de l'utilisateur est nécessaire sans la détailler : détermine toi-même la question la plus utile à poser)"
                 : "- ".implode("\n- ", $missing))."\n\n"
-            ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source)' : $this->sourceBlocks($sources))."\n\n"
+            ."SOURCES ET EXTRAITS :\n".($sources === [] ? '(aucune source)' : $this->research->sourceBlocks($sources, ChatMessageLevel::Investigation))."\n\n"
             ."Rédige le message demandant ces précisions.";
 
         return $this->contextBuilder->buildSynthesis(
@@ -464,7 +461,7 @@ PROMPT;
         $startedAt = microtime(true);
         $firstTokenAt = null;
         $usage = null;
-        foreach ($this->middlewareClient->chatStream($messages, self::SYNTHESIS_MAX_TOKENS, 0.15, $level->value) as $event) {
+        foreach ($this->middlewareClient->chatStream($messages, $maxTokens, 0.15, $level->value) as $event) {
             if (($event['type'] ?? null) === 'usage') {
                 $usage = $event;
                 continue;
@@ -547,19 +544,6 @@ PROMPT;
         }
 
         return $base;
-    }
-
-    /**
-     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
-     */
-    private function sourceBlocks(array $sources): string
-    {
-        $blocks = [];
-        foreach ($sources as $source) {
-            $blocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
-        }
-
-        return implode("\n\n", $blocks);
     }
 
     /**

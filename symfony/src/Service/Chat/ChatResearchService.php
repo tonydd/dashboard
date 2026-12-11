@@ -69,6 +69,19 @@ final readonly class ChatResearchService
      */
     private const EXTRACT_URLS_PER_LEVEL = ['standard' => 3, 'deep' => 6, 'research' => 6];
     private const EXTRACT_MAX_CHARS = 2000;
+    /**
+     * Budget de caractères du bloc « sources » de la synthèse, par niveau :
+     * au-delà, la matière envoyée au modèle ne sert plus la réponse (un modèle
+     * de 1,7 B répond en 300 mots, il ne lit pas 25 000 caractères de pages).
+     * Troncature par la fin : la source qui dépasse est coupée, les suivantes
+     * passent en référence seule (titre + url), donc les citations [n] restent
+     * valides et l'affichage sous le message ne change pas.
+     */
+    private const SOURCES_BLOCK_MAX_CHARS = ['standard' => 12000, 'deep' => 24000, 'research' => 24000];
+    /** Ligne d'une source jamais lue en entier (snippet de moteur écarté quand d'autres pages l'ont été). */
+    private const SOURCE_REFERENCE_ONLY = '(page non consultée : référence seule, pas d\'extrait disponible)';
+    /** Marque d'un extrait coupé par le budget de contexte. */
+    private const SOURCE_TRUNCATED = ' […]';
     /** Fenêtre de l'historique transmis à la synthèse (messages, pas échanges). */
     private const HISTORY_MESSAGES = 8;
     /**
@@ -890,7 +903,7 @@ PROMPT;
      * endpoint /extract laisse l'extrait SearXNG en place.
      *
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
-     * @return array<int, array{id: int, title: string, url: string, content: string}>
+     * @return array<int, array{id: int, title: string, url: string, content: string, extracted?: bool}>
      */
     public function enrichWithFullText(array $sources, ChatMessageLevel $level): array
     {
@@ -920,6 +933,7 @@ PROMPT;
                 && is_string($extract['text'] ?? null)
                 && trim($extract['text']) !== '') {
                 $sources[$i]['content'] = $extract['text'];
+                $sources[$i]['extracted'] = true;
             }
         }
 
@@ -1100,7 +1114,7 @@ PROMPT;
     {
         return $this->middlewareClient->chat(
             $this->buildSynthesisMessages($question, $queries, $sources, $conversation, $level),
-            2000,
+            $this->effectiveMaxTokens($level),
             0.15,
             $level->value,
         );
@@ -1125,7 +1139,7 @@ PROMPT;
         $startedAt = microtime(true);
         $firstTokenAt = null;
         $usage = null;
-        foreach ($this->middlewareClient->chatStream($messages, 2000, 0.15, $level->value) as $event) {
+        foreach ($this->middlewareClient->chatStream($messages, $maxTokens, 0.15, $level->value) as $event) {
             if (($event['type'] ?? null) === 'usage') {
                 $usage = $event;
                 continue;
@@ -1184,7 +1198,7 @@ PROMPT;
             $this->synthesisSystemPrompt($level, direct: $sources === []),
             $conversation,
             $conversation->getUser(),
-            $this->synthesisUserContent($question, $queries, $sources, $maxWords),
+            $this->synthesisUserContent($question, $queries, $sources, $maxWords, $level),
             self::HISTORY_MESSAGES,
         );
     }
@@ -1196,9 +1210,9 @@ PROMPT;
      * normal.
      *
      * @param array<int, string>                                                     $queries
-     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @param array<int, array{id: int, title: string, url: string, content: string, extracted?: bool}> $sources
      */
-    private function synthesisUserContent(string $question, array $queries, array $sources, int $maxWords): string
+    private function synthesisUserContent(string $question, array $queries, array $sources, int $maxWords, ChatMessageLevel $level): string
     {
         $lengthInstruction = "\n\nLONGUEUR DE RÉPONSE IMPÉRATIVE : ".$this->lengthRule($maxWords);
 
@@ -1210,17 +1224,70 @@ PROMPT;
                 .$lengthInstruction;
         }
 
-        $sourceBlocks = [];
-        foreach ($sources as $source) {
-            $sourceBlocks[] = sprintf("[%d] %s — %s\n%s", $source['id'], $source['title'], $source['url'], $source['content']);
-        }
-
         return "LANGUE DE RÉPONSE IMPÉRATIVE : ".mb_strtoupper(self::LANGUAGE_NAME)."\n\n"
             ."QUESTION :\n".$question."\n\n"
             ."REQUÊTES EFFECTUÉES :\n- ".implode("\n- ", $queries === [] ? [$question] : $queries)."\n\n"
-            ."SOURCES ET EXTRAITS :\n".(implode("\n\n", $sourceBlocks) ?: '(aucune source)')."\n\n"
+            ."SOURCES ET EXTRAITS :\n".$this->sourceBlocks($sources, $level)."\n\n"
             ."Cite les sources utiles entre crochets dans le texte ; pas de liste de sources en fin de réponse, elle est déjà affichée sous ta réponse."
             .$lengthInstruction;
+    }
+
+    /**
+     * Bloc « sources » de la synthèse : une entrée « [n] titre — url » suivie
+     * de son texte. Deux économies de contexte, sans toucher à l'ordre ni à la
+     * numérotation (les citations [n] pointent donc toujours la bonne source
+     * affichée sous le message) :
+     * - dès qu'une page a été lue en entier (extraction plein texte), les
+     *   sources restées au snippet de moteur ne sont plus envoyées que comme
+     *   référence : leur texte n'apporte pas de matière à la réponse ;
+     * - le bloc est plafonné par niveau (SOURCES_BLOCK_MAX_CHARS), tronqué par
+     *   la fin : la source qui dépasse est coupée, les suivantes passent en
+     *   référence seule.
+     * Si aucune page n'a pu être extraite, les snippets de moteur sont envoyés
+     * comme avant : c'est la seule matière disponible.
+     *
+     * @param array<int, array{id: int, title: string, url: string, content: string, extracted?: bool}> $sources
+     */
+    public function sourceBlocks(array $sources, ChatMessageLevel $level): string
+    {
+        $hasFullText = false;
+        foreach ($sources as $source) {
+            if (($source['extracted'] ?? false) === true) {
+                $hasFullText = true;
+                break;
+            }
+        }
+
+        $budget = self::SOURCES_BLOCK_MAX_CHARS[$level->value] ?? self::SOURCES_BLOCK_MAX_CHARS['standard'];
+        $used = 0;
+        $exhausted = false;
+        $blocks = [];
+        foreach ($sources as $source) {
+            $header = sprintf('[%d] %s — %s', $source['id'], $source['title'], $source['url']);
+            $read = !$hasFullText || ($source['extracted'] ?? false) === true;
+            $content = $read ? trim((string) $source['content']) : '';
+
+            if ($content !== '') {
+                $remaining = $budget - $used - mb_strlen($header) - 1;
+                if ($exhausted || $remaining <= 0) {
+                    $content = '';
+                } elseif (mb_strlen($content) > $remaining) {
+                    $content = mb_substr($content, 0, max(0, $remaining - mb_strlen(self::SOURCE_TRUNCATED))).self::SOURCE_TRUNCATED;
+                    $exhausted = true;
+                }
+            }
+
+            if ($content === '') {
+                $blocks[] = $header."\n".self::SOURCE_REFERENCE_ONLY;
+                $used += mb_strlen($header) + 1 + mb_strlen(self::SOURCE_REFERENCE_ONLY);
+                continue;
+            }
+
+            $blocks[] = $header."\n".$content;
+            $used += mb_strlen($header) + 1 + mb_strlen($content);
+        }
+
+        return implode("\n\n", $blocks);
     }
 
     /** Vrai si la conversation contient déjà une réponse assistant (échange précédent). */
@@ -1316,7 +1383,7 @@ PROMPT;
         return $this->contextBuilder->buildSynthesisFromMessages(
             $this->synthesisSystemPrompt($level, direct: $snapshot['sources'] === []),
             $history,
-            $this->synthesisUserContent($question, $snapshot['queries'], $snapshot['sources'], $maxWords),
+            $this->synthesisUserContent($question, $snapshot['queries'], $snapshot['sources'], $maxWords, $level),
         );
     }
 
@@ -1333,7 +1400,7 @@ PROMPT;
     public function replayWithSnapshot(array $messages, array $snapshot, ChatMessageLevel $level): array
     {
         $prompt = $this->synthesisMessagesForPrefix($messages, $snapshot, $level);
-        $content = $this->middlewareClient->chat($prompt, 2000, 0.15, $level->value);
+        $content = $this->middlewareClient->chat($prompt, $this->effectiveMaxTokens($level), 0.15, $level->value);
 
         return [
             'content' => $this->finalizeContent(
