@@ -59,6 +59,9 @@ final readonly class ChatMiddlewareClient
             'max_tokens' => $maxTokens,
             'temperature' => $temperature,
             'stream' => false,
+            // Réemploi explicite du préfixe déjà en cache KV côté llama.cpp :
+            // le défaut du serveur est déjà actif, on ne dépend pas de lui.
+            'cache_prompt' => true,
         ];
         if ($level !== null) {
             $payload['level'] = $level;
@@ -122,6 +125,7 @@ final readonly class ChatMiddlewareClient
             // Dernier événement du flux : usage (jetons réels) et timings (débits
             // mesurés) de llama.cpp — ignorés par les moteurs qui ne les gèrent pas.
             'stream_options' => ['include_usage' => true],
+            'cache_prompt' => true,
         ];
         if ($level !== null) {
             $payload['level'] = $level;
