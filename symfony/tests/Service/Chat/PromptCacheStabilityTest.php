@@ -33,9 +33,9 @@ final class PromptCacheStabilityTest extends TestCase
         // Constants d'un mode : la langue et le contexte français sont figés,
         // les sources prioritaires ne changent qu'avec la configuration admin.
         'ChatInvestigationService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{max_next_queries}'],
-        // {length_rule} reste ici : ChatResearchService (Recherche/Réflexion) n'a
-        // pas encore été aligné sur R3 — à sortir pour que le system soit constant.
-        'ChatResearchService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{length_rule}'],
+        // Mode Recherche/Réflexion : {length_rule} a rejoint le message user,
+        // comme dans Investigation et Assistant.
+        'ChatResearchService.php' => ['{language}', '{french_context}', '{preferred_sources}'],
         // Liste d'outils figée par la configuration admin.
         'ChatToolLoopService.php' => ['{tools}'],
     ];
@@ -78,10 +78,6 @@ final class PromptCacheStabilityTest extends TestCase
         $forbidden = ['{turn}', '{min_turns}', '{length_rule}'];
 
         foreach ($this->serviceFilesWithPrompts() as $file) {
-            if ($file === 'ChatResearchService.php') {
-                // Exception documentée ci-dessus (R3 non appliqué à Recherche/Réflexion).
-                continue;
-            }
             foreach ($this->promptConstants($this->serviceDir().'/'.$file) as $name => $content) {
                 foreach ($forbidden as $placeholder) {
                     self::assertStringNotContainsString($placeholder, $content, $file.'::'.$name.' ne doit pas contenir '.$placeholder.'.');

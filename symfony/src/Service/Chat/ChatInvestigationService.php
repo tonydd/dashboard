@@ -394,9 +394,7 @@ PROMPT;
         // La règle de longueur dépend de la conversation (première réponse ou
         // relance) : elle va dans le message utilisateur pour que le system
         // reste réutilisable par le cache de prompt llama.cpp.
-        $lengthRule = $maxWords > 0
-            ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
-            : 'Pas de limite de taille.';
+        $lengthRule = $this->research->lengthRule($maxWords);
         $system = strtr(self::DEFAULT_SYNTHESIS_PROMPT, [
             '{language}' => ChatResearchService::LANGUAGE_NAME,
             '{french_context}' => ChatResearchService::FRENCH_CONTEXT_RULE,

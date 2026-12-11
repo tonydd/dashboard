@@ -195,9 +195,7 @@ PROMPT;
         // La règle de longueur dépend de la conversation (première réponse ou
         // relance) : elle va dans le message utilisateur pour que le system
         // reste réutilisable par le cache de prompt llama.cpp.
-        $lengthRule = $maxWords > 0
-            ? sprintf('Réponds directement en %d mots maximum, sans répétitions inutiles.', $maxWords)
-            : 'Pas de limite de taille.';
+        $lengthRule = $this->research->lengthRule($maxWords);
         $user = $this->questionBlock($question)
             ."\n\n".($results === []
                 ? 'Aucune donnée de la maison n\'a été consultée : réponds directement, sans inventer de valeur.'
