@@ -165,8 +165,10 @@ final readonly class DistillSettings
     }
 
     /**
-     * Marge de sécurité sur le quota : le compteur lu via GET /key est différé
-     * de 6 à 10 minutes, on s'arrête avant d'approcher le plafond réel.
+     * Marge sur le quota affiché par GET /key, dont le compteur est différé
+     * de 6 à 10 minutes. 0 = consommer tout le quota dû : le 429
+     * d'épuisement est alors le vrai plafond (arrêt fail-closed, appel rejeté
+     * non comptabilisé). Prod fixe 0 via DISTILL_FILL_QUOTA_MARGIN.
      */
     public function fillQuotaMargin(): int
     {

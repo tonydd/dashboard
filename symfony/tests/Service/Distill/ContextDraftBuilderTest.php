@@ -70,7 +70,7 @@ final class ContextDraftBuilderTest extends TestCase
                 ['role' => 'system', 'content' => 'Tu réponds en français.'],
                 ['role' => 'user', 'content' => 'Explique la mise en cache des préfixes.'],
             ],
-            'teacher' => ['content' => $answer],
+            'teacher_target' => $answer,
             'privacy' => ['post_scan_passed' => true],
         ], $overrides);
 
@@ -161,7 +161,7 @@ final class ContextDraftBuilderTest extends TestCase
         self::assertMatchesRegularExpression('/^context-draft-v2-[0-9a-f]{12}\.md$/', $name);
     }
 
-    public function testFiltersPrivacyLanguageLengthDuplicatesAndSynthetic(): void
+    public function testFiltersPrivacyLanguageLengthDuplicates(): void
     {
         $this->writeInput(
             $this->record(self::FRENCH_ANSWER),
@@ -169,7 +169,6 @@ final class ContextDraftBuilderTest extends TestCase
             $this->record('Court.'), // trop court
             $this->record(self::FRENCH_ANSWER, ['privacy' => ['post_scan_passed' => false]]), // scan non passé
             $this->record(self::FRENCH_ANSWER, ['language' => 'en']),
-            $this->record(self::FRENCH_ANSWER, ['origin' => 'synthetic', 'topic' => 'resume', 'seed' => 1]),
             'not json',
         );
         $builder = $this->builder();
@@ -177,8 +176,26 @@ final class ContextDraftBuilderTest extends TestCase
         $summary = $builder->build([$this->inputPath], $this->outputDir, false);
 
         self::assertSame(1, $summary['counters']['selected']);
-        self::assertSame(5, $summary['counters']['skipped']);
+        self::assertSame(4, $summary['counters']['skipped']);
         self::assertSame(1, $summary['counters']['invalid_json']);
+    }
+
+    public function testSyntheticFillRecordsContributeToTheContext(): void
+    {
+        // Le mode fill existe précisément pour produire des données
+        // d'entraînement quand il n'y a pas de chat : ses enregistrements
+        // (origin=synthetic) participent à la condensation au même titre
+        // que les enregistrements « chat ».
+        $this->writeInput(
+            $this->record(self::FRENCH_ANSWER, ['origin' => 'synthetic', 'topic' => 'recherche_web', 'seed' => 7]),
+            $this->record('Autre réponse française, distincte pour passer la dédup : croiser les sources [S1] et [S2] avant de conclure, puis rédiger une synthèse claire en français.', ['origin' => 'chat']),
+        );
+        $builder = $this->builder();
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, false);
+
+        self::assertSame(2, $summary['counters']['selected']);
+        self::assertSame(0, $summary['counters']['skipped']);
     }
 
     public function testTeacherCallsCountInTheSameQuotaBudgetAndStopFailClosed(): void

@@ -194,19 +194,14 @@ class ContextDraftBuilder
                         ++$counters['invalid_json'];
                         continue;
                     }
-                    if (($record['origin'] ?? 'chat') === 'synthetic') {
-                        // Le contexte se construit à partir de l'usage réel ;
-                        // les tâches synthétiques n'y contribuent pas.
-                        ++$counters['skipped'];
-                        continue;
-                    }
                     $reason = $this->rejectionReason($record);
                     if ($reason !== null) {
                         ++$counters['skipped'];
                         continue;
                     }
-                    $teacher = is_array($record['teacher'] ?? null) ? $record['teacher'] : [];
-                    $hash = $this->exporter->hash((string) ($teacher['content'] ?? ''));
+                    // Contrat d'export : la réponse enseignante est dans
+                    // « teacher_target » (clé historique « teacher.content »).
+                    $hash = $this->exporter->hash((string) ($record['teacher_target'] ?? ''));
                     if (isset($seen[$hash])) {
                         ++$counters['skipped'];
                         continue;
@@ -242,8 +237,9 @@ class ContextDraftBuilder
         if (($privacy['post_scan_passed'] ?? null) !== true) {
             return 'post_scan_not_passed';
         }
-        $teacher = is_array($record['teacher'] ?? null) ? $record['teacher'] : [];
-        $target = (string) ($teacher['content'] ?? '');
+        // Contrat d'export : la réponse enseignante est dans « teacher_target »
+        // (clé historique « teacher.content »).
+        $target = (string) ($record['teacher_target'] ?? ($record['teacher']['content'] ?? ''));
         $length = mb_strlen(trim($target));
         if ($length < self::MIN_TEACHER_CHARS || $length > self::MAX_TEACHER_CHARS) {
             return 'teacher_length_out_of_range';
@@ -291,7 +287,7 @@ class ContextDraftBuilder
                 }
             }
             $user = mb_substr(trim($user), 0, self::EXCERPT_MAX_CHARS);
-            $answer = mb_substr(trim((string) $record['teacher']['content']), 0, self::EXCERPT_MAX_CHARS);
+            $answer = mb_substr(trim((string) ($record['teacher_target'] ?? '')), 0, self::EXCERPT_MAX_CHARS);
             $parts[] = "EXEMPLE ".($index + 1)."\nQUESTION :\n".$user."\nBONNE RÉPONSE :\n".$answer;
         }
         $parts[] = "TASK :\nProduis maintenant le bloc d'instructions permanent décrit dans ta consigne, à partir de ces exemples. Rédige en français.";

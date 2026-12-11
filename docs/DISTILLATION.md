@@ -160,8 +160,11 @@ graine) et ne contient **aucune donnée utilisateur** : rien n'est lu en base.
 Gouvernance du quota (`FillRunner` + `TeacherQuotaGuard`) :
 
 - lecture `GET /key` **avant chaque appel** ; arrêt si `remaining` descend à
-  `DISTILL_FILL_QUOTA_MARGIN` (défaut 5) — le compteur est différé de 6 à
-  10 minutes (§7.1), et tout état inconnu est un arrêt fail-closed ;
+  `DISTILL_FILL_QUOTA_MARGIN` — le compteur est différé de 6 à 10 minutes
+  (§7.1), et tout état inconnu est un arrêt fail-closed. En production la marge
+  est fixée à **0** : on consomme les 50 appels dus, le 429 d'épuisement
+  faisant office de vrai plafond (arrêt fail-closed, appel rejeté non
+  comptabilisé) ;
 - rythme plafonné par `request_interval_ms` (≥ 3 s, soit ≤ 20/min) ;
 - plafond `DISTILL_FILL_MAX_PER_DAY` appels par jour UTC ;
 - 402/403/429 et tout état ambigu : arrêt fail-closed, la tâche n'est pas
@@ -240,7 +243,7 @@ var/distill/state/AAAA-MM-JJ.json             # état de reprise (0600)
 | `DISTILL_SOURCE_DATABASE_URL` | connexion source ; défaut `DATABASE_URL`, à remplacer en production par un compte MySQL `SELECT` seul |
 | `DISTILL_STATE_DIR`, `DISTILL_OUTPUT_DIR` | répertoires d'état et de sortie |
 | `DISTILL_FILL_ENABLED` | `true` requis pour `app:distill:fill --live` (défaut `false`) |
-| `DISTILL_FILL_QUOTA_MARGIN` | marge de sécurité sur le quota (défaut 5, à cause du retard de `GET /key`) |
+| `DISTILL_FILL_QUOTA_MARGIN` | marge sur le quota affiché (défaut 5 ; **0 en prod** : le 429 d'épuisement est le vrai plafond, l'appel rejeté ne consomme rien) |
 | `DISTILL_FILL_MAX_PER_DAY` | plafond d'appels synthétiques par jour UTC (défaut 50) |
 | `DISTILL_CONTEXT_MAX_TOKENS` | budget de jetons du brouillon de contexte (défaut 6000) |
 
