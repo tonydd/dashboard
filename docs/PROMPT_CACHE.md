@@ -39,8 +39,18 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
   (`{\w+}`) — en ajouter est donc un choix explicite, à justifier en commentaire ;
 - `{turn}`, `{min_turns}` ou `{length_rule}` réapparaissent dans une constante de prompt.
 
-Exception assumée et écrite : `ChatResearchService` (Recherche/Réflexion) garde `{length_rule}` dans son
-`system` ; à aligner sur Investigation et Assistant.
+## Mesure à l'exécution
+
+Chaque génération locale journalise son taux de réemploi, lu dans
+`usage.prompt_tokens_details.cached_tokens` renvoyé par llama.cpp :
+
+```
+llama KV cache: 336/400 prompt tokens reused
+```
+
+Une valeur qui ne remonte pas d'un tour à l'autre d'une même conversation signale une divergence du
+préfixe. Le champ `cached_tokens` est aussi exposé dans l'événement `usage` du flux SSE
+(`ChatMiddlewareClient`), donc disponible côté client.
 
 ## Avant de livrer
 
