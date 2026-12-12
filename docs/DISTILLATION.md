@@ -153,12 +153,29 @@ repasse en `www-data` après le démarrage des services.
 
 Exploiter les 50 requêtes OpenRouter/jour (UTC) même quand aucun tour de chat
 n'est à distiller : la commande lance des tâches **100 % synthétiques**
-(`SyntheticTaskGenerator`) sur les compétences visées du LLM local —
-planification de requêtes de recherche, choix/pondération des sources,
-croisement des sources (contradictions, citations `[S1]..[Sn]`, désaccords),
-rédaction française (reformulation, registre, synthèse), classification,
-résumé, détection d'entités. Chaque tâche est déterministe (sujet, variante,
-graine) et ne contient **aucune donnée utilisateur** : rien n'est lu en base.
+(`SyntheticTaskGenerator`) sur les compétences visées du LLM local, réparties
+en 12 sujets à rotation, 2 à 4 variantes chacun :
+
+| Sujet | Compétence visée |
+|---|---|
+| `recherche_web` | planification de requêtes, pondération des sources (primaire vs secondaire, fraîcheur, recouvrements à éviter) |
+| `croisement_sources` | contradictions entre extraits, citations `[S1]..[Sn]`, désaccords assumés |
+| `redaction_fr` | reformulation, registre, synthèse |
+| `classification` | catégorie imposée + justification |
+| `resume` | résumé fidèle (chiffres, entités) |
+| `entites` | entités nommées au format « TYPE : entité » |
+| `sortie_structuree` | JSON strict / appel d'outil conforme au schéma, ou déclaration du champ manquant |
+| `calculs_dates_unites` | arithmétique de dates, jours ouvrés, conversions d'unités |
+| `refus_incertitude` | dire « je ne sais pas » au lieu d'inventer — sans refuser à tort quand la réponse est dans le texte |
+| `suivi_consigne` | **multi-tours** : le raffinement respecte les contraintes antérieures non levées |
+| `decision_recherche` | **multi-tours** : décider s'il faut une nouvelle recherche web ou réutiliser les extraits déjà obtenus (suffisants, reformulation, données périmées, approfondissement d'une source citée) |
+| `selection_sources` | classement autorité/fraîcheur, doublons et quasi-doublons, requêtes redondantes, critère d'arrêt de la collecte |
+
+Chaque tâche est déterministe (sujet, variante, graine — aucune horloge, aucun
+hasard) et ne contient **aucune donnée utilisateur** : rien n'est lu en base.
+Une variante multi-tours est une suite `user, assistant, user` : le message
+`system` du sujet reste constant et le dernier message est toujours `user`
+(contrat de `DistillRecordValidator`).
 
 Gouvernance du quota (`FillRunner` + `TeacherQuotaGuard`) :
 
