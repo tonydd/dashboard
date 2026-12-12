@@ -40,7 +40,7 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
 ## Le bloc de contexte injecté
 
 Un bloc d'instructions permanent produit par le mode fill/condensation
-(`app:distill:context:build`, voir `docs/DISTILLATION.md` §5.3) peut être
+(`app:distill:context:build`, voir `docs/DISTILLATION.md` §5.3 et §5.4) est
 injecté en **tête du message `system`**, avant les règles du mode, sous la
 forme d'un bloc délimité :
 
@@ -61,6 +61,12 @@ Règles associées :
   porte version et hash du contenu ; le hash du bloc injecté est l'identifiant
   de l'invalidation KV — un changement de contenu invalide le cache **une
   seule fois** (règle 3), jamais tour par tour.
+- **Installation automatique** : le brouillon de la nuit est poussé vers
+  home-server puis installé sur `/var/lib/local-research-agent/context/current.md`
+  (fail-closed : un brouillon invalide laisse la version en place, la
+  précédente restant dans `current.md.bak`). Le middleware relit le fichier au
+  changement de mtime ; l'empreinte installée est consultable en lecture seule
+  dans la page d'admin « Chat IA » (`GET /context`).
 - Rien entre le bloc et le `system` du mode, rien avant le bloc.
 
 ## Ce que le test refuse

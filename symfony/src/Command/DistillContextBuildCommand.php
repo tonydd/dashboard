@@ -41,7 +41,8 @@ final class DistillContextBuildCommand extends Command
         $this
             ->addOption('input', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Fichier(s) JSONL d\'entrée (répéter l\'option ou séparer par des virgules)')
             ->addOption('output', null, InputOption::VALUE_REQUIRED, 'Répertoire du brouillon de contexte')
-            ->addOption('live', null, InputOption::VALUE_NONE, 'Appels réels au modèle enseignant (sinon simulation)');
+            ->addOption('live', null, InputOption::VALUE_NONE, 'Appels réels au modèle enseignant (sinon simulation)')
+            ->addOption('origin', null, InputOption::VALUE_REQUIRED, 'Origine(s) retenue(s) : chat, synthetic ou chat,synthetic (défaut : chat)', 'chat');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -76,8 +77,30 @@ final class DistillContextBuildCommand extends Command
         }
         $outputDirectory = (string) $outputDirectory;
 
+        $allowedOrigins = ['chat', 'synthetic'];
+        $origins = [];
+        foreach (explode(',', (string) $input->getOption('origin')) as $part) {
+            $part = trim($part);
+            if ($part === '') {
+                continue;
+            }
+            if (!in_array($part, $allowedOrigins, true)) {
+                $io->error(sprintf('Valeur --origin inconnue : "%s" (valeurs autorisées : %s).', $part, implode(', ', $allowedOrigins)));
+
+                return Command::INVALID;
+            }
+            if (!in_array($part, $origins, true)) {
+                $origins[] = $part;
+            }
+        }
+        if ($origins === []) {
+            $io->error('--origin ne peut pas être vide.');
+
+            return Command::INVALID;
+        }
+
         try {
-            $summary = $this->builder->build($inputs, $outputDirectory, $live);
+            $summary = $this->builder->build($inputs, $outputDirectory, $live, null, $origins);
         } catch (DistillTeacherException $e) {
             $io->error('Arrêt fail-closed : '.$e->reason.($e->retryAfterSeconds !== null ? ' (Retry-After '.$e->retryAfterSeconds.' s)' : ''));
 
@@ -91,9 +114,11 @@ final class DistillContextBuildCommand extends Command
         $io->table(['Indicateur', 'Valeur'], [
             ['Run', (string) $summary['run_id']],
             ['Mode', $summary['live'] ? 'réel' : 'simulation (aucun appel, aucun fichier)'],
+            ['Origine(s) retenue(s)', implode(', ', $summary['origins'])],
             ['Motif d\'arrêt', (string) $summary['stop_reason']],
             ['Lignes lues', (string) $summary['counters']['lines']],
             ['Lignes invalides', (string) $summary['counters']['invalid_json']],
+            ['Écartées par l\'origine', (string) $summary['counters']['filtered_origin']],
             ['Écartées par le filtrage', (string) $summary['counters']['skipped']],
             ['Sélectionnées', (string) $summary['counters']['selected']],
             ['Condensations appelées', (string) $summary['counters']['condensed']],

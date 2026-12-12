@@ -77,6 +77,34 @@
   </p>
   {% endif %}
 
+  <section class="widget chat-admin-form">
+    <h2 class="status-section-title">Contexte système injecté — lecture seule</h2>
+    {% if injectedContext %}
+      {% if injectedContext.valid %}
+        <p class="status-detail">
+          <span class="admin-badge is-ok">Contexte actif</span>
+          version {{ injectedContext.version }} ·
+          empreinte <code>{{ injectedContext.sha256|slice(0, 12) }}</code> ·
+          {{ injectedContext.tokens }} / {{ injectedContext.max_tokens }} jetons ·
+          {{ injectedContext.size }} octets
+          {% if injectedContext.updated_at %} · installé le {{ injectedContext.updated_at }}{% endif %}
+        </p>
+        <details>
+          <summary class="status-detail">Voir le bloc injecté en tête de chaque requête du modèle local</summary>
+          <pre class="chat-admin-context">{{ injectedContext.body }}</pre>
+        </details>
+      {% else %}
+        <p class="status-detail">
+          <span class="admin-badge is-error">Contexte inactif</span>
+          {% if injectedContext.enabled %}le fichier installé sur home-server est absent, invalide ou au-delà du plafond de jetons : rien n'est injecté.{% else %}l'injection est désactivée (CONTEXT_INJECTION_ENABLED à false) : le bloc installé n'est pas envoyé au modèle.{% endif %}
+        </p>
+      {% endif %}
+      <p class="chat-admin-help">Régénéré chaque nuit par la distillation, puis installé automatiquement sur home-server ({{ injectedContext.max_tokens }} jetons max). Toute modification d'empreinte invalide le cache KV du modèle une fois ; l'ancienne version reste active si le nouveau brouillon échoue aux contrôles.</p>
+    {% else %}
+      <p class="status-detail"><span class="admin-badge is-error">Contexte illisible</span> le middleware LLM est injoignable — impossible de lire le bloc installé sur home-server.</p>
+    {% endif %}
+  </section>
+
   <section class="widget chat-admin-thinking">
     <h2 class="status-section-title">Raisonnement (thinking) — les 3 leviers, mesurés sur ce serveur</h2>
     <div class="chat-admin-grid">

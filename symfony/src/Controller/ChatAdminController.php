@@ -95,6 +95,7 @@ class ChatAdminController extends AbstractController
             'shoppingLevels' => $this->researchService->shoppingLevels(),
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
+            'injectedContext' => $this->adminService->fetchContext(),
             'chatProfiles' => $this->chatProfiles->findAll(),
             'officeAiBackend' => $this->officeCompletions->resolveBackend(),
             'mistralConfigured' => $this->mistral->isConfigured(),

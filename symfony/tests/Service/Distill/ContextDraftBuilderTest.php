@@ -180,12 +180,11 @@ final class ContextDraftBuilderTest extends TestCase
         self::assertSame(1, $summary['counters']['invalid_json']);
     }
 
-    public function testSyntheticFillRecordsContributeToTheContext(): void
+    public function testSyntheticRecordsAreExcludedByDefaultAndIncludedOnDemand(): void
     {
-        // Le mode fill existe précisément pour produire des données
-        // d'entraînement quand il n'y a pas de chat : ses enregistrements
-        // (origin=synthetic) participent à la condensation au même titre
-        // que les enregistrements « chat ».
+        // Le contexte injecté se construit à partir de l'usage réel (docs/DISTILLATION.md §5.3) :
+        // les tâches synthétiques du mode fill sont des données d'entraînement, pas des
+        // instructions d'exploitation. Elles restent sélectionnables via $origins.
         $this->writeInput(
             $this->record(self::FRENCH_ANSWER, ['origin' => 'synthetic', 'topic' => 'recherche_web', 'seed' => 7]),
             $this->record('Autre réponse française, distincte pour passer la dédup : croiser les sources [S1] et [S2] avant de conclure, puis rédiger une synthèse claire en français.', ['origin' => 'chat']),
@@ -193,9 +192,12 @@ final class ContextDraftBuilderTest extends TestCase
         $builder = $this->builder();
 
         $summary = $builder->build([$this->inputPath], $this->outputDir, false);
+        self::assertSame(1, $summary['counters']['selected']);
+        self::assertSame(1, $summary['counters']['filtered_origin']);
 
-        self::assertSame(2, $summary['counters']['selected']);
-        self::assertSame(0, $summary['counters']['skipped']);
+        $withSynthetic = $builder->build([$this->inputPath], $this->outputDir, false, null, ['chat', 'synthetic']);
+        self::assertSame(2, $withSynthetic['counters']['selected']);
+        self::assertSame(0, $withSynthetic['counters']['skipped']);
     }
 
     public function testTeacherCallsCountInTheSameQuotaBudgetAndStopFailClosed(): void

@@ -53,7 +53,7 @@ final class DistillCommandsTest extends TestCase
             {
             }
 
-            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null): array
+            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
             {
                 return $this->fakeSummary;
             }
@@ -113,11 +113,37 @@ final class DistillCommandsTest extends TestCase
         self::assertStringContainsString('DISTILL_ENABLED', $out->fetch());
     }
 
+    public function testContextBuildRejectsUnknownOriginWithoutCallingBuilder(): void
+    {
+        // Le double échoue le test s'il était appelé : la valeur --origin
+        // inconnue doit être rejetée avant tout appel au builder (et sans
+        // --live, donc sans réseau ni écriture).
+        $builder = new class extends ContextDraftBuilder {
+            public function __construct()
+            {
+            }
+
+            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
+            {
+                throw new \LogicException('Le builder ne doit pas être appelé avec une valeur --origin inconnue.');
+            }
+        };
+        $command = $this->contextCommand($builder, []);
+
+        $exit = $command->run(
+            new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--origin' => 'valeurInconnue']),
+            $out = new BufferedOutput()
+        );
+
+        self::assertSame(2, $exit);
+        self::assertStringContainsString('--origin', $out->fetch());
+    }
+
     public function testContextBuildDryRunShowsSelectionWithoutWriting(): void
     {
         $summary = [
-            'run_id' => 'cb-x', 'live' => false, 'stop_reason' => 'dry_run',
-            'counters' => ['lines' => 4, 'invalid_json' => 0, 'skipped' => 1, 'selected' => 3, 'dry_run' => 1, 'condensed' => 0],
+            'run_id' => 'cb-x', 'live' => false, 'origins' => ['chat'], 'stop_reason' => 'dry_run',
+            'counters' => ['lines' => 4, 'invalid_json' => 0, 'filtered_origin' => 0, 'skipped' => 1, 'selected' => 3, 'dry_run' => 1, 'condensed' => 0],
             'quota' => [], 'output_path' => null,
         ];
         $command = $this->contextCommand($this->fakeContextBuilder($summary), []);

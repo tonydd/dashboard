@@ -90,6 +90,44 @@ final readonly class ChatAdminService
     }
 
     /**
+     * Contexte système actuellement injecté par le middleware en tête de chaque
+     * requête (GET /context, lecture seule) : version, empreinte, jetons, corps.
+     * Null si le middleware est injoignable ou répond mal (affichage dégradé).
+     *
+     * @return array{enabled: bool, valid: bool, version: string|null, sha256: string|null, tokens: int, max_tokens: int, size: int, updated_at: string|null, body: string|null}|null
+     */
+    public function fetchContext(): ?array
+    {
+        try {
+            $response = $this->httpClient->request('GET', $this->url('/context'), [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'timeout' => 5,
+            ]);
+            if ($response->getStatusCode() !== 200) {
+                return null;
+            }
+            $data = $response->toArray();
+        } catch (ExceptionInterface|TransportException) {
+            return null;
+        }
+        if (!is_bool($data['enabled'] ?? null) || !is_bool($data['valid'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'enabled' => $data['enabled'],
+            'valid' => $data['valid'],
+            'version' => is_string($data['version'] ?? null) ? $data['version'] : null,
+            'sha256' => is_string($data['sha256'] ?? null) ? $data['sha256'] : null,
+            'tokens' => is_int($data['tokens'] ?? null) ? $data['tokens'] : 0,
+            'max_tokens' => is_int($data['max_tokens'] ?? null) ? $data['max_tokens'] : 0,
+            'size' => is_int($data['size'] ?? null) ? $data['size'] : 0,
+            'updated_at' => is_string($data['updated_at'] ?? null) ? $data['updated_at'] : null,
+            'body' => is_string($data['body'] ?? null) ? $data['body'] : null,
+        ];
+    }
+
+    /**
      * Sauvegarde la configuration LLM côté middleware.
      *
      * @param array<string, mixed> $profiles profils par mode (fast|standard|deep)

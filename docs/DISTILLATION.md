@@ -87,11 +87,14 @@ Deux écarts assumés au cahier des charges :
 | Créneau (Europe/Paris) | Service |
 |---|---|
 | 00:00 → 02:00 | `doc-classifier` (`--until 02:00`, ramené de 06:00) |
-| 02:00 → 04:00 | `app:distill:run --live --until 04:00`, puis `app:distill:fill --live --until 04:00` |
+| 02:00 → 04:00 | `app:distill:run --live --until 04:00`, puis `app:distill:context:build --origin=chat --live`, puis `app:distill:fill --live --until 04:00` |
 
-Les deux runs partagent le même middleware LLM local : ne pas décaler l'un sans
-revoir l'autre. L'échéance est aussi vérifiée par le code (`DistillWindow`) :
-un run démarré à 02:00 s'arrête proprement à 04:00, état sauvegardé.
+Les trois étapes partagent le même middleware LLM local : ne pas décaler l'une sans
+revoir les autres. Le brouillon de contexte passe **avant** le fill pour ne jamais
+tomber sur le 429 d'épuisement du quota, et il est poussé puis installé sur
+home-server dans la foulée (§5.4). Une étape en échec marque l'unité en échec sans
+empêcher les suivantes de s'exécuter. L'échéance est aussi vérifiée par le code
+(`DistillWindow`) : un run démarré à 02:00 s'arrête proprement à 04:00, état sauvegardé.
 
 Les deux fenêtres sont exprimées en **heure de Paris** et chacune est rendue
 explicite côté système, un décalage d'une heure suffisant à les faire mordre :
@@ -189,9 +192,12 @@ message `system` de chaque requête vers le LLM local (règle
   sinon heuristique locale) et de longueur bornée, déduplication par empreinte
   SHA-256 de la réponse, plafond d'enregistrements par sujet. Les tâches
   synthétiques (`origin: "synthetic"`) n'y contribuent pas : le contexte se
-  construit à partir de l'usage réel.
+  construit à partir de l'usage réel. C'est le rôle de `--origin` (défaut
+  `chat` ; `--origin=chat,synthetic` pour les inclure explicitement) ; un
+  enregistrement sans champ `origin` compte comme `chat`.
 - Les appels de condensation comptent dans le **même budget de quota** et
   passent par les mêmes garde-fous (`TeacherQuotaGuard`) que le run et le fill.
+  Un appel par lot de 12 enregistrements retenus : quelques appels par nuit.
 - Sans `--live` : sélection affichée, aucun appel, aucun fichier écrit. Avec
   `--live` : exige `DISTILL_ENABLED=true` (comme `app:distill:run`).
 
@@ -210,9 +216,31 @@ La première ligne est la marque de version du contrat ; la deuxième porte
 l'empreinte **du corps**, qui est identifiée par le nom de fichier (version
 humaine + empreinte courte). Le hash du contenu est ce que compare le
 chargeur, et son changement pilote l'invalidation KV côté backend (une
-seule fois). L'activation de la version retenue sur home-server est une
-décision d'exploitant, hors dépôt (plan
-`architecture/_kb-work/PLAN-injection-contexte-llm-local.md`).
+seule fois).
+
+### 5.4 Installation automatique sur home-server
+
+Le brouillon produit la nuit est **installé sans intervention** comme contexte
+système actif du LLM local (`/var/lib/local-research-agent/context/current.md`) :
+
+1. l'unité `lfm3-distill.service` enchaîne `app:distill:run`, puis
+   `app:distill:context:build --origin=chat` (avant le fill, pour ne jamais
+   tomber sur le 429 d'épuisement), puis `/home/deploy/lfm3-context-push.sh` ;
+2. le script prend le brouillon le plus récent du volume `distill_data` et le
+   pousse par SSH vers home-server, avec une **clé dédiée** dont l'entrée
+   `authorized_keys` est limitée à `restrict,command="/usr/local/sbin/lfm3-context-install.sh"`
+   — la clé ne peut rien faire d'autre que pousser un brouillon sur stdin ;
+3. l'installateur écrit le brouillon en 0640 `localresearch`, laisse
+   `tools/build_context.py` valider (en-tête, sha256 du corps, taille, plafond
+   de jetons) et renommer atomiquement sur `current.md` ; l'ancienne version
+   reste dans `current.md.bak`. Un brouillon invalide est refusé en
+   **fail-closed** : `current.md` n'est pas touché ;
+4. le middleware relit le fichier au changement de mtime : aucun redémarrage.
+   Une empreinte différente invalide le cache KV une seule fois.
+
+La page d'admin « Chat IA » du dashboard (`/ornithorynque/chat-ia`) affiche en
+lecture seule le bloc installé (version, empreinte, jetons, date, corps) via
+`GET /context` du middleware.
 
 ## 6. Sorties et reprise
 
@@ -342,7 +370,21 @@ run s'arrête (fail-closed) plutôt que de sortir du périmètre.
   journée 2026-12-10, 9 tours découverts, 3 appels enseignants réussis,
   2 enregistrements exportés, arrêt `local_llm_unavailable`. Le rejeu local
   du 3e tour (prompt de 5 497 jetons) a dépassé le timeout de 300 s du client
-  (`ChatMiddlewareClient`), relevé à 600 s depuis. Le tour correspondant reste
-  marqué `failed`, statut non rejouable : sa réponse enseignante est perdue
-  alors qu'elle est déjà comptée en quota.
+  (`ChatMiddlewareClient`), relevé à 600 s depuis. Le tour correspondant est
+  resté `failed` cette nuit-là, sa réponse enseignante étant déjà comptée en
+  quota ; il figure dans le jeu de données de la nuit suivante (ci-dessous).
+- **Deuxième nuit non surveillée** (timer, 2026-12-12 02:00 → 02:17 Paris pour
+  le run, puis fill jusqu'à 02:25) : journée 2026-12-10 reprise, 9 tours
+  découverts, `already_done: 2`, 7 tours traités, 9 enregistrements au total
+  dans `2026-12-10.training.jsonl` (tous `origin: chat`, fournisseur Nvidia,
+  `redaction_count: 0`, `post_scan_passed: true`), arrêt `queue_empty`, quota
+  enseignant 5/50 ; latences de rejeu local entre 37 s et 273 s, sous le
+  timeout de 600 s. Le fill a enchaîné 47 appels synthétiques réussis sur 50
+  planifiés, 1 échec (le rejet 429) et 2 tâches non demandées
+  (`2026-12-12.training.jsonl`), puis s'est arrêté sur
+  `rate_limited_429` avec la marge à 0 : le 429 d'épuisement joue bien son rôle
+  de plafond réel, la tâche rejetée reste retentable.
+- L'unité `lfm3-distill.service` n'exécute que `app:distill:run` puis
+  `app:distill:fill` : `app:distill:context:build` reste une commande manuelle
+  (dernier brouillon : `context-draft-v1-087fbe2e1ea1.md`, 2026-12-11).
 - Non exécuté : reprise automatique des tours `failed` (décision d'exploitant en attente).

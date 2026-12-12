@@ -67,7 +67,7 @@ class ContextDraftBuilder
      *
      * @return array<string, mixed> résumé (filtres, appels, fichier produit)
      */
-    public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null): array
+    public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
     {
         $timezone = new \DateTimeZone($this->settings->timezone());
         $startedAt = new \DateTimeImmutable('now', $timezone);
@@ -75,7 +75,7 @@ class ContextDraftBuilder
         $targetDate = $startedAt->format('Y-m-d');
         $runId = 'context-build-'.$targetDate.'-'.$startedAt->format('Ymd\THis');
 
-        [$selected, $counters] = $this->select($inputPaths);
+        [$selected, $counters] = $this->select($inputPaths, $origins);
 
         if ($live && ($errors = $this->settings->openRouterConfigurationErrors()) !== []) {
             throw new DistillTeacherException(
@@ -159,6 +159,7 @@ class ContextDraftBuilder
         return [
             'run_id' => $runId,
             'live' => $live,
+            'origins' => array_values($origins),
             'stop_reason' => $stopReason,
             'counters' => $counters,
             'output_path' => $written,
@@ -172,9 +173,9 @@ class ContextDraftBuilder
      *
      * @return array{0: array<int, array<string, mixed>>, 1: array<string, int>}
      */
-    private function select(array $inputPaths): array
+    private function select(array $inputPaths, array $origins): array
     {
-        $counters = ['lines' => 0, 'invalid_json' => 0, 'skipped' => 0, 'selected' => 0, 'dry_run' => 0, 'condensed' => 0];
+        $counters = ['lines' => 0, 'invalid_json' => 0, 'filtered_origin' => 0, 'skipped' => 0, 'selected' => 0, 'dry_run' => 0, 'condensed' => 0];
         $perTopic = [];
         $seen = [];
         $selected = [];
@@ -192,6 +193,12 @@ class ContextDraftBuilder
                     $record = json_decode(trim($line), true);
                     if (!is_array($record)) {
                         ++$counters['invalid_json'];
+                        continue;
+                    }
+                    // Les enregistrements sans champ origin sont des enregistrements chat.
+                    $origin = (string) ($record['origin'] ?? 'chat');
+                    if (!in_array($origin, $origins, true)) {
+                        ++$counters['filtered_origin'];
                         continue;
                     }
                     $reason = $this->rejectionReason($record);
