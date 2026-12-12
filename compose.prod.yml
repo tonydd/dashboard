@@ -2,6 +2,15 @@ services:
   valkey:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     command: ["valkey-server", "--appendonly", "yes"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
@@ -15,6 +24,15 @@ services:
   database:
     image: mysql:8.0
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.compose.prod}
       MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env.compose.prod}
@@ -38,6 +56,15 @@ services:
       context: .
       dockerfile: Docker/php/Dockerfile.prod
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     init: true
     ports:
       - "127.0.0.1:${PHP_BIND_PORT:-9100}:80"
@@ -77,6 +104,15 @@ services:
       context: .
       dockerfile: Docker/php/Dockerfile.prod
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     init: true
     user: www-data
     working_dir: /var/www/html
@@ -110,6 +146,15 @@ services:
       context: .
       dockerfile: Docker/php/Dockerfile.prod
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     init: true
     user: www-data
     working_dir: /var/www/html
@@ -141,6 +186,15 @@ services:
       context: .
       dockerfile: Docker/php/Dockerfile.prod
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     init: true
     user: www-data
     working_dir: /var/www/html
