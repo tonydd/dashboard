@@ -795,7 +795,7 @@ Agrège en un seul document les métriques hôte, l'état des conteneurs Docker,
     },
     "thermor": {
       "ageSeconds": 42,
-      "staleAfterSeconds": 300
+      "staleAfterSeconds": 1200
     },
     "waterQuality": {
       "ageSeconds": 21000,
@@ -864,7 +864,7 @@ Agrège en un seul document les métriques hôte, l'état des conteneurs Docker,
 | `feeds.fuel.ageSeconds` | int\|null | Âge de la clé `fuel`. |
 | `feeds.fuel.staleAfterSeconds` | int | Seuil fixe `10800`. |
 | `feeds.thermor.ageSeconds` | int\|null | Âge de la clé `thermor`. |
-| `feeds.thermor.staleAfterSeconds` | int | Seuil fixe `300`. |
+| `feeds.thermor.staleAfterSeconds` | int | Seuil fixe `1200` (relevé toutes les 15 min). |
 | `feeds.waterQuality.ageSeconds` | int\|null | Âge de la clé `water_quality`. |
 | `feeds.waterQuality.staleAfterSeconds` | int | Seuil fixe `93600`. |
 

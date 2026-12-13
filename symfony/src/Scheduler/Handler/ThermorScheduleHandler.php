@@ -24,10 +24,17 @@ final readonly class ThermorScheduleHandler
             return;
         }
 
+        if (!$this->scheduleService->isReconcileDue()) {
+            return;
+        }
+
         try {
             $this->thermorService->reconcileAbsenceMode(!$isOffPeak);
         } catch (ThermorRateLimitedException) {
-            // Not applied yet: do not remember the state so the next tick retries.
+            // Not applied yet: do not remember the state so a later tick
+            // retries, but space the attempts instead of retrying every minute.
+            $this->scheduleService->rememberReconcileFailure();
+
             return;
         }
 

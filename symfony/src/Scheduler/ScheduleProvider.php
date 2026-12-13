@@ -39,7 +39,11 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::cron('5 * * * *', new FuelMessage()),
             RecurringMessage::cron('* * * * *', new NotificationSweepMessage()),
             RecurringMessage::cron('*/15 * * * *', new WeatherSnapshotMessage()),
-            RecurringMessage::every(60, new ThermorMessage()),
+            // Le chauffe-eau ne publie ses mesures que toutes les ~10-15 min : un
+            // relevé par minute épuisait le quota Overkiz et faisait verrouiller
+            // le compte (constaté en prod le 2026-12-13, plus aucune bascule
+            // heures creuses appliquée pendant deux jours).
+            RecurringMessage::cron('*/15 * * * *', new ThermorMessage()),
             RecurringMessage::every(60, new ThermorScheduleMessage()),
             RecurringMessage::every(300, new ServerMetricsMessage()),
             RecurringMessage::every(120, new TrainDeparturesMessage()),

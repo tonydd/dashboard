@@ -18,7 +18,7 @@ class StatusController extends AbstractController
     private const FEEDS = [
         'solar' => [KeyValueKey::Solar, 300],
         'fuel' => [KeyValueKey::Fuel, 10800],
-        'thermor' => [KeyValueKey::Thermor, 300],
+        'thermor' => [KeyValueKey::Thermor, 1200], // relevé toutes les 15 min
         'waterQuality' => [KeyValueKey::WaterQuality, 93600],
     ];
 

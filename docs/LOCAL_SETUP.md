@@ -142,9 +142,9 @@ L’activation suit la séquence Overkiz du chauffe-eau : mise à l’heure, dé
 
 ## Planning heures creuses / heures pleines
 
-Le `ThermorScheduleHandler` applique le mode absence pendant les heures pleines et le désactive pendant les heures creuses. Il lit l’état actuel chez Overkiz et n’envoie pas de commande si le chauffe-eau est déjà dans l’état attendu. Le fuseau utilisé est `APP_TIMEZONE`. Le traitement est enregistré dans le `ScheduleProvider`, à raison d'une vérification par minute.
+Le relevé du chauffe-eau (`ThermorMessage`) est déclenché par cron toutes les 15 minutes (`ScheduleProvider`, `cron('*/15 * * * *')`) : un appel `/setup` par minute épuise le quota Overkiz (verrouillage du compte en prod le 2026-12-13). Le `ThermorScheduleHandler` reste vérifié chaque minute (`ThermorScheduleMessage`), mais après un refus pour quota (`ThermorRateLimitedException`) il enregistre un cooldown de 15 min dans la clé `key_value` `thermor_schedule_retry` (`ThermorScheduleService::rememberReconcileFailure()`, `RETRY_COOLDOWN_SECONDS = 900`) et `isReconcileDue()` bloque les tentatives jusqu'à échéance. Il lit l’état actuel chez Overkiz et n’envoie pas de commande si le chauffe-eau est déjà dans l’état attendu. Le fuseau utilisé est `APP_TIMEZONE`.
 
-Au premier passage du handler, le planning est créé dans `current_stat_value` avec le type `thermor_schedule`. Le JSON contient les sept jours; chaque jour possède une liste de plages creuses. Le planning initial est 00:00–08:00 tous les jours :
+Au premier passage du handler, le planning est créé dans la table `key_value` (colonne `key_name`, valeur `thermor_schedule`). Le JSON contient les sept jours; chaque jour possède une liste de plages creuses. Le planning initial est 00:00–08:00 tous les jours :
 
 ```json
 {
@@ -160,10 +160,10 @@ Au premier passage du handler, le planning est créé dans `current_stat_value` 
 }
 ```
 
-Le planning se modifie directement en base, sans endpoint API dédié. Pour ajouter une seconde plage creuse le lundi, par exemple 12:00–13:00 :
+Le planning se modifie par `POST /api/thermor/actions/off-peak-schedule` (admin + jeton CSRF `X-CSRF-Token`, corps `{"days": {...}}`) ou directement en base. Pour ajouter une seconde plage creuse le lundi, par exemple 12:00–13:00 :
 
 ```sql
-UPDATE current_stat_value
+UPDATE key_value
 SET value = JSON_SET(
     value,
     '$.days.monday',
@@ -172,7 +172,7 @@ SET value = JSON_SET(
         JSON_OBJECT('start', '12:00', 'end', '13:00')
     )
 )
-WHERE type = 'thermor_schedule';
+WHERE key_name = 'thermor_schedule';
 ```
 
 Les heures sont au format 24 h `HH:MM`; les débuts sont inclus et les fins exclues. Une plage ne traverse pas minuit : il faut la répartir entre les deux jours. Les plages doivent être ordonnées et ne pas se chevaucher.

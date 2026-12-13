@@ -17,6 +17,10 @@ final readonly class ThermorScheduleService
         7 => 'sunday',
     ];
 
+    // A refused reconciliation is retried at most every 15 min, the pace at
+    // which the device itself publishes measurements.
+    private const RETRY_COOLDOWN_SECONDS = 900;
+
     public function __construct(
         private KeyValueRepository $keyValueRepository,
         private string $appTimezone = 'Europe/Paris',
@@ -25,8 +29,7 @@ final readonly class ThermorScheduleService
 
     public function isOffPeakAt(?\DateTimeImmutable $dateTime = null): bool
     {
-        $timeZone = new \DateTimeZone($this->appTimezone);
-        $dateTime = ($dateTime ?? new \DateTimeImmutable('now', $timeZone))->setTimezone($timeZone);
+        $dateTime = $this->now($dateTime);
         $day = self::DAYS[(int) $dateTime->format('N')];
         $currentMinute = ((int) $dateTime->format('G') * 60) + (int) $dateTime->format('i');
 
@@ -48,8 +51,7 @@ final readonly class ThermorScheduleService
      */
     public function nextOffPeakLabel(?\DateTimeImmutable $now = null): ?string
     {
-        $timeZone = new \DateTimeZone($this->appTimezone);
-        $now = ($now ?? new \DateTimeImmutable('now', $timeZone))->setTimezone($timeZone);
+        $now = $this->now($now);
         $days = $this->getSchedule()['days'];
         $currentMinute = ((int) $now->format('G') * 60) + (int) $now->format('i');
         $names = [1 => 'lundi', 2 => 'mardi', 3 => 'mercredi', 4 => 'jeudi', 5 => 'vendredi', 6 => 'samedi', 7 => 'dimanche'];
@@ -99,6 +101,43 @@ final readonly class ThermorScheduleService
         $this->keyValueRepository->setValue(KeyValueKey::ThermorScheduleState, ['isOffPeak' => $isOffPeak]);
     }
 
+    /**
+     * A refused reconciliation must not be retried on every tick: one attempt
+     * costs a setup read plus one call per command, and each refusal pushes the
+     * shared backoff further (see ThermorApiRateLimiter::penalize()).
+     */
+    public function isReconcileDue(?\DateTimeImmutable $now = null): bool
+    {
+        $value = $this->keyValueRepository->getValue(KeyValueKey::ThermorScheduleRetry);
+        if ($value === null) {
+            return true;
+        }
+
+        if (!is_array($value)
+            || array_keys($value) !== ['retryAfter']
+            || !is_string($value['retryAfter'])
+        ) {
+            throw new \InvalidArgumentException('The stored Thermor schedule retry state is invalid.');
+        }
+
+        try {
+            $retryAfter = new \DateTimeImmutable($value['retryAfter']);
+        } catch (\Exception) {
+            throw new \InvalidArgumentException('The stored Thermor schedule retry state is invalid.');
+        }
+
+        return $this->now($now) >= $retryAfter;
+    }
+
+    public function rememberReconcileFailure(?\DateTimeImmutable $now = null): void
+    {
+        $this->keyValueRepository->setValue(KeyValueKey::ThermorScheduleRetry, [
+            'retryAfter' => $this->now($now)
+                ->modify(sprintf('+%d seconds', self::RETRY_COOLDOWN_SECONDS))
+                ->format(\DateTimeInterface::ATOM),
+        ]);
+    }
+
     public function getSchedule(): array
     {
         $schedule = $this->keyValueRepository->getValue(KeyValueKey::ThermorSchedule);
@@ -134,6 +173,13 @@ final readonly class ThermorScheduleService
         $this->keyValueRepository->setValue(KeyValueKey::ThermorSchedule, $normalized);
 
         return $normalized;
+    }
+
+    private function now(?\DateTimeImmutable $now = null): \DateTimeImmutable
+    {
+        $timeZone = new \DateTimeZone($this->appTimezone);
+
+        return ($now ?? new \DateTimeImmutable('now', $timeZone))->setTimezone($timeZone);
     }
 
     private function defaultSchedule(): array

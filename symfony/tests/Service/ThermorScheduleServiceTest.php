@@ -179,6 +179,72 @@ final class ThermorScheduleServiceTest extends TestCase
         ]];
     }
 
+    public function testIsReconcileDueWhenNoRetryStateExists(): void
+    {
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects($this->once())
+            ->method('getValue')
+            ->with(KeyValueKey::ThermorScheduleRetry)
+            ->willReturn(null);
+
+        self::assertTrue((new ThermorScheduleService($repository))->isReconcileDue());
+    }
+
+    public function testIsReconcileDueComparesExplicitNowWithRetryAfter(): void
+    {
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getValue')
+            ->with(KeyValueKey::ThermorScheduleRetry)
+            ->willReturn(['retryAfter' => '2026-12-13T12:00:00+01:00']);
+        $service = new ThermorScheduleService($repository);
+
+        $timeZone = new \DateTimeZone('Europe/Paris');
+        // Before the cooldown expiry: not due.
+        self::assertFalse($service->isReconcileDue(new \DateTimeImmutable('2026-12-13 11:59:59', $timeZone)));
+        // At the exact boundary: due.
+        self::assertTrue($service->isReconcileDue(new \DateTimeImmutable('2026-12-13 12:00:00', $timeZone)));
+        // After the cooldown expiry: due.
+        self::assertTrue($service->isReconcileDue(new \DateTimeImmutable('2026-12-13 12:15:00', $timeZone)));
+    }
+
+    public function testRememberReconcileFailurePersistsRetryAfterPlus900Seconds(): void
+    {
+        $now = new \DateTimeImmutable('2026-12-13 09:30:45', new \DateTimeZone('Europe/Paris'));
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->expects($this->once())
+            ->method('setValue')
+            ->with(KeyValueKey::ThermorScheduleRetry, [
+                'retryAfter' => $now->modify('+900 seconds')->format(\DateTimeInterface::ATOM),
+            ]);
+
+        (new ThermorScheduleService($repository))->rememberReconcileFailure($now);
+    }
+
+    #[DataProvider('invalidRetryStates')]
+    public function testIsReconcileDueRejectsCorruptedRetryState(mixed $value): void
+    {
+        $repository = $this->createMock(KeyValueRepository::class);
+        $repository->method('getValue')
+            ->with(KeyValueKey::ThermorScheduleRetry)
+            ->willReturn($value);
+        $service = new ThermorScheduleService($repository);
+
+        try {
+            $service->isReconcileDue(new \DateTimeImmutable('2026-12-13 12:00:00'));
+            self::fail('Expected InvalidArgumentException for a corrupted retry state.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertSame('The stored Thermor schedule retry state is invalid.', $exception->getMessage());
+        }
+    }
+
+    public static function invalidRetryStates(): iterable
+    {
+        yield 'non-string retryAfter' => [['retryAfter' => 42]];
+        yield 'unexpected key' => [['other' => 'x']];
+        yield 'unparseable date' => [['retryAfter' => 'not-a-date']];
+        yield 'not an array' => ['2026-12-13T12:00:00+01:00'];
+    }
+
     private function serviceWithSchedule(array $schedule): ThermorScheduleService
     {
         $repository = $this->createMock(KeyValueRepository::class);

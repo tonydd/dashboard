@@ -93,10 +93,14 @@ et `ThermorService.php` :
 - Un 429 ou `errorCode: QUOTA_EXCEEDED` déclenche `penalize()` : backoff
   exponentiel **60 s → 30 min** bloquant tous les sites d’appel ; il est levé
   par le prochain succès (`recordSuccess()`).
-- Le polling planifié (`ThermorMessage`, `ScheduleProvider`) s’appuie sur le
-  cache du setup (`SETUP_CACHE_TTL` ≈ 55 s) : plusieurs consommateurs sur une
-  même minute partagent un seul appel `/setup`. Ne jamais rafraîchir plus vite
-  que ce TTL et ne jamais désactiver ce cache.
+- Le polling planifié (`ThermorMessage`, `ScheduleProvider`) est déclenché par
+  cron toutes les **15 minutes** (un appel `/setup` par minute a épuisé le
+  quota Overkiz) et s’appuie sur le cache du setup (`SETUP_CACHE_TTL` ≈ 55 s)
+  : plusieurs consommateurs sur une même minute partagent un seul appel
+  `/setup`. Ne jamais rafraîchir plus vite que ce TTL et ne jamais désactiver
+  ce cache. La réconciliation heures creuses reste vérifiée chaque minute,
+  mais après un refus de quota les tentatives sont espacées de 15 min
+  (cooldown `thermor_schedule_retry`, voir `ThermorScheduleService`).
 - La session Overkiz (JSESSIONID) coûte 3 appels (token Atlantic, token
   Magellan, login Overkiz) et vit 30 min : la réutiliser via le cache plutôt
   que se reconnecter. En cas d’erreur de session, une seule reconnexion puis
