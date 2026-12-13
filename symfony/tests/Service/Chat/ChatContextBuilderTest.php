@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 final class ChatContextBuilderTest extends TestCase
 {
     /** Libellé de la section mémoire, tel qu'ajouté au prompt (cf. ChatMemoryService). */
-    private const MEMORY_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
+    private const MEMORY_HEADER = ChatMemoryService::MEMORY_SECTION_HEADER;
 
     public function testBuildReturnsStableSystemPromptAndSlidingWindow(): void
     {
@@ -186,7 +186,7 @@ final class ChatContextBuilderTest extends TestCase
         ]);
         $prompt = (new ChatContextBuilder($repository, $this->memoryService()))->build($conversation);
         self::assertCount(2, $prompt);
-        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
+        self::assertStringNotContainsString('SOUVENIRS DE CONVERSATIONS', $prompt[0]['content'], 'Pas de mémoire sans utilisateur.');
     }
 
     public function testSystemPromptAlwaysForcesFrench(): void
@@ -456,7 +456,7 @@ final class ChatContextBuilderTest extends TestCase
         );
 
         self::assertSame('system', $prompt[0]['role']);
-        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $prompt[0]['content']);
+        self::assertStringNotContainsString('SOUVENIRS DE CONVERSATIONS', $prompt[0]['content']);
         self::assertStringNotContainsString('déjà connu', $prompt[0]['content']);
     }
 
@@ -532,5 +532,39 @@ final class ChatContextBuilderTest extends TestCase
         $last = $prompt[array_key_last($prompt)];
         self::assertStringContainsString(self::MEMORY_HEADER, $last['content'], 'La mémoire pertinente reste en fin de message user.');
         self::assertStringContainsString('La chaudière chauffe bien.', $last['content']);
+    }
+
+    /**
+     * Personnalisation utile (test D) : pour une question serveur, le profil
+     * pertinent garde la ligne matérielle qui la touche (matériel, RAM, OS,
+     * outils) et écarte les préférences sans rapport ; aucune mémoire ne
+     * correspond, donc aucune information personnelle superflue n'est envoyée.
+     */
+    public function testProfilPertinentQuestionServeurGardeLeMateriel(): void
+    {
+        $user = new DashboardUser('scope-relevant-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Quel modèle serait le plus adapté à mon serveur ?'),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $profile = "Serveur LLM local : Intel i5-8650U, 12 Go de RAM, sous Debian, avec llama.cpp.\nPréfère les balades en forêt le week-end.";
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile($profile));
+        $memoryRepository = $this->createMock(ChatMessageRepository::class);
+        $memoryRepository->method('searchKeywords')->willReturn([]);
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($memoryRepository, $profiles));
+        $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20, ChatContextScope::Relevant);
+
+        $system = $prompt[0]['content'];
+        self::assertStringContainsString('Intel i5-8650U', $system, 'La ligne du profil qui touche la question est conservée.');
+        self::assertStringContainsString('llama.cpp', $system, 'Le contexte technique du profil est transmis.');
+        self::assertStringNotContainsString('balades en forêt', $system, 'Les lignes hors sujet sont écartées.');
+
+        $last = $prompt[array_key_last($prompt)];
+        self::assertStringNotContainsString(self::MEMORY_HEADER, $last['content'], 'Aucune mémoire : rien à réutiliser pour cette portée.');
     }
 }

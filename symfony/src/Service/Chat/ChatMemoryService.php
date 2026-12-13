@@ -34,7 +34,7 @@ final readonly class ChatMemoryService
 
     private const SUMMARIZE_MAX_TOKENS = 1000;
 
-    public const MEMORY_SECTION_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
+    public const MEMORY_SECTION_HEADER = 'SOUVENIRS DE CONVERSATIONS PASSÉES (contexte personnel de l\'utilisateur : jamais des preuves documentaires) :';
 
     private const MEMORY_SUMMARY_MAX_CHARS = 300;
 

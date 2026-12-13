@@ -58,20 +58,55 @@ Deux décisions successives, avec la même liste d'outils :
    Le prompt impose : outil absent de l'objet = non interrogé, requête courte et
    autonome (pas la question recopiée), somme des `slots` ≤ `{meta_slots}`, slots non
    attribués rendus à la recherche web générale.
+   La décision de chercher ou non suit le **besoin réel d'information externe** : une
+   relance qui exploite les résultats déjà présents dans la conversation (précision,
+   comparaison, choix entre les options déjà trouvées) ne déclenche pas de recherche ;
+   une demande d'information nouvelle, récente ou vérifiable en déclenche une ; le doute
+   seul ne provoque pas de recherche. Ne pas répéter une recherche déjà faite : ne
+   cibler que ce qui manque encore.
+   Deux règles impératives complètent les deux prompts de planification (première
+   question et relance) : décomposer une demande comparative ou technique en
+   **dimensions documentaires** avec une requête ciblée par dimension (une requête
+   générale unique ramène des listes de recommandations sans mesure), et conserver les
+   **contraintes chiffrées et techniques** de la demande dans les requêtes (taille,
+   catégorie, période, matériel, environnement d'exécution — une demande sur des
+   appareils « de 4 à 8 kW » doit donner des requêtes où figure cette plage).
    `"queries"` accepte **0 à 5** requêtes : une liste vide (avec `"shopping"` vide et
    aucun outil retenu) est une **décision de ne pas chercher**, pas une erreur — la
    planification le renvoie aussi sur la première question d'une conversation, et le
    pipeline répond alors directement (`ChatLocalPipelineService::directAnswer()`) sans
-   recherche, sans évaluation et sans rédacteur de recherche. Le plan porte cette
+   recherche, sans évaluation et sans rédacteur de recherche. Sur une relance sans
+   nouvelle recherche, la synthèse reçoit un bloc « SOURCES DES RECHERCHES PRÉCÉDENTES »
+   (provenance uniquement, extraits non retransmis) listant les sources persistées de la
+   dernière réponse assistant (`ChatResearchService::priorSources()`) : les sources
+   précédentes sont réutilisées sans re-recherche et sans être traitées comme des preuves
+   fraîches. Le plan porte cette
    décision dans sa clé `decision` (`ChatResearchService::DECISION_NO_SEARCH`,
    `DECISION_GENERAL_SEARCH`, `DECISION_SHOPPING_SEARCH`,
    `DECISION_SPECIALIZED_SEARCH`, `DECISION_INVALID`) : une sortie inexploitable vaut
    `invalid_generator_output` et **conserve** le repli sur la question brute, si bien
    qu'une erreur de génération ne supprime jamais une recherche nécessaire.
 2. **Évaluation des tours suivants** (`ChatLocalPipelineService::assess()`, prompt
-   `DEFAULT_ASSESSMENT_PROMPT`) : la clé `"meta"` est acceptée avec la décision
-   `"research_more"` uniquement — sans tour suivant, aucune source spécialisée ne
-   servirait.
+   `DEFAULT_ASSESSMENT_PROMPT`) : l'évaluateur **décompose la question en dimensions
+   factuelles** et pèse chaque source à son niveau réel d'exploitation — une source
+   « page non consultée : référence seule » ou un extrait hors sujet n'apporte **aucune
+   preuve** ; un extrait généraliste ne prouve aucune mesure précise ; un benchmark
+   d'un autre modèle ou matériel n'est pas transposable sans le dire. La décision
+   `"answer"` exige que **chaque dimension essentielle** soit couverte par au moins un
+   extrait pertinent (références non consultées et extraits généralistes ne suffisent
+   jamais, contraintes chiffrées comprises) ; `"research_more"` cible précisément les
+   dimensions manquantes sans répéter les requêtes déjà effectuées ; `"ask_user"` est
+   réservé aux éléments qu'aucune recherche web ne peut fournir — jamais à une
+   information technique cherchable. Le `"reason"` décrit la couverture dimension par
+   dimension, et un champ `coverage` optionnel
+   `{"covered": [...], "partial": [...], "missing": [...]}` accompagne le JSON
+   (parsing tolérant : son absence est acceptée). La clé `"meta"` est acceptée avec la
+   décision `"research_more"` uniquement — sans tour suivant, aucune source spécialisée ne
+   servirait. Le budget de génération de l'évaluation suit : `ASSESSMENT_MAX_TOKENS`
+   est passé de 800 à **1000** pour loger les listes de `coverage`. Les métriques de
+   trace (`assessment_decisions`, `coverage_missing`, `assessment_invalid`,
+   `sources_total`, `sources_fetched`) sont journalisées en une ligne d'info par
+   génération, sans contenu personnel (détail : `logTrace()`).
 
 **Parsing** (`ChatResearchService::metaSelection()`) : accepte l'objet
 `{id: {"query": …, "slots": n}}` (forme demandée) et ses replis de petit modèle — une

@@ -1462,6 +1462,69 @@ final class ChatResearchServiceTest extends TestCase
         self::assertSame([], $plan['meta']);
         self::assertSame(0, $wiki->nbAppels, 'Aucun moteur n’est interrogé par la planification.');
     }
+
+    /**
+     * Règles de périmètre des prompts de planification : décomposition des
+     * demandes comparatives/techniques en dimensions documentables et
+     * conservation des contraintes chiffrées (ex. « de 4 à 8 kW ») ; sur une
+     * relance, le doute ne déclenche plus de recherche par défaut et la
+     * répétition d'une recherche déjà faite est interdite.
+     */
+    public function testPlanificationDecomposeEtConserveLePerimetreChiffre(): void
+    {
+        // Cas 1 : première question — prompt de planification initial.
+        $requests = [];
+        [$plan] = $this->planFirstQuestion(
+            'Comparatif des pompes à chaleur de 4 à 8 kW',
+            '{"queries": ["a"]}',
+            $requests,
+        );
+        $planBody = json_decode((string) $requests[0]['options']['body'], true);
+        $planSystem = $planBody['messages'][0]['content'];
+        self::assertSame(ChatResearchService::DECISION_GENERAL_SEARCH, $plan['decision'], 'Une requête planifiée : recherche générale.');
+        self::assertStringContainsString('décompose-la en dimensions', $planSystem, 'Les demandes comparatives sont décomposées en dimensions documentables.');
+        self::assertStringContainsString('Conserve les contraintes chiffrées', $planSystem, 'Les contraintes chiffrées sont conservées dans les requêtes.');
+        self::assertStringContainsString('de 4 à 8 kW', $planSystem, 'L\'exemple de plage chiffrée figure dans le prompt.');
+
+        // Cas 2 : relance — le prompt followup décide selon le besoin réel
+        // d'information externe, sans recherche par défaut dans le doute.
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('plan-followup'));
+        $q1 = $this->message($conversation, ChatMessageRole::User, 'Première question de recherche', ChatMessageStatus::Done);
+        $r1 = $this->message($conversation, ChatMessageRole::Assistant, 'Réponse précédente.', ChatMessageStatus::Done);
+        $q2 = $this->message($conversation, ChatMessageRole::User, 'Question de suivi', ChatMessageStatus::Done);
+        $pending = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$q1, $r1, $q2, $pending]);
+        $keyValues = $this->keyValues();
+
+        $followupRequests = [];
+        $responses = [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+        ];
+        $http = $this->httpMock($followupRequests, $responses);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
+        );
+
+        $followupPlan = $service->planQueries('Question de suivi', ChatMessageLevel::Standard, $conversation);
+
+        $followupBody = json_decode((string) $followupRequests[0]['options']['body'], true);
+        $followupSystem = $followupBody['messages'][0]['content'];
+        self::assertSame(ChatResearchService::DECISION_NO_SEARCH, $followupPlan['decision'], 'Une liste vide de requêtes est une décision « no_search ».');
+        self::assertStringContainsString("Décide selon le besoin réel d'information externe", $followupSystem, 'La règle de décision réelle a remplacé l\'ancien « dans le doute ».');
+        self::assertStringContainsString('Le doute ne provoque pas une recherche par défaut', $followupSystem);
+        self::assertStringContainsString('Ne répète pas une recherche déjà faite', $followupSystem, 'L\'anti-répétition des requêtes déjà faites est présent.');
+        self::assertStringNotContainsString(
+            "Dans le doute, produis des requêtes plutôt qu'une liste vide",
+            $followupSystem,
+            'L\'ancienne règle « dans le doute, cherche » a été supprimée.',
+        );
+    }
 }
 
 /**

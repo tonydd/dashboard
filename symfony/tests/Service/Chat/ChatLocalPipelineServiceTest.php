@@ -865,7 +865,7 @@ final class ChatLocalPipelineServiceTest extends TestCase
         ));
         self::assertCount(1, $assessment, 'Un seul appel d\'évaluation sur le tour.');
         self::assertStringNotContainsString('Profil utilisateur', $assessment[0], 'Aucun profil dans le prompt d\'évaluation.');
-        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $assessment[0], 'Aucune mémoire dans le prompt d\'évaluation.');
+        self::assertStringNotContainsString('SOUVENIRS DE CONVERSATIONS', $assessment[0], 'Aucune mémoire dans le prompt d\'évaluation.');
     }
 
     /** Un plan « shopping » sans requête web déclenche bien la recherche (métamoteur + catégorie SearXNG). */
@@ -951,5 +951,267 @@ final class ChatLocalPipelineServiceTest extends TestCase
             'La question brute est recherchée telle quelle.',
         );
         self::assertSame('Réponse malgré le repli.', $result['content']);
+    }
+
+    /**
+     * « research_more » avec diagnostic de couverture : la requête du tour 2
+     * cible précisément les dimensions manquantes annoncées par l'évaluation,
+     * l'évaluateur reçoit la provenance complète (référence seule pour la page
+     * Reddit jamais lue) et la trace journalise la décision, la couverture
+     * manquante et les compteurs de sources cumulées / réellement lues.
+     */
+    public function testResearchMoreAvecCoverageCibleLesDimensionsManquantes(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            // 1. planification du tour 1 : une variante LLM (la question brute
+            //    est toujours recherchée en premier, donc 2 recherches au tour 1).
+            $this->chatResponse('{"queries": ["comparatif chauffe-eau thermodynamique 2026"]}'),
+            // 2. recherche de la question brute : un article généraliste, une
+            //    référence Reddit sans extrait, un résultat hors sujet.
+            $this->searchResponse([
+                ['title' => 'Guide des chauffe-eaux', 'url' => 'https://guide.example/chauffe-eaux', 'content' => 'Les chauffe-eaux thermodynamiques progressent vite et séduisent de nombreux foyers.', 'engine' => 'duckduckgo'],
+                ['title' => 'Discussion Reddit', 'url' => 'https://reddit.example/r/thread', 'content' => '', 'engine' => 'duckduckgo'],
+                ['title' => 'Minecraft', 'url' => 'https://mc.example', 'content' => 'Un jeu de blocs.', 'engine' => 'duckduckgo'],
+            ]),
+            // 3. recherche de la variante LLM : rien de plus.
+            $this->searchResponse([]),
+            // 4. extraction : aucune page lue, les extraits de moteur restent tels quels.
+            $this->extractResponse([]),
+            // 5. évaluation du tour 1 : research_more, avec couverture dimensionnée
+            //    et une requête ciblant précisément les dimensions manquantes.
+            $this->chatResponse('{"decision": "research_more", "reason": "Les mesures manquent.", "coverage": {"covered": ["identification des modèles"], "partial": ["qualité"], "missing": ["performances mesurées", "consommation énergétique"]}, "next_queries": ["benchmarks COP chauffe-eau thermodynamique 2026"]}'),
+            // 6. tour 2 : une seule recherche, celle de l'évaluation.
+            $this->searchResponse([
+                ['title' => 'Benchmarks COP', 'url' => 'https://bench.example/cop', 'content' => 'COP mesuré.', 'engine' => 'duckduckgo'],
+                ['title' => 'Consommation mesurée', 'url' => 'https://mesures.example/conso', 'content' => 'Conso mesurée.', 'engine' => 'duckduckgo'],
+            ]),
+            // 7. extraction des deux nouvelles pages : les mesures sont obtenues.
+            $this->extractResponse([
+                ['url' => 'https://bench.example/cop', 'ok' => true, 'text' => 'Mesures COP sur 12 appareils : 2,8 à 3,9.'],
+                ['url' => 'https://mesures.example/conso', 'ok' => true, 'text' => 'Consommation mesurée sur un an.'],
+            ]),
+            // 8. synthèse finale streamée (budget de 5 sources atteint).
+            $this->streamResponse(['Réponse.']),
+        ];
+        $traces = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('info')->willReturnCallback(static function (string $message, array $context = []) use (&$traces): void {
+            $traces[] = ['message' => $message, 'context' => $context];
+        });
+        $service = $this->service($this->httpMock($requests, $responses), $messagesRepo, $keyValues, null, null, null, $logger);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        // 3 recherches web : question brute + variante au tour 1, requête
+        // ciblée de l'évaluation au tour 2.
+        $searches = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(3, $searches, 'Deux recherches au tour 1, la requête ciblée au tour 2.');
+        parse_str((string) parse_url($searches[2]['url'], PHP_URL_QUERY), $query);
+        self::assertSame(
+            'benchmarks COP chauffe-eau thermodynamique 2026',
+            $query['q'],
+            'La requête du tour 2 vise exactement la dimension manquante annoncée.',
+        );
+
+        // L'évaluation est le 2e appel chat : elle reçoit les recherches déjà
+        // effectuées, la référence seule de la page jamais lue, et les règles
+        // d'évaluation dimensionnelle (l'ancienne règle d'accord des sources
+        // a disparu du prompt).
+        $chatBodies = array_map(
+            static fn (array $r): array => json_decode((string) $r['options']['body'], true),
+            array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
+        );
+        self::assertCount(3, $chatBodies, 'Planification + une évaluation + synthèse (budget de sources atteint).');
+        $assessment = $chatBodies[1];
+        $assessmentUser = $assessment['messages'][array_key_last($assessment['messages'])]['content'];
+        self::assertStringContainsString('RECHERCHES DÉJÀ EFFECTUÉES', $assessmentUser, 'Les requêtes passées sont listées à l\'évaluateur.');
+        self::assertStringContainsString('page non consultée : référence seule', $assessmentUser, 'La page Reddit jamais extraite est présentée comme référence seule.');
+        $assessmentSystem = $assessment['messages'][0]['content'];
+        self::assertStringContainsString('Décompose la question en dimensions', $assessmentSystem, 'Méthode : décomposition de la question en dimensions factuelles.');
+        self::assertStringContainsString('ne suffisent jamais à eux seuls', $assessmentSystem, 'Références non consultées et extraits généralistes : jamais une preuve suffisante.');
+        self::assertStringNotContainsString("si des sources fiables s'accordent", $assessmentSystem, 'L\'ancienne règle d\'accord des sources a disparu du prompt d\'évaluation.');
+
+        // Trace : décision, couverture manquante, sources cumulées et lues.
+        self::assertCount(1, $traces, 'Une seule ligne de trace par génération.');
+        self::assertSame('Chat local : pipeline terminé', $traces[0]['message']);
+        $context = $traces[0]['context'];
+        self::assertSame('research_more', $context['assessment_decisions'], 'La décision de l\'évaluation est tracée.');
+        self::assertStringContainsString('performances mesurées', $context['coverage_missing'], 'Les dimensions manquantes du dernier diagnostic sont tracées.');
+        self::assertSame(5, $context['sources_total'], 'Cinq sources cumulées (3 au tour 1 + 2 au tour 2).');
+        self::assertSame(2, $context['sources_fetched'], 'Deux pages réellement lues en entier (tour 2).');
+        self::assertSame(0, $context['assessment_invalid'], 'Évaluation JSON valide : aucun repli compté.');
+        self::assertSame(2, $context['search_turns'], 'Deux tours de recherche.');
+
+        self::assertSame('Réponse.', $result['content']);
+        self::assertCount(5, $result['sources'], 'Les sources des deux tours sont cumulées sans dépasser le quota.');
+    }
+
+    /**
+     * JSON d'évaluation illisible : le repli sûr « answer » est tracé
+     * (assessment_invalid à 1, décision « answer »), la synthèse finale a
+     * quand même lieu, et la trace reste une ligne unique.
+     */
+    public function testEvaluationInvalideEstTraceeEtRetombeSurAnswer(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["comparatif chauffe-eau"]}'),
+            // Tour 1 : question brute puis variante LLM.
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([['url' => 'https://a.example/guide', 'ok' => true, 'text' => 'TEXTE COMPLET A']]),
+            // Évaluation illisible : repli « answer », synthèse immédiate.
+            $this->chatResponse('ceci n\'est pas du json'),
+            $this->streamResponse(['Réponse.']),
+        ];
+        $traces = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('info')->willReturnCallback(static function (string $message, array $context = []) use (&$traces): void {
+            $traces[] = ['message' => $message, 'context' => $context];
+        });
+        $service = $this->service($this->httpMock($requests, $responses), $messagesRepo, $keyValues, null, null, null, $logger);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        // La synthèse finale a lieu malgré l'évaluation illisible.
+        self::assertSame('Réponse.', $result['content']);
+        self::assertCount(
+            3,
+            array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')),
+            'Planification + évaluation + synthèse : aucun tour de recherche supplémentaire.',
+        );
+
+        // Une seule ligne de trace, avec le repli compté et la décision « answer ».
+        self::assertCount(1, $traces, 'Une seule ligne de trace par génération.');
+        self::assertSame('Chat local : pipeline terminé', $traces[0]['message']);
+        self::assertSame(1, $traces[0]['context']['assessment_invalid'], 'Le JSON invalide est compté comme évaluation invalide.');
+        self::assertSame('answer', $traces[0]['context']['assessment_decisions'], 'Le repli sûr est une décision « answer ».');
+    }
+
+    /**
+     * Relance sans recherche : les sources persistées de la dernière réponse
+     * assistant (provenance titre — url, sans extraits) sont réinjectées dans
+     * la synthèse directe, et le prompt direct les cadre comme un contexte de
+     * travail, jamais comme des preuves vérifiées.
+     */
+    public function testRelanceSansRechercheReutiliseLaProvenanceDesSourcesPrecedentes(): void
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('investigator'));
+        $firstQuestion = $this->message($conversation, ChatMessageRole::User, 'Comparatif modèles 1B à 4B ?', ChatMessageStatus::Done);
+        $firstReply = $this->message($conversation, ChatMessageRole::Assistant, 'Comparatif précédent.', ChatMessageStatus::Done)
+            ->setSources([
+                ['id' => 1, 'title' => 'Benchmarks CPU 2026', 'url' => 'https://bench.example/cpu2026'],
+                ['id' => 2, 'title' => 'Guide RAM', 'url' => 'https://guide.example/ram'],
+            ]);
+        $followUp = $this->message($conversation, ChatMessageRole::User, 'Parmi les modèles précédents, lequel pour privilégier la qualité ?', ChatMessageStatus::Done);
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+        $messagesRepo = $this->messagesRepo([$firstQuestion, $firstReply, $followUp, $assistantMessage]);
+
+        $requests = [];
+        $responses = [
+            // 1. planification de relance : aucune requête → réponse directe.
+            $this->chatResponse('{"queries": [], "shopping": [], "meta": {}}'),
+            // 2. synthèse directe streamée (variante _DIRECT du prompt de synthèse).
+            $this->streamResponse(['Réponse directe.']),
+        ];
+        $service = $this->service($this->httpMock($requests, $responses), $messagesRepo, $this->keyValues());
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertSame('Réponse directe.', $result['content']);
+        self::assertSame([], $result['sources'], 'Réponse directe : aucune source nouvelle.');
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')), 'Décision « no_search » : aucun appel /search.');
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/extract')), 'Décision « no_search » : aucun appel /extract.');
+
+        $chatRequests = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
+        self::assertCount(2, $chatRequests, 'Exactement deux appels LLM : planification + synthèse directe.');
+        $synthesisBody = json_decode((string) $chatRequests[1]['options']['body'], true);
+        $system = $synthesisBody['messages'][0]['content'];
+        self::assertStringContainsString("aucune recherche web n'a été faite", $system, 'Variante directe du prompt de synthèse.');
+        self::assertStringContainsString('un contexte de travail, pas des preuves', $system, 'Les échanges précédents ne sont pas des preuves.');
+
+        $lastUser = $synthesisBody['messages'][array_key_last($synthesisBody['messages'])]['content'];
+        self::assertStringContainsString('SOURCES DES RECHERCHES PRÉCÉDENTES (provenance uniquement, extraits non retransmis)', $lastUser, 'La provenance des sources précédentes est injectée.');
+        self::assertStringContainsString('Benchmarks CPU 2026 — https://bench.example/cpu2026', $lastUser, 'Chaque source précédente figure en « titre — url ».');
+        self::assertStringContainsString('Ne les cite pas entre crochets', $lastUser, 'La provenance ne doit pas être citée comme source de cette réponse.');
+    }
+
+    /**
+     * La mémoire personnelle injectée dans la synthèse est encadrée comme non
+     * preuve : l'en-tête « SOUVENIRS DE CONVERSATIONS PASSÉES » la déclare
+     * contexte personnel, le system prompt interdit d'en faire un fait vérifié
+     * (et de présenter une déclaration d'éditeur comme une mesure), et
+     * l'évaluateur (portée None) ne la reçoit pas du tout.
+     */
+    public function testSyntheseSepareMemoirePersonnelleEtPreuvesDocumentaires(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $memoryRepo = $this->createMock(ChatMessageRepository::class);
+        $memoryRepo->method('searchKeywords')->willReturn([
+            // Souvenir faux sur le fond (chiffres non vérifiés) : il doit être
+            // transmis comme contexte, cadré par l'en-tête non-documentaire.
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('Le chauffe-eau XYZ consomme 50 kWh et fonctionne à 100 % de rendement.')
+                ->setKeywords(['chauffe', 'consommation']),
+        ]);
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["comparatif chauffe-eau thermodynamique"]}'),
+            // Tour 1 : question brute puis variante LLM.
+            $this->searchResponse([
+                ['title' => 'Mesures publiées', 'url' => 'https://mesures.example/page', 'content' => 'COP 3,4', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([['url' => 'https://mesures.example/page', 'ok' => true, 'text' => 'COP mesuré : 3,4.']]),
+            $this->chatResponse('{"decision": "answer", "reason": "couvert", "coverage": {"covered": ["identification des modèles", "performances mesurées"], "partial": [], "missing": []}}'),
+            $this->streamResponse(['Réponse.']),
+        ];
+        $service = $this->service($this->httpMock($requests, $responses), $messagesRepo, $this->keyValues(), null, null, $memoryRepo);
+
+        $service->runWithEvents($assistantMessage, static function (): void {});
+
+        $chatBodies = array_map(
+            static fn (array $r): array => json_decode((string) $r['options']['body'], true),
+            array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
+        );
+        self::assertCount(3, $chatBodies, 'Planification + évaluation + synthèse.');
+
+        // System de la synthèse : les règles anti-preuve personnelle sont là.
+        $synthesisSystem = $chatBodies[2]['messages'][0]['content'];
+        self::assertStringContainsString('ne sont jamais des preuves documentaires', $synthesisSystem, 'Profil et souvenirs : jamais des preuves documentaires.');
+        self::assertStringContainsString('Ne transforme jamais un souvenir en fait vérifié', $synthesisSystem);
+        self::assertStringContainsString("N'extrapole aucun chiffre", $synthesisSystem);
+        self::assertStringContainsString("ne présente jamais une déclaration d'éditeur comme une mesure", $synthesisSystem);
+
+        // Dernier message user : la mémoire y est injectée (comme contexte),
+        // mais sous l'en-tête qui la déclare non documentaire.
+        $lastUser = $chatBodies[2]['messages'][array_key_last($chatBodies[2]['messages'])]['content'];
+        self::assertStringContainsString(ChatMemoryService::MEMORY_SECTION_HEADER, $lastUser, 'La mémoire est encadrée par son en-tête « jamais des preuves documentaires ».');
+        self::assertStringContainsString(
+            'Le chauffe-eau XYZ consomme 50 kWh et fonctionne à 100 % de rendement.',
+            $lastUser,
+            'Le souvenir faux est transmis comme contexte personnel, cadré par l\'en-tête.',
+        );
+
+        // L'évaluateur (portée None) ne reçoit aucune mémoire personnelle.
+        self::assertStringNotContainsString(
+            'SOUVENIRS DE CONVERSATIONS',
+            (string) json_encode($chatBodies[1]),
+            'Aucune mémoire dans le prompt d\'évaluation.',
+        );
     }
 }

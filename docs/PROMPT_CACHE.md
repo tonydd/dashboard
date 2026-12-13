@@ -20,7 +20,7 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
 2. **Le variable va en fin de message `user`.** Question courante, extraits de sources, tour de
    recherche, règle de longueur, mémoire pertinente : tous en fin du dernier message `user`, avec un
    libellé explicite en majuscules quand l'information doit faire autorité (« LONGUEUR DE RÉPONSE
-   IMPÉRATIVE : … », « CONTEXTE MÉMOIRE (rappels fiables …) : … »).
+   IMPÉRATIVE : … », « SOUVENIRS DE CONVERSATIONS PASSÉES (contexte personnel …) : … »).
 3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : liste d'outils
    (`{tools}`), sources prioritaires (`{preferred_sources}`), méta-moteurs de recherche
    autorisés (`{meta_tools}`) et quota de sources du niveau (`{meta_slots}`, prompts de
