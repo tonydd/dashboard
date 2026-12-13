@@ -24,7 +24,12 @@ final readonly class WikipediaMetaEngine implements ChatMetaEngineInterface
     private const RESULTS = 3;
     private const MAX_CHARS = 600;
     private const TIMEOUT_SECONDS = 6;
-    private const CACHE_TTL_SECONDS = 1800;
+    /**
+     * Les résultats d'une recherche MediaWiki bougent lentement ; 24 h évitent de
+     * rappeler l'API à chaque tour. L'appel part directement d'ici (hors
+     * middleware), donc ce cache applicatif est la seule persistance disponible.
+     */
+    private const CACHE_TTL_SECONDS = 86400;
 
     public function __construct(
         private HttpClientInterface $httpClient,

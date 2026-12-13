@@ -53,8 +53,12 @@ n'est pas invalidé (aucun prompt système n'est modifié).
 - **0 jeton** : aucun appel `/v1/chat/completions` n'est ajouté.
 - Les requêtes de domaine partent **en parallèle** (`ChatMiddlewareClient::searchBatch()`)
   avec un timeout de 6 s ; au-delà, le méta-moteur est ignoré pour ce tour.
-- Cache 30 min (`cache.app`) sur chaque couple domaine/requête et sur Wikipédia : une
-  question proche ne repart pas sur le réseau.
+- Cache à deux étages : `cache.app` 30 min par couple domaine/requête (Symfony), et
+  cache sqlite durable côté middleware pour toute requête `site:` (24 h, `SCOPED_SEARCH_CACHE_TTL`)
+  et pour chaque fil Reddit (30 j) — une question déjà posée ne repart pas sur le réseau,
+  même après un redémarrage.
+- Wikipédia passe par l'API MediaWiki en direct (hors middleware) : son cache `cache.app`
+  est porté à 24 h. Un cache sqlite équivalent supposerait une route dédiée du middleware.
 - Un moteur en échec (HTTP, 429, JSON invalide) est journalisé en `warning` et ignoré : la
   recherche générale n'est jamais impactée.
 
