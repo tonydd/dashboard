@@ -1,12 +1,12 @@
 # Mise en service de l'application caméra Android — guide d'exploitation
 
 Guide pas-à-pas pour déployer la brique caméra (backend + relais TURN) et valider l'application
-Android `watchdog` sur appareils réels.
+Android `watchcat` sur appareils réels.
 
 | Champ | Valeur |
 |---|---|
 | Rédigé le | 2026-12-09 |
-| Application | dépôt `watchdog` (Kotlin, minSdk 26, targetSdk 36) |
+| Application | dépôt `watchcat` (Kotlin, minSdk 26, targetSdk 36) |
 | Backend | ce dépôt, branche `feat/camera-motion-events` |
 | Contrats de référence | [CAMERA_WEBSERVICE.md](CAMERA_WEBSERVICE.md), [API_BACKEND.md](API_BACKEND.md) |
 | Infrastructure | [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
@@ -185,8 +185,8 @@ curl -s -b "$J" -X POST https://<domaine>/api/camera/token \
 
 ## 6. Installer l'application
 
-APK de debug : `watchdog/app/build/outputs/apk/debug/app-debug.apk`
-(`applicationId` `com.anthony.watchdog.debug`, 61,8 Mo, bibliothèques WebRTC incluses).
+APK de debug : `watchcat/app/build/outputs/apk/debug/app-debug.apk`
+(`applicationId` `com.anthony.watchcat.debug`, 61,8 Mo, bibliothèques WebRTC incluses).
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -224,7 +224,7 @@ Le build de release n'est pas signé pour l'instant : c'est un `keystore` à cr�
 § 11). Pour produire à nouveau l'APK :
 
 ```bash
-cd ~/Workspace/watchdog
+cd ~/Workspace/watchcat
 JAVA_HOME=<jdk17-ou-21> ANDROID_HOME=<sdk-36> ./gradlew :app:assembleDebug
 ```
 
@@ -290,7 +290,7 @@ téléphone caméra reste la seule alerte immédiate.
 
 ## 11. Suite (non bloquant)
 
-- `git init` dans `watchdog` + premier commit, puis CI : `assembleDebug`, `testDebugUnitTest`, `lintDebug`.
+- `git init` dans `watchcat` + premier commit, puis CI : `assembleDebug`, `testDebugUnitTest`, `lintDebug`.
 - Signature release (`keystore.properties` hors dépôt) pour distribuer sans câble.
 - Historique brut des mouvements (`camera_motion_event`) si des statistiques sont souhaitées
   au-delà des 20 dernières caméras.
