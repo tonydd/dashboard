@@ -58,7 +58,8 @@ n'est pas invalidé (aucun prompt système n'est modifié).
   et pour chaque fil Reddit (30 j) — une question déjà posée ne repart pas sur le réseau,
   même après un redémarrage.
 - Wikipédia passe par l'API MediaWiki en direct (hors middleware) : son cache `cache.app`
-  est porté à 24 h. Un cache sqlite équivalent supposerait une route dédiée du middleware.
+  est porté à 7 jours (604 800 s). Un cache sqlite équivalent supposerait une route dédiée
+  du middleware.
 - Un moteur en échec (HTTP, 429, JSON invalide) est journalisé en `warning` et ignoré : la
   recherche générale n'est jamais impactée.
 
