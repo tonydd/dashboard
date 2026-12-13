@@ -1053,7 +1053,7 @@ final class ChatResearchServiceTest extends TestCase
         return [$assistantMessage, $messagesRepo];
     }
 
-    private function runMetaScenario(?ChatMetaEngineRegistry $registry, array &$requests, int $generalSearches = 0): array
+    private function runMetaScenario(?ChatMetaEngineRegistry $registry, array &$requests, int $generalSearches = 0, bool $withMeta = true): array
     {
         [$assistantMessage, $messagesRepo] = $this->scenarioStandard();
         $keyValues = $this->keyValues();
@@ -1061,11 +1061,21 @@ final class ChatResearchServiceTest extends TestCase
         // planifiées, mais des sources méta peuvent en absorber une partie en
         // occupant des slots du quota.
         if ($generalSearches <= 0) {
-            $generalSearches = $registry === null ? 2 : 1;
+            $generalSearches = $registry === null || !$withMeta ? 2 : 1;
+        }
+        // Planification : question originale (toujours en 1re) + une variante ;
+        // le LLM choisit lui-même les méta-moteurs et leur requête dédiée — sans
+        // clé "meta" dans sa réponse, aucun moteur n'est interrogé.
+        $plan = ['queries' => ['variante isolants']];
+        if ($withMeta) {
+            $plan['meta'] = [
+                'wiki' => 'isolants biosourcés',
+                'govfr' => 'réglementation combles France',
+                'reddit' => 'retours utilisateurs isolants',
+            ];
         }
         $responses = [
-            // Planification : question originale (toujours en 1re) + une variante.
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["variante isolants"]}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => json_encode($plan)]]]])),
         ];
         $searchResponses = [
             // Recherche générale de la question originale (domaines ni wikipedia
@@ -1165,6 +1175,34 @@ final class ChatResearchServiceTest extends TestCase
         $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
         self::assertCount(2, $searches, 'Moteur en échec : les deux recherches générales planifiées ont lieu.');
     }
+
+    /** Planification sans clé "meta" : aucun méta-moteur n'est lancé, rien n'est automatique. */
+    public function testPlanningWithoutMetaKeyRunsNoMetaEngine(): void
+    {
+        $wiki = $this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 2));
+        $requests = [];
+        $result = $this->runMetaScenario($this->metaRegistry([$wiki]), $requests, withMeta: false);
+
+        // Rien n'est lancé automatiquement : pas de moteur interrogé.
+        self::assertSame(0, $wiki->nbAppels, 'Sans clé "meta" dans la planification, aucun moteur n’est interrogé.');
+        // Les recherches générales ont bien lieu (les 2 requêtes planifiées).
+        $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(2, $searches, 'Les 2 requêtes web planifiées déclenchent 2 recherches générales.');
+        self::assertNotContains('https://wiki1.example/page', array_column($result['sources'], 'url'), 'Aucune source méta dans les résultats.');
+    }
+
+    /** La requête dédiée du LLM est bien celle transmise au moteur sélectionné. */
+    public function testPlanningWithMetaKeySendsDedicatedQueryToTheEngine(): void
+    {
+        $wiki = new FauxMetaMoteur('wiki', $this->sourcesFictives('wiki', 1));
+        $requests = [];
+        // Une seule source méta : les deux requêtes planifiées passent donc en
+        // recherche générale (5 slots du niveau standard non remplis).
+        $this->runMetaScenario($this->metaRegistry([$wiki]), $requests, 2);
+
+        self::assertSame(1, $wiki->nbAppels, 'Le moteur sélectionné dans "meta" est interrogé une fois.');
+        self::assertSame('isolants biosourcés', $wiki->derniereRequete, 'Le moteur reçoit la requête dédiée de la planification.');
+    }
 }
 
 /**
@@ -1173,6 +1211,11 @@ final class ChatResearchServiceTest extends TestCase
  */
 final class FauxMetaMoteur implements ChatMetaEngineInterface
 {
+    public int $nbAppels = 0;
+
+    /** Dernière requête reçue (trim déjà appliqué par le registry). */
+    public string $derniereRequete = '';
+
     /**
      * @param array<int, array{title: string, url: string, content: string}> $sources
      */
@@ -1193,8 +1236,15 @@ final class FauxMetaMoteur implements ChatMetaEngineInterface
         return 'Faux moteur '.$this->identifiant;
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
     {
+        return 'Domaine de test du faux moteur '.$this->identifiant;
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        ++$this->nbAppels;
+        $this->derniereRequete = $query;
         if ($this->exception !== null) {
             throw $this->exception;
         }

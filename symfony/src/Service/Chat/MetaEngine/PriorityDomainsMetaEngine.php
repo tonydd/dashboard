@@ -41,7 +41,12 @@ final readonly class PriorityDomainsMetaEngine implements ChatMetaEngineInterfac
         return 'Domaines prioritaires (site:)';
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
+    {
+        return 'Premier domaine prioritaire configuré dans l\'onglet « Sources » du Minichat (recherche restreinte à ce site).';
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
     {
         $couverts = array_merge(self::DEJA_COUVERTS, GovFrMetaEngine::DOMAINS);
         $domains = array_values(array_filter(
@@ -50,6 +55,6 @@ final readonly class PriorityDomainsMetaEngine implements ChatMetaEngineInterfac
                 && !in_array($engine, $couverts, true),
         ));
 
-        return $this->siteScopedSearch->search($domains, (string) ($queries[0] ?? ''), self::MAX_DOMAINS);
+        return $this->siteScopedSearch->search($domains, trim($query), self::MAX_DOMAINS);
     }
 }

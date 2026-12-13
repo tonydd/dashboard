@@ -44,8 +44,13 @@ final readonly class GovFrMetaEngine implements ChatMetaEngineInterface
         return 'Sites publics français (service-public.fr, Légifrance…)';
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
     {
-        return $this->siteScopedSearch->search(self::DOMAINS, (string) ($queries[0] ?? ''), self::MAX_DOMAINS);
+        return 'Sites publics français officiels — procédures administratives, droit, fiscalité, santé (service-public.fr, Légifrance, impots.gouv.fr, ameli.fr…).';
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        return $this->siteScopedSearch->search(self::DOMAINS, trim($query), self::MAX_DOMAINS);
     }
 }

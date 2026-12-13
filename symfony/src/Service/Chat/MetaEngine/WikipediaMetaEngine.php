@@ -49,9 +49,14 @@ final readonly class WikipediaMetaEngine implements ChatMetaEngineInterface
         return 'Wikipédia (API MediaWiki)';
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
     {
-        $query = trim((string) ($queries[0] ?? ''));
+        return 'Wikipédia francophone — définitions, notions générales, contexte encyclopédique et dates.';
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        $query = trim($query);
         if ($query === '') {
             return [];
         }

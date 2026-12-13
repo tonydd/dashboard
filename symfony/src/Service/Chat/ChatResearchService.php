@@ -115,6 +115,13 @@ final readonly class ChatResearchService
     private const SHOPPING_SEARXNG_CATEGORY = 'shopping';
 
     /**
+     * Méta-moteurs lancés au maximum par tour : au-delà, le quota de sources
+     * du niveau serait entièrement consommé par les sources spécialisées et la
+     * recherche web générale n'aurait plus de place.
+     */
+    private const MAX_META_ENGINES = 3;
+
+    /**
      * max_tokens appliqués par le middleware selon le niveau (profils du
      * research-middleware, éditables dans l'admin) : gardés ici comme fallback
      * pour l'estimation de progression/ETA du flux quand aucun snapshot de
@@ -138,12 +145,19 @@ final readonly class ChatResearchService
 
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
-de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"]}, sans texte autour,
-sans explication.
+de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"], "meta": {"outil": "requête"}},
+sans texte autour, sans explication.
 - "queries" : entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons) pour
   les informations générales de la question.
 - "shopping" : requêtes de recherche de PRODUITS à acheter (prix, comparaison, achat d'un article
   précis) — liste vide [] si la question ne porte pas sur un achat.
+- "meta" : outils de recherche spécialisés que TU choisis de lancer, en plus de la recherche
+  générale, sous la forme {"identifiant d'outil": "requête dédiée"}. Objet vide {} si aucun outil
+  n'est utile. Rien n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé.
+  Chaque outil interroge une source précise et lente : ne le demande que si son domaine sert
+  vraiment la question, avec une requête courte et autonome (pas la question recopiée). Un seul
+  outil par domaine, trois outils au maximum.
+{meta_tools}
 Règles impératives :
 - Rédige chaque requête en {language}.
 - Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
@@ -156,15 +170,21 @@ PROMPT;
      */
     private const DEFAULT_PLAN_PROMPT_FOLLOWUP = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à la dernière question d'une conversation déjà entamée.
-Réponds UNIQUEMENT avec un objet JSON de la forme {"queries": ["requête 1"], "shopping": ["produit 1"]},
+Réponds UNIQUEMENT avec un objet JSON de la forme
+{"queries": ["requête 1"], "shopping": ["produit 1"], "meta": {"outil": "requête"}},
 sans texte autour, sans explication.
 - Si la conversation précédente suffit à répondre (relance, précision, reformulation, opinion,
-  calcul simple, question générale), réponds {"queries": [], "shopping": []} : aucune recherche web ne sera faite.
+  calcul simple, question générale), réponds {"queries": [], "shopping": [], "meta": {}} : aucune recherche web ne sera faite.
 - Si la question exige des informations nouvelles ou vérifiables (actualité, faits, chiffres,
   procédures), produis entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons).
 - Si la question porte sur un produit à acheter (prix, comparaison, achat), ajoute-le dans
   "shopping" (requête produit autonome) ; liste vide sinon.
+- "meta" : outils de recherche spécialisés que TU choisis de lancer, en plus de la recherche
+  générale, sous la forme {"identifiant d'outil": "requête dédiée"} ; objet vide {} si aucun outil
+  n'est utile. Rien n'est lancé automatiquement. Ne le renseigne que si la question exige une
+  information nouvelle que ces sources couvrent mieux que la recherche générale.
 - Dans le doute, produis des requêtes plutôt qu'une liste vide.
+{meta_tools}
 Règles impératives :
 - Rédige chaque requête en {language}.
 - Chaque requête doit être compréhensible seule : reprends le sujet de la conversation.
@@ -259,14 +279,91 @@ PROMPT;
      * Template du prompt de planification, toujours en français. Les requêtes
      * doivent conserver le contexte géographique (ex. « France »). Les relances
      * utilisent la variante « followup » qui autorise une liste vide (aucune
-     * recherche nécessaire).
+     * recherche nécessaire). Le bloc {meta_tools} ne dépend que des moteurs
+     * activés dans l'admin « Chat IA » : il ne change pas d'un tour à l'autre,
+     * donc le préfixe système reste réutilisable par le cache de prompt.
      */
-    private function planSystemPrompt(bool $followup): string
+    private function planSystemPrompt(ChatMessageLevel $level, bool $followup): string
     {
         return strtr(
             $followup ? self::DEFAULT_PLAN_PROMPT_FOLLOWUP : self::DEFAULT_PLAN_PROMPT,
-            ['{language}' => self::LANGUAGE_NAME],
+            [
+                '{language}' => self::LANGUAGE_NAME,
+                '{meta_tools}' => $this->metaToolsPrompt($level),
+            ],
         );
+    }
+
+    /**
+     * Bloc « outils spécialisés » des prompts qui font choisir les méta-moteurs
+     * (planification et évaluation du mode local) : identifiant, libellé et
+     * domaine de chaque moteur autorisé pour le niveau. Publique : le pipeline
+     * du mode local l'insère dans son prompt d'évaluation, pour que les deux
+     * décisions — requêtes et outils — soient prises avec la même liste.
+     */
+    public function metaToolsPrompt(ChatMessageLevel $level): string
+    {
+        $available = $this->metaEngines?->available($level) ?? [];
+        if ($available === []) {
+            return "Aucun outil spécialisé n'est autorisé pour ce mode : renvoie toujours \"meta\": {}.";
+        }
+        $lines = [];
+        foreach ($available as $engine) {
+            $lines[] = sprintf('- "%s" (%s) : %s', $engine['id'], $engine['label'], $engine['description']);
+        }
+
+        return "Outils spécialisés disponibles (facultatifs, identifiants à recopier exactement) :\n"
+            .implode("\n", $lines);
+    }
+
+    /**
+     * Sélection de méta-moteurs proposée par le LLM : objet {identifiant:
+     * requête} — la forme demandée par les prompts — ou liste d'identifiants,
+     * repli toléré d'un petit modèle, la requête retenue étant alors la
+     * première requête web planifiée. Un identifiant inconnu, non autorisé pour
+     * le niveau ou associé à une requête vide est ignoré : c'est le registry
+     * qui décide de ce qui est lançable. Publique : réutilisée par le pipeline
+     * du mode local (évaluation d'un tour).
+     *
+     * @param array<int, string> $queries requêtes web planifiées du tour
+     *
+     * @return array<string, string> identifiant de moteur => requête dédiée
+     */
+    public function metaSelection(mixed $value, ChatMessageLevel $level, array $queries): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+        $allowed = [];
+        foreach ($this->metaEngines?->available($level) ?? [] as $engine) {
+            $allowed[$engine['id']] = true;
+        }
+        if ($allowed === []) {
+            return [];
+        }
+        $fallback = trim((string) ($queries[0] ?? ''));
+        $selection = [];
+        foreach ($value as $key => $item) {
+            if (is_string($key)) {
+                $id = trim($key);
+                $query = is_string($item) ? trim($item) : $fallback;
+            } elseif (is_string($item)) {
+                // Liste d'identifiants : la requête dédiée n'a pas été fournie.
+                $id = trim($item);
+                $query = $fallback;
+            } else {
+                continue;
+            }
+            if (!isset($allowed[$id]) || $query === '' || isset($selection[$id])) {
+                continue;
+            }
+            $selection[$id] = $query;
+            if (count($selection) >= self::MAX_META_ENGINES) {
+                break;
+            }
+        }
+
+        return $selection;
     }
 
     /**
@@ -497,7 +594,7 @@ PROMPT;
         $plan = $this->planQueries($question, $level, $conversation);
         if ($plan['web'] !== [] || $plan['shopping'] !== []) {
             $sources = $this->enrichWithFullText(
-                $this->searchWeb($plan['web'], $level, $plan['shopping']),
+                $this->searchWeb($plan['web'], $level, $plan['shopping'], $plan['meta']),
                 $level,
             );
         } else {
@@ -559,7 +656,7 @@ PROMPT;
             ),
             'progress' => 18,
         ]);
-        $sources = $this->searchWeb($plan['web'], $level, $plan['shopping']);
+        $sources = $this->searchWeb($plan['web'], $level, $plan['shopping'], $plan['meta']);
         // Liens consultés affichés dès qu'ils sont connus, sans attendre la
         // fin de la lecture des pages.
         $emit('links', ['links' => $this->publicSources($sources)]);
@@ -616,14 +713,16 @@ PROMPT;
     }
 
     /**
-     * Planification des requêtes d'une question : requêtes web générales et,
-     * si la question porte sur un achat, requêtes produit « shopping » routées
-     * vers les moteurs e-commerce (métamoteur + catégorie SearXNG « shopping »,
-     * cf. searchWeb()). Vide des deux listes = relance sans recherche (le
-     * modèle a jugé le contexte suffisant). Public : le mode Investigation
-     * planifie son premier tour via ce mécanisme.
+     * Planification des requêtes d'une question : requêtes web générales, si la
+     * question porte sur un achat requêtes produit « shopping » routées vers les
+     * moteurs e-commerce (métamoteur + catégorie SearXNG « shopping », cf.
+     * searchWeb()), et sélection des méta-moteurs à lancer (cf. metaSelection()).
+     * Vide des deux listes de requêtes = relance sans recherche (le modèle a
+     * jugé le contexte suffisant) : la sélection de méta-moteurs est alors
+     * ignorée, aucune source spécialisée n'a de sens sans question.
+     * Public : le mode Investigation planifie son premier tour via ce mécanisme.
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, string>}
      */
     public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
@@ -642,12 +741,12 @@ PROMPT;
      *
      * @param string $recentContext derniers échanges déjà mis en forme ('' si aucun)
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, string>}
      */
     private function planQueriesWithContext(string $question, ChatMessageLevel $level, bool $followup, string $recentContext): array
     {
         if (trim($question) === '') {
-            return ['web' => [], 'shopping' => []];
+            return ['web' => [], 'shopping' => [], 'meta' => []];
         }
         $maxQueries = in_array($level, [ChatMessageLevel::Local, ChatMessageLevel::Deep, ChatMessageLevel::Investigation], true) ? 5 : 3;
         // Relance (réponse assistant antérieure) : le profil avec raisonnement
@@ -656,7 +755,7 @@ PROMPT;
         try {
             $raw = $this->middlewareClient->chat(
                 [
-                    ['role' => 'system', 'content' => $this->planSystemPrompt($followup)],
+                    ['role' => 'system', 'content' => $this->planSystemPrompt($level, $followup)],
                     ['role' => 'user', 'content' => $this->planningUserPromptFromContext($question, $recentContext)],
                 ],
                 300,
@@ -671,16 +770,16 @@ PROMPT;
             }
             // Échec de la planification (ex. profil fast_low pas encore déployé
             // côté middleware) : repli sur la question brute, la recherche a lieu.
-            return ['web' => [$question], 'shopping' => []];
+            return ['web' => [$question], 'shopping' => [], 'meta' => []];
         }
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return ['web' => [$question], 'shopping' => []];
+            return ['web' => [$question], 'shopping' => [], 'meta' => []];
         }
         $web = $data['queries'] ?? [];
         if (!is_array($web)) {
-            return ['web' => [$question], 'shopping' => []];
+            return ['web' => [$question], 'shopping' => [], 'meta' => []];
         }
         $cleanWeb = array_values(array_filter(
             array_map(static fn ($q) => is_string($q) ? trim($q) : '', $web),
@@ -697,7 +796,7 @@ PROMPT;
             : [];
         // Relance : listes vides = décision explicite « répondre sans recherche ».
         if ($cleanWeb === [] && $cleanShopping === [] && $followup) {
-            return ['web' => [], 'shopping' => []];
+            return ['web' => [], 'shopping' => [], 'meta' => []];
         }
         // Première question : la question originale est toujours recherchée en
         // premier (comme dans l'ancien agent) : les variantes du LLM la
@@ -729,6 +828,9 @@ PROMPT;
         return [
             'web' => array_slice($unique, 0, $maxQueries),
             'shopping' => array_slice($uniqueShopping, 0, self::MAX_SHOPPING_QUERIES),
+            // Rien n'est lancé automatiquement : la sélection vient du modèle,
+            // et un identifiant inconnu ou désactivé est écarté.
+            'meta' => $this->metaSelection($data['meta'] ?? null, $level, array_slice($unique, 0, $maxQueries)),
         ];
     }
 
@@ -790,9 +892,13 @@ PROMPT;
      *                                           + catégorie SearXNG « shopping »)
      *                                           si le niveau a la recherche
      *                                           shopping activée
+     * @param array<string, string> $metaSelection méta-moteurs choisis par le LLM
+     *                                             pour ce tour (identifiant =>
+     *                                             requête dédiée) ; vide = aucun
+     *                                             moteur spécialisé interrogé
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
-    public function searchWeb(array $queries, ChatMessageLevel $level, array $shoppingQueries = []): array
+    public function searchWeb(array $queries, ChatMessageLevel $level, array $shoppingQueries = [], array $metaSelection = []): array
     {
         // Recherche : 5 sources max (3 à 5 selon les résultats) ; mode local : borne technique.
         $maxSources = match ($level) {
@@ -849,12 +955,13 @@ PROMPT;
             }
         }
         // Méta-moteurs (domaines prioritaires en « site: », sites publics,
-        // Wikipédia) : HTTP pur, aucun appel LLM. Ils prennent des slots du
-        // quota du niveau — trois moteurs qui répondent en mode Recherche
-        // laissent deux places à la recherche générale — d'où le slot toujours
-        // réservé au passage général ci-dessous.
+        // Wikipédia, Reddit) : HTTP pur, aucun appel LLM. Le LLM les a choisis
+        // dans sa planification — un moteur non sélectionné n'est pas
+        // interrogé. Ils prennent des slots du quota du niveau — trois moteurs
+        // qui répondent en mode Recherche laissent deux places à la recherche
+        // générale — d'où le slot toujours réservé au passage général ci-dessous.
         if ($this->metaEngines !== null) {
-            $collect($this->metaEngines->harvest($queries, $level, $preferred, max(1, $maxSources - 1)));
+            $collect($this->metaEngines->harvest($metaSelection, $level, $preferred, max(1, $maxSources - 1)));
         }
         // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
         foreach ($queries as $query) {
@@ -1389,7 +1496,7 @@ PROMPT;
         $followup = $this->hasAssistantReply($history);
         $plan = $this->planQueriesWithContext($question, $level, $followup, $this->planningContextFromHistory($history));
         $sources = ($plan['web'] !== [] || $plan['shopping'] !== [])
-            ? $this->enrichWithFullText($this->searchWeb($plan['web'], $level, $plan['shopping']), $level)
+            ? $this->enrichWithFullText($this->searchWeb($plan['web'], $level, $plan['shopping'], $plan['meta']), $level)
             : [];
 
         return ['queries' => $plan['web'], 'sources' => $sources];

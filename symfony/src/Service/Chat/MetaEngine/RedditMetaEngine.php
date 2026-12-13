@@ -40,9 +40,14 @@ final readonly class RedditMetaEngine implements ChatMetaEngineInterface
         return 'Reddit (fils et discussions)';
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
     {
-        $query = trim((string) ($queries[0] ?? ''));
+        return "Retours d'expérience d'utilisateurs — avis, problèmes vécus, comparaisons de matériel ou de logiciels (discussions Reddit).";
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        $query = trim($query);
         if ($query === '') {
             return [];
         }

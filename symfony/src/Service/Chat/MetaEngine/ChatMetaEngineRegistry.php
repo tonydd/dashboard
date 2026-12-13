@@ -9,11 +9,12 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 /**
- * Factory des méta-moteurs : exécute les moteurs activés pour le niveau du
- * message, dans l'ordre de la liste injectée, et rend au plus `$slotBudget`
- * sources. Les sources méta occupent des slots du quota du niveau (elles ne
- * s'ajoutent pas aux sources de la recherche générale) et un moteur en échec
- * est simplement omis : la recherche web reste la matière par défaut.
+ * Factory des méta-moteurs : exécute les moteurs explicitement sélectionnés par
+ * la planification LLM (id => requête dédiée), dans l'ordre de la liste
+ * injectée, et rend au plus `$slotBudget` sources. Aucune sélection = aucun
+ * appel réseau. Les sources méta occupent des slots du quota du niveau (elles
+ * ne s'ajoutent pas aux sources de la recherche générale) et un moteur en
+ * échec est simplement omis : la recherche web reste la matière par défaut.
  */
 final readonly class ChatMetaEngineRegistry
 {
@@ -45,15 +46,18 @@ final readonly class ChatMetaEngineRegistry
     }
 
     /**
-     * @param array<int, string> $queries         requêtes web planifiées
-     * @param array<int, string> $priorityEngines moteurs et domaines prioritaires
-     * @param int                $slotBudget      slots du quota laissés aux méta-moteurs
+     * Exécute les méta-moteurs choisis par le LLM de planification : chaque
+     * entrée de `$selection` associe l'identifiant du moteur à sa requête
+     * dédiée. Un moteur absent de la sélection n'est pas appelé.
+     *
+     * @param array<string, string> $selection id de moteur => requête dédiée choisie par le LLM
+     * @param array<int, string>    $priorityEngines moteurs et domaines prioritaires
      *
      * @return array<int, array{title: string, url: string, content: string}>
      */
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines, int $slotBudget): array
+    public function harvest(array $selection, ChatMessageLevel $level, array $priorityEngines, int $slotBudget): array
     {
-        if ($queries === [] || $slotBudget <= 0
+        if ($selection === [] || $slotBudget <= 0
             || (!in_array($level->value, self::WEB_LEVELS, true)
                 && !in_array($level->value, self::LEGACY_WEB_LEVELS, true))) {
             return [];
@@ -62,11 +66,15 @@ final readonly class ChatMetaEngineRegistry
         $settings = $this->settings();
         $rowsByEngine = [];
         foreach ($this->engines as $engine) {
+            $query = trim((string) ($selection[$engine->id()] ?? ''));
+            if ($query === '') {
+                continue;
+            }
             if (($settings[$engine->id()][$level->value] ?? true) !== true) {
                 continue;
             }
             try {
-                $rows = $engine->harvest($queries, $level, $priorityEngines);
+                $rows = $engine->harvest($query, $level, $priorityEngines);
             } catch (\Throwable $e) {
                 $this->logger->warning('Méta-moteur en échec, ignoré pour ce tour.', [
                     'engine' => $engine->id(),
@@ -190,5 +198,29 @@ final readonly class ChatMetaEngineRegistry
         }
 
         return $engines;
+    }
+
+    /**
+     * Catalogue des moteurs activés pour ce niveau, dans l'ordre de la liste
+     * injectée : présenté au LLM dans le prompt de planification.
+     *
+     * @return array<int, array{id: string, label: string, description: string}>
+     */
+    public function available(ChatMessageLevel $level): array
+    {
+        $settings = $this->settings();
+        $available = [];
+        foreach ($this->engines as $engine) {
+            if (($settings[$engine->id()][$level->value] ?? true) !== true) {
+                continue;
+            }
+            $available[] = [
+                'id' => $engine->id(),
+                'label' => $engine->label(),
+                'description' => $engine->description(),
+            ];
+        }
+
+        return $available;
     }
 }

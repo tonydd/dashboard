@@ -22,7 +22,8 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
    libellé explicite en majuscules quand l'information doit faire autorité (« LONGUEUR DE RÉPONSE
    IMPÉRATIVE : … », « CONTEXTE MÉMOIRE (rappels fiables …) : … »).
 3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : liste d'outils
-   (`{tools}`), sources prioritaires (`{preferred_sources}`), langue. Un changement de
+   (`{tools}`), sources prioritaires (`{preferred_sources}`), méta-moteurs de recherche
+   autorisés (`{meta_tools}`, prompts de planification et d'évaluation), langue. Un changement de
    configuration admin invalide le cache **une fois** : acceptable.
    Le profil utilisateur est dans le `system` de **tous** les modes, derrière la constante du mode
    (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`). C'est un cas d'application de

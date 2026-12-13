@@ -17,6 +17,9 @@ final class MoteurFactice implements ChatMetaEngineInterface
 {
     public int $nbAppels = 0;
 
+    /** Dernière requête reçue (trim déjà appliqué par le registry). */
+    public string $derniereRequete = '';
+
     /**
      * @param array<int, array{title: string, url: string, content: string}> $sources
      */
@@ -37,9 +40,15 @@ final class MoteurFactice implements ChatMetaEngineInterface
         return 'Moteur de test '.$this->identifiant;
     }
 
-    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    public function description(): string
+    {
+        return 'Description de test du moteur '.$this->identifiant;
+    }
+
+    public function harvest(string $query, ChatMessageLevel $level, array $priorityEngines): array
     {
         ++$this->nbAppels;
+        $this->derniereRequete = $query;
         if ($this->exception !== null) {
             throw $this->exception;
         }
@@ -82,7 +91,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurC = new MoteurFactice('c', self::sources('c', 2));
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB, $moteurC], $this->keyValues());
 
-        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 4);
+        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?', 'c' => 'question ?'], ChatMessageLevel::Standard, [], 4);
 
         // 3 moteurs × 2 sources = 6 : le budget de 4 slots tranche, en
         // répartition équitable (un tour par moteur, dans l'ordre de la liste).
@@ -108,7 +117,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurB = new MoteurFactice('b', [$commun, ['title' => 'Unique B', 'url' => 'https://b.example/page', 'content' => 'extrait']]);
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
 
-        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 10);
+        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?'], ChatMessageLevel::Standard, [], 10);
 
         self::assertCount(3, $sources, 'L’URL dupliquée entre les deux moteurs n’apparaît qu’une fois.');
         self::assertSame(
@@ -123,7 +132,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurOk = new MoteurFactice('ok', self::sources('ok', 2));
         $registry = new ChatMetaEngineRegistry([$moteurKo, $moteurOk], $this->keyValues());
 
-        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 5);
+        $sources = $registry->harvest(['ko' => 'question ?', 'ok' => 'question ?'], ChatMessageLevel::Deep, [], 5);
 
         self::assertSame(1, $moteurKo->nbAppels, 'Le moteur en échec a bien été interroge.');
         self::assertSame(1, $moteurOk->nbAppels, 'Le moteur suivant est quand même interrogé.');
@@ -131,14 +140,14 @@ final class ChatMetaEngineRegistryTest extends TestCase
         self::assertSame(['https://ok.example/source-1', 'https://ok.example/source-2'], array_column($sources, 'url'));
     }
 
-    public function testNiveauAssistantEtRequetesVidesNAppellentAucunMoteur(): void
+    public function testSelectionVideNiveauAssistantEtBudgetNulNAppellentAucunMoteur(): void
     {
         $moteur = new MoteurFactice('actif', self::sources('x', 3));
         $registry = new ChatMetaEngineRegistry([$moteur], $this->keyValues());
 
-        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Assistant, [], 4), 'Assistant : aucun appel de méta-moteur.');
-        self::assertSame([], $registry->harvest([], ChatMessageLevel::Standard, [], 4), 'Aucune requête planifiée : aucun appel.');
-        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 0), 'Budget de slots nul : aucun appel.');
+        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Assistant, [], 4), 'Assistant : aucun appel de méta-moteur.');
+        self::assertSame([], $registry->harvest([], ChatMessageLevel::Standard, [], 4), 'Sélection vide : aucun appel.');
+        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Standard, [], 0), 'Budget de slots nul : aucun appel.');
         self::assertSame(0, $moteur->nbAppels);
     }
 
@@ -223,9 +232,9 @@ final class ChatMetaEngineRegistryTest extends TestCase
 
         $registry->saveSettings(['wikipedia' => ['local' => false, 'assistant' => false]]);
 
-        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Local, [], 4), 'Moteur désactivé sur local : 0 source.');
+        self::assertSame([], $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Local, [], 4), 'Moteur désactivé sur local : 0 source.');
         self::assertSame(0, $moteur->nbAppels, 'Le moteur désactivé n’est même pas interrogé.');
-        self::assertCount(2, $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur un niveau historique rejoué.');
+        self::assertCount(2, $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur un niveau historique rejoué.');
     }
 
     public function testEnginesRenvoieIdentifiantsEtLibellesDansLOrdre(): void
@@ -239,5 +248,67 @@ final class ChatMetaEngineRegistryTest extends TestCase
             ['id' => 'wikipedia', 'label' => 'Moteur de test wikipedia'],
             ['id' => 'service-public', 'label' => 'Moteur de test service-public'],
         ], $registry->engines());
+    }
+
+    /** available() : catalogue id/label/description dans l'ordre, moteur désactivé pour le niveau exclu. */
+    public function testAvailableRenvoieLesMoteursActifsDansLOrdreAvecLeurDescription(): void
+    {
+        $registry = new ChatMetaEngineRegistry(
+            [new MoteurFactice('wikipedia'), new MoteurFactice('service-public'), new MoteurFactice('reddit')],
+            $this->keyValues(['ChatMetaEngines' => ['reddit' => ['standard' => false]]]),
+        );
+
+        $available = $registry->available(ChatMessageLevel::Standard);
+
+        self::assertSame(['wikipedia', 'service-public'], array_column($available, 'id'), 'Le moteur désactivé pour le niveau est exclu, l’ordre de la liste est conservé.');
+        self::assertSame('Moteur de test wikipedia', $available[0]['label']);
+        self::assertSame('Description de test du moteur wikipedia', $available[0]['description']);
+        self::assertSame(
+            ['id', 'label', 'description'],
+            array_keys($available[0]),
+            'Chaque entrée expose id, label et description.',
+        );
+
+        // Niveau assistant : aucun moteur actif par défaut (boucle d'outils).
+        self::assertSame([], $registry->available(ChatMessageLevel::Assistant), 'Assistant : aucun méta-moteur autorisé.');
+    }
+
+    /** Un identifiant absent de la sélection n'est pas interrogé : rien n'est lancé automatiquement. */
+    public function testUnMoteurAbsentDeLaSelectionNestPasInterroge(): void
+    {
+        $moteurA = new MoteurFactice('a', self::sources('a', 2));
+        $moteurB = new MoteurFactice('b', self::sources('b', 2));
+        $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
+
+        $sources = $registry->harvest(['a' => 'question ?'], ChatMessageLevel::Standard, [], 10);
+
+        self::assertSame(1, $moteurA->nbAppels, 'Le moteur sélectionné est interrogé.');
+        self::assertSame(0, $moteurB->nbAppels, 'Le moteur absent de la sélection n’est pas interrogé.');
+        self::assertSame(['https://a.example/source-1', 'https://a.example/source-2'], array_column($sources, 'url'));
+    }
+
+    /** Un identifiant inconnu de la sélection est simplement ignoré. */
+    public function testUnIdentifiantInconnuDeLaSelectionEstIgnore(): void
+    {
+        $moteurA = new MoteurFactice('a', self::sources('a', 2));
+        $registry = new ChatMetaEngineRegistry([$moteurA], $this->keyValues());
+
+        $sources = $registry->harvest(['inconnu' => 'question ?', 'a' => 'question ?'], ChatMessageLevel::Standard, [], 10);
+
+        self::assertSame(1, $moteurA->nbAppels, 'Le moteur connu est quand même lancé.');
+        self::assertSame(['https://a.example/source-1', 'https://a.example/source-2'], array_column($sources, 'url'), 'Aucune source pour l’identifiant inconnu.');
+    }
+
+    /** La requête dédiée de la sélection (trimmée) est celle transmise au moteur. */
+    public function testLaRequeteDedieeDeLaSelectionEstTransmiseAuMoteur(): void
+    {
+        $moteurA = new MoteurFactice('a', self::sources('a', 1));
+        $moteurB = new MoteurFactice('b', self::sources('b', 1));
+        $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
+
+        $registry->harvest(['a' => '  isolants biosourcés France  ', 'b' => '   '], ChatMessageLevel::Standard, [], 10);
+
+        self::assertSame('isolants biosourcés France', $moteurA->derniereRequete, 'La requête dédiée du moteur est transmise, trimmée.');
+        self::assertSame(0, $moteurB->nbAppels, 'Une requête vide (trim) dans la sélection : le moteur n’est pas interrogé.');
     }
 }

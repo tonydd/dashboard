@@ -31,7 +31,7 @@ final class RedditMetaEngineTest extends TestCase
 
     private function harvest(RedditMetaEngine $engine, string $query = 'home assistant docker'): array
     {
-        return $engine->harvest([$query], ChatMessageLevel::Standard, ['wikipedia.org', 'reddit.com']);
+        return $engine->harvest($query, ChatMessageLevel::Standard, ['wikipedia.org', 'reddit.com']);
     }
 
     public function testDeuxFilsMaximumAvecContexteEtTexteDuPost(): void

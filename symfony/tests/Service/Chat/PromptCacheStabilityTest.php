@@ -37,10 +37,11 @@ final class PromptCacheStabilityTest extends TestCase
         // les sources prioritaires ne changent qu'avec la configuration admin.
         // Mode local (fusion Recherche/Réflexion/Investigation) : le numéro de
         // tour et la longueur de réponse restent dans le message user.
-        'ChatLocalPipelineService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{max_next_queries}'],
+        'ChatLocalPipelineService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{max_next_queries}', '{meta_tools}'],
         // Mode Recherche/Réflexion : {length_rule} a rejoint le message user,
-        // comme dans le mode local et Assistant.
-        'ChatResearchService.php' => ['{language}', '{french_context}', '{preferred_sources}'],
+        // comme dans le mode local et Assistant. {meta_tools} ne dépend que des
+        // moteurs activés (admin) : constant d'un tour à l'autre.
+        'ChatResearchService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{meta_tools}'],
         // Liste d'outils figée par la configuration admin.
         'ChatToolLoopService.php' => ['{tools}'],
     ];

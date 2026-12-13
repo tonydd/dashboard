@@ -20,6 +20,7 @@ use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
+use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -78,10 +79,10 @@ final class ChatLocalPipelineServiceTest extends TestCase
     }
 
     /** Pipeline du mode local branché sur un middleware mocké (réponses ordonnées). */
-    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues): ChatLocalPipelineService
+    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues, ?ChatMetaEngineRegistry $metaEngines = null): ChatLocalPipelineService
     {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
-        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
+        $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues), $metaEngines);
 
         return new ChatLocalPipelineService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
     }
@@ -620,5 +621,78 @@ final class ChatLocalPipelineServiceTest extends TestCase
         } catch (ChatMiddlewareException $e) {
             self::assertSame(ChatMiddlewareException::REASON_BUSY, $e->reason);
         }
+    }
+
+    /**
+     * Compatibilité : une évaluation sans clé "meta" n'appelle aucun moteur
+     * (parsing tolérant, rien n'est lancé automatiquement).
+     */
+    public function testAssessmentWithoutMetaKeyRunsNoMetaEngine(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+        $wiki = new FauxMetaMoteur('wiki', [['title' => 'Méta wiki', 'url' => 'https://wiki.example/page', 'content' => 'extrait']]);
+        $registry = new ChatMetaEngineRegistry([$wiki], $keyValues);
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["question de recherche"]}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([]),
+            // Évaluation sans clé "meta" : décision answer, aucun outil.
+            $this->chatResponse('{"decision": "answer", "reason": "suffisant"}'),
+            $this->streamResponse(['Réponse finale.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues, $registry);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertSame(0, $wiki->nbAppels, 'Sans "meta" dans l’évaluation, aucun moteur n’est interrogé.');
+        self::assertNotContains('https://wiki.example/page', array_column($result['sources'], 'url'));
+    }
+
+    /**
+     * Évaluation « research_more » avec une clé "meta" : le moteur reçoit sa
+     * requête dédiée au tour suivant et ses sources entrent dans les résultats.
+     */
+    public function testResearchMoreWithMetaSelectionSendsDedicatedQueryToEngine(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+        $wiki = new FauxMetaMoteur('wiki', [['title' => 'Méta wiki', 'url' => 'https://wiki.example/page', 'content' => 'extrait spécialisé']]);
+        $registry = new ChatMetaEngineRegistry([$wiki], $keyValues);
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["question de recherche"]}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([]),
+            // Évaluation du tour 1 : un tour de plus, avec un outil choisi.
+            $this->chatResponse('{"decision": "research_more", "reason": "manque", "next_queries": ["approfondissement"], "meta": {"wiki": "requête dédiée wiki"}}'),
+            // Tour 2 : recherche générale + moteur sélectionné.
+            $this->searchResponse([
+                ['title' => 'Guide B', 'url' => 'https://b.example/guide', 'content' => 'Extrait B', 'engine' => 'duckduckgo'],
+            ]),
+            $this->extractResponse([]),
+            $this->chatResponse('{"decision": "answer", "reason": "suffisant"}'),
+            $this->streamResponse(['Réponse finale.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues, $registry);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertSame(1, $wiki->nbAppels, 'Le moteur sélectionné est interrogé une fois (tour 2).');
+        self::assertSame('requête dédiée wiki', $wiki->derniereRequete, 'Le moteur reçoit la requête dédiée de l’évaluation.');
+        self::assertContains('https://wiki.example/page', array_column($result['sources'], 'url'), 'La source méta du tour 2 figure dans les sources cumulées.');
     }
 }

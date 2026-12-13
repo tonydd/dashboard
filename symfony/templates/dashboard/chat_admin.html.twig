@@ -597,15 +597,19 @@
             <h3>Méta-moteurs de recherche par mode</h3>
             <p class="chat-admin-help">
               Sources spécialisées interrogées en HTTP pur, sans appel LLM (donc sans jeton) : les domaines prioritaires
-              de l’onglet « Sources » sont forcés par une requête restreinte au domaine, plus les sites publics français
-              et Wikipédia. Chaque moteur <strong>prend des places du quota de sources du mode</strong> : trois moteurs
-              qui répondent en mode Local laissent deux places à la recherche générale.
+              de l’onglet « Sources » sont forcés par une requête restreinte au domaine, plus les sites publics français,
+              Wikipédia et Reddit. Rien n’est lancé automatiquement : ces moteurs sont présentés au modèle comme des
+              <strong>outils facultatifs</strong> dans sa planification (et dans l’évaluation de chaque tour) — il ne
+              les lance, avec une requête dédiée, que s’il juge la source utile à la question. Cette page autorise ou
+              non chaque moteur par mode ; un moteur désactivé n’est même pas proposé au modèle. Chaque moteur lancé
+              <strong>prend des places du quota de sources du mode</strong> : trois moteurs qui répondent en mode Local
+              laissent une place à la recherche générale.
             </p>
             {# Marqueur : sans case cochée, le navigateur n'envoie rien — le formulaire
                doit pouvoir tout désactiver sans être confondu avec un envoi partiel. #}
             <input type="hidden" name="meta_engines_present" value="1">
             <table class="chat-admin-table">
-              <caption>Un moteur coché est interrogé pour ce mode. Décocher libère sa place au profit de la recherche générale.</caption>
+              <caption>Un moteur coché peut être choisi par le modèle pour ce mode. Décoché, il ne lui est pas proposé et sa place revient à la recherche générale.</caption>
               <thead>
                 <tr>
                   <th scope="col">Moteur</th>

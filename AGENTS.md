@@ -40,7 +40,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - Collecteurs (solaire/HA) → `docs/SOLAR_LOCAL_COLLECTOR.md`, `docs/HA_LOCAL_COLLECTOR.md` + `ha-collector/`.
 - Distillation LFM3 → `docs/DISTILLATION.md`. Tests → `docs/TESTING.md`. Setup local → `docs/LOCAL_SETUP.md`.
 - Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` + `symfony/tests/Service/Chat/PromptCacheStabilityTest.php`.
-- Méta-moteurs de recherche du chat (domaines prioritaires, sites publics, Wikipédia) → `docs/META_ENGINES.md` + `symfony/src/Service/Chat/MetaEngine/`.
+- Méta-moteurs de recherche du chat (domaines prioritaires, sites publics, Wikipédia, Reddit ; choix par le LLM) → `docs/META_ENGINES.md` + `symfony/src/Service/Chat/MetaEngine/`.
 - Environnements/serveurs/vue d'ensemble → `~/Workspace/architecture/` (lire `registry/INDEX.md` d'abord).
 
 ## Règles critiques
