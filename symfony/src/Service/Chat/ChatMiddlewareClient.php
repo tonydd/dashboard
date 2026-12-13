@@ -405,14 +405,14 @@ final readonly class ChatMiddlewareClient
     }
 
     /**
-     * Recherche Reddit via la route /reddit du middleware (OAuth
-     * client_credentials côté home-server, lecture publique). C'est la seule voie :
-     * l'API Reddit exige OAuth et bloque les IP de datacenter, et le `.json`
-     * non authentifié répond 403 même depuis une IP résidentielle (mesuré).
+     * Recherche Reddit via la route /reddit du middleware. Reddit a fermé la
+     * création d'applications OAuth en self-service et bloque le `.json` non
+     * authentifié (403 même depuis une IP résidentielle, mesuré) ; le middleware
+     * combine donc SearXNG (`site:reddit.com`) et l'archive publique Arctic Shift.
      *
      * @return array<int, array{id?: mixed, title: string, url: string, subreddit?: mixed, score?: mixed, comments?: mixed, content: string}>
      *
-     * @throws ChatMiddlewareException 503 = non configuré côté middleware, sinon erreur HTTP ou réponse invalide
+     * @throws ChatMiddlewareException 502 = SearXNG ou l'archive indisponible, sinon erreur HTTP ou réponse invalide
      */
     public function reddit(string $query, int $maxResults = 5): array
     {
@@ -424,9 +424,6 @@ final readonly class ChatMiddlewareClient
                 'timeout' => 25,
             ]);
             $status = $response->getStatusCode();
-            if ($status === 503) {
-                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'La recherche Reddit n’est pas configurée sur le middleware (REDDIT_CLIENT_ID/SECRET).');
-            }
             if ($status >= 400) {
                 throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'La recherche Reddit a échoué (HTTP '.$status.').');
             }

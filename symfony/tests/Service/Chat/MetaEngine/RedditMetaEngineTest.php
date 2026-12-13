@@ -93,13 +93,13 @@ final class RedditMetaEngineTest extends TestCase
         self::assertSame('Avec titre', $sources[0]['title']);
     }
 
-    public function testMiddlewareNonConfigureRenvoieAucuneSource(): void
+    public function testMiddlewareEnErreurRenvoieAucuneSource(): void
     {
-        $payload = ['detail' => 'Reddit OAuth non configuré : renseigner REDDIT_CLIENT_ID et REDDIT_CLIENT_SECRET.'];
+        $payload = ['detail' => 'Recherche Reddit indisponible : SearXNG a répondu HTTP 502.'];
 
-        $sources = $this->harvest($this->engine([new MockResponse(json_encode($payload), ['http_code' => 503])]));
+        $sources = $this->harvest($this->engine([new MockResponse(json_encode($payload), ['http_code' => 502])]));
 
-        self::assertSame([], $sources, 'Non configuré : le moteur est ignoré, la recherche web continue.');
+        self::assertSame([], $sources, 'Middleware en erreur : le moteur est ignoré, la recherche web continue.');
     }
 
     public function testUnChampResultsAbsentNeCasseRien(): void

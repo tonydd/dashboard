@@ -23,7 +23,7 @@ Les méta-moteurs rendent la priorité **effective** en interrogeant le domaine 
 |---|---|---|
 | `priority` | une requête restreinte **au premier domaine prioritaire** de l'onglet « Sources » qui ne soit pas déjà couvert par un moteur dédié (ni `wikipedia.org`, ni un domaine `govfr`) | aucune : reprend `chat_priority_engines` |
 | `govfr` | sites publics français : `service-public.fr` en premier (puis `legifrance.gouv.fr`, `urssaf.fr`, `impots.gouv.fr`, `ameli.fr`, `data.gouv.fr` — un seul par tour) | code (`GovFrMetaEngine::DOMAINS`) |
-| `reddit` | API Reddit via la route `/reddit` du research-middleware (OAuth `client_credentials` côté home-server) : titre, sous-reddit, score, activité et **texte du post** | variables `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET`/`REDDIT_USER_AGENT` dans `/etc/local-research-middleware.env` (home-server) — moteur simplement ignoré en 503 tant qu'elles manquent |
+| `reddit` | route `/reddit` du research-middleware : SearXNG sert d'index (`site:reddit.com`), l'archive publique **Arctic Shift** fournit titre, sous-reddit, score, activité et **texte du post** | aucune (route surchargeable par `ARCTIC_SHIFT_URL` dans `/etc/local-research-middleware.env`) |
 | `wikipedia` | API MediaWiki `fr.wikipedia.org` (`action=query&list=search`), 3 résultats | code |
 
 **Un seul domaine par moteur et par tour.** Mesuré le 2026-12-13 : avec trois domaines
@@ -94,13 +94,20 @@ Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans
   `curl /config?format=json`, et SearXNG ne relit ses moteurs qu'au redémarrage.
 - Les moteurs ne sont pas utilisés en mode Assistant (`ChatToolLoopService`) ni en mode
   pro (Mistral, qui a sa propre recherche).
-- Reddit passe par une route dédiée du middleware (`GET /reddit`, OAuth
-  `client_credentials` = lecture publique, aucun mot de passe de compte stocké). C'est la
-  seule voie : l'API Reddit exige OAuth, le `.json` non authentifié répond **403** même
-  depuis l'IP résidentielle du home-server, et la page HTML ne donne **aucun** texte
-  exploitable à trafilatura (mesuré le 2026-12-13). Sans identifiants, la route répond 503
-  et le moteur `reddit` est ignoré — la recherche web continue, Reddit remontant alors
-  seulement comme titre + URL + extrait du moteur via le domaine prioritaire.
+- Reddit passe par une route dédiée du middleware (`GET /reddit`) qui ne demande
+  **aucune authentification Reddit** : SearXNG y cherche `site:reddit.com <q>` (il ne sert
+  que d'index, seuls les chemins `/r/<sub>/comments/<id>` sont retenus), puis Arctic Shift
+  (`/api/posts/ids`) fournit le selftext, le score et le nombre de commentaires. Un fil
+  absent de l'archive garde l'extrait du moteur (`origin: searxng`), donc un `200` même en
+  archive partielle ; `502` seulement si SearXNG répond en erreur.
+  Pourquoi pas l'API Reddit : `.json` non authentifié = **403** même depuis l'IP
+  résidentielle du home-server, page HTML = **0** caractère exploitable pour trafilatura
+  (mesuré le 2026-12-13), et Reddit a fermé la création d'applications OAuth en
+  self-service (« Max clients have been reached », décembre 2026) — il n'existe plus de
+  chemin d'identifiants à obtenir.
+- **Mesuré le 2026-12-14** sur home-server : `/reddit?q=home assistant thermostat` →
+  `200`, 3 fils enrichis en 0,07 s (cache Arctic) à 1,5 s (archive froide) après ~1 s de
+  recherche SearXNG, score et selftext présents.
 - **Vérifié le 2026-12-13** : le conteneur de prod `dashboard-prod-php-1` (public-server)
   atteint bien `fr.wikipedia.org` (API MediaWiki) et `www.service-public.fr` en HTTPS — le
   moteur `wikipedia`, qui appelle l'API en direct sans passer par le middleware, est donc

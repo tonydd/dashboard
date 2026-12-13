@@ -437,3 +437,78 @@ autorisation `server-change` + OAuth), et le paragraphe « sources » de
 **Confiance finale : 95/100 (High).** Déductions : 2 points pour l'absence de mesure
 réelle de la qualité des résultats `site:` en conversation (à faire après déploiement sur
 le jeu de 5 questions), 3 points pour la phase 3 non réalisée.
+
+---
+
+## Diagnostic 2026-12-13 — pénurie de moteurs généraux dans SearXNG (proposition non appliquée)
+
+**État mesuré** (`GET /config?format=json`, lecture seule, home-server) :
+
+- moteurs `general`/`web` réellement actifs : **`duckduckgo`** (actuellement en
+  `CAPTCHA`) et **`google cse`** (`Suspended: too many requests`) — les autres entrées
+  `general` de la liste sont des utilitaires (currency, lingva, dictzone, mymemory) ou du
+  média (bing/brave images et vidéos) ;
+- `brave` et `mwmbl` sont **présents mais désactivés** ; `startpage`, `mojeek`,
+  `marginalia`, `presearch`, `searx`, `stract` sont **absents** de cette version, et
+  `wikipedia`/`reddit` n'existent pas comme moteurs de liste (d'où les méta-moteurs).
+
+**Toute recherche web du Minichat est donc à la merci de deux scrapers fragiles** : quand
+ils tombent, `searchWeb()` renvoie zéro source, méta-moteurs compris (mesuré : questions
+« qui a écrit Les Misérables » et « Home Assistant Docker » → 0 résultat).
+
+**Modification proposée** (home-server, skill `server-change`, non appliquée) —
+`/opt/local-research-agent/searxng/config/settings.yml`, ajout de deux moteurs
+indépendants de DDG/CSE dans la liste `engines:` existante :
+
+```yaml
+  - name: brave
+    disabled: false
+  - name: mwmbl
+    disabled: false
+  - name: yahoo
+    disabled: false
+```
+
+Garde-fous : `cp settings.yml settings.yml.bak-20261213` **avant** modification (rollback =
+restauration + `docker restart local-research-searxng`) ; `limiter: false` inchangé ;
+vérification par `curl '/search?q=test&format=json'` (résultats > 0, `unresponsive_engines`
+vide) puis re-mesure des 5 questions. Option supérieure si l'opérateur accepte une clé :
+moteur **Brave Search API** (officiel, quota gratuit) au lieu du scraping.
+
+## Revision — 2026-12-14 (Reddit : impasse OAuth, route reconstruite sans identifiants)
+
+**Nouvelle évidence** : la création de l'application OAuth Reddit échoue avec « Max clients
+have been reached » sur `reddit.com/prefs/apps`. Reddit a fermé l'accès API en self-service
+(Responsible Builder Policy + Data Access Request sur validation, non garantie). Ce n'est pas
+un blocage navigateur : Playwright n'y changerait rien, il n'y a pas d'identifiants à obtenir.
+
+**Décision** : la route `GET /reddit` du research-middleware n'utilise plus d'OAuth. Elle
+combine deux sources ouvertes — SearXNG comme index (`site:reddit.com`, seuls les chemins
+`/r/<sub>/comments/<id>` sont retenus) et l'archive publique Arctic Shift
+(`/api/posts/ids`, `ARCTIC_SHIFT_URL` surchargeable) pour le selftext, le score et le nombre
+de commentaires. Un fil absent de l'archive garde l'extrait du moteur (`origin=searxng`) ;
+`502` seulement si SearXNG échoue. `REDDIT_CLIENT_ID`/`_SECRET`/`_USER_AGENT`, le cache de
+jeton et le cas 401 disparaissent. Côté dashboard, `RedditMetaEngine` garde son contrat
+(titre, sous-reddit, score, activité, texte) : seuls le libellé et les docblocks changent, et
+la branche 503 de `ChatMiddlewareClient::reddit()` est supprimée (plus de configuration
+possible ni nécessaire).
+
+**Chemins écartés par la mesure (home-server, 2026-12-14)** : `.json` non authentifié = 403
+(même IP résidentielle) ; page HTML = 0 caractère pour trafilatura ; `/search.rss` = 404 puis
+429 ; `api.pullpush.io` = injoignable ; `subreddit=all&query=` sur Arctic Shift = timeout ;
+instances redlib publiques = 429/410/502 sauf `safereddit.com` (200 mais HTML à parser, donc
+dépendance fragile).
+
+**Vérifié** : 26 tests middleware verts (4 cas Reddit réécrits), service `active`, `/health`
+200, `/reddit?q=home assistant thermostat` = 200 avec 3 fils enrichis (`score 21/26/3`,
+`comments 92/54/26`, selftext ≤ 800 car.), archive froide 1,5 s / chaude 0,07 s, et le même
+appel depuis `dashboard-prod-php-1` = HTTP 200 (tunnel + Bearer OK) ; dashboard : 18 tests
+`tests/Service/Chat/MetaEngine`, 200 tests `tests/Service/Chat`, `lint:container` OK ;
+`registry/validate.sh` = PASS.
+
+**Confiance** : 88/100 (Good). Compréhension du code 36/40 ; vérification externe 26/30
+(politique Reddit confirmée par plusieurs sources, aucune doc officielle stable sur les
+quotas Arctic Shift, qui sont dynamiques) ; cohérence design/validation 18/20 ; incertitude
+résiduelle 8/10 — reste non vérifié un tour de chat complet avec sources Reddit, puisque le
+moteur n'est pas encore dans l'image de prod (commit dashboard local, non poussé) ; l'archive
+tierce peut limiter ou disparaître, auquel cas le repli est l'extrait SearXNG.

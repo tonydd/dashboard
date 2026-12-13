@@ -9,13 +9,14 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 /**
- * Reddit via la route `/reddit` du research-middleware (OAuth
- * « client_credentials » côté home-server, lecture publique).
+ * Reddit via la route `/reddit` du research-middleware.
  *
- * Pourquoi passer par le middleware : l'API Reddit exige OAuth et bloque les IP
- * de datacenter, et le `.json` non authentifié renvoie 403 même depuis une IP
- * résidentielle (mesuré le 2026-12-13). Le contenu du post (selftext) arrive donc
- * d'un appel authentifié parti du home-server, au lieu d'un extrait de moteur.
+ * Pourquoi passer par le middleware : Reddit a fermé la création d'applications
+ * OAuth en self-service et bloque le `.json` non authentifié (403 même depuis une
+ * IP résidentielle, mesuré le 2026-12-13). Le middleware combine donc deux
+ * sources ouvertes — SearXNG comme index (`site:reddit.com`) et l'archive
+ * publique Arctic Shift pour le texte des posts — et renvoie déjà le selftext,
+ * le score et le nombre de commentaires.
  */
 final readonly class RedditMetaEngine implements ChatMetaEngineInterface
 {
@@ -36,7 +37,7 @@ final readonly class RedditMetaEngine implements ChatMetaEngineInterface
 
     public function label(): string
     {
-        return 'Reddit (API OAuth, contenu des posts)';
+        return 'Reddit (fils et discussions)';
     }
 
     public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
