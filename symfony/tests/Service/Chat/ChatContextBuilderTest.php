@@ -148,7 +148,7 @@ final class ChatContextBuilderTest extends TestCase
         self::assertStringNotContainsString('Profil utilisateur', $prompt[0]['content'], 'Pas de section profil sans profil extrait.');
     }
 
-    public function testBuildSynthesisInjectsProfileSectionWithUser(): void
+    public function testBuildSynthesisInjectsProfileSectionInTheSystemPrompt(): void
     {
         $user = new DashboardUser('synth-profile-user');
         $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
@@ -163,13 +163,17 @@ final class ChatContextBuilderTest extends TestCase
 
         $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20);
 
-        // Le profil est reconsolidé après chaque réponse assistant : dans le
-        // system il invaliderait le cache KV à chaque tour.
-        self::assertSame('System prompt', $prompt[0]['content'], 'System prompt transmis tel quel, sans section profil.');
+        // Le profil est durable (consolidation nocturne) : il appartient au
+        // préfixe [system] réutilisé par le cache KV, derrière la constante du
+        // mode qui reste le préfixe commun à tous les utilisateurs.
+        $system = $prompt[0]['content'];
+        self::assertStringStartsWith('System prompt', $system, 'La constante du mode reste en tête du system.');
+        self::assertStringContainsString('Profil utilisateur :', $system);
+        self::assertStringContainsString('Préfère le français.', $system);
+
         $last = $prompt[array_key_last($prompt)];
         self::assertSame('user', $last['role']);
-        self::assertStringContainsString('Profil utilisateur :', $last['content']);
-        self::assertStringContainsString('Préfère le français.', $last['content']);
+        self::assertSame('Question', $last['content'], 'Le message user ne porte plus le profil.');
     }
 
     public function testBuildWithoutUserSkipsMemory(): void
@@ -383,7 +387,7 @@ final class ChatContextBuilderTest extends TestCase
         self::assertStringContainsString(self::MEMORY_HEADER, $prompt[array_key_last($prompt)]['content']);
     }
 
-    public function testBuildSynthesisKeepsSystemByteIdenticalWhenMemoryChanges(): void
+    public function testBuildSynthesisCachesTheProfileAndKeepsMemoryOutOfTheSystem(): void
     {
         $user = new DashboardUser('kv-user');
         $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
@@ -401,20 +405,22 @@ final class ChatContextBuilderTest extends TestCase
         $builder = new ChatContextBuilder($repository, $this->memoryService($this->memoryRepository($conversation, 'Le portail grince.'), $profiles));
         $second = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question 2', 20);
 
-        // Deux requêtes du même mode, même profil : le préfixe [system] reste
-        // réutilisable par le cache de prompt llama.cpp malgré la mémoire.
+        // Même profil, mémoire différente : le préfixe [system + profil] reste
+        // réutilisable par le cache de prompt llama.cpp.
         self::assertSame($first[0]['content'], $second[0]['content'], 'System identique octet pour octet malgré un changement de mémoire.');
-        self::assertNotSame($first[1]['content'], $second[1]['content'], 'Seul le message user courant varie.');
+        self::assertStringContainsString('Habite à Lyon.', $first[0]['content'], 'Le profil est dans le system, donc dans le préfixe mis en cache.');
+        self::assertNotSame($first[1]['content'], $second[1]['content'], 'Seul le message user courant (question + mémoire) varie.');
 
-        // Même garantie quand le profil est reconsolidé entre deux tours
-        // (ChatMemoryService::summarize() après chaque réponse assistant).
+        // Le profil réécrit la nuit change le system : une invalidation par
+        // nuit et par utilisateur, plus une par tour comme avant.
         $rewrittenProfiles = $this->createMock(ChatUserProfileRepository::class);
         $rewrittenProfiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon, préfère les réponses courtes.'));
         $third = (new ChatContextBuilder($repository, $this->memoryService($this->memoryRepository($conversation, 'La chaudière chauffe bien.'), $rewrittenProfiles)))
             ->buildSynthesis('System prompt', $conversation, $user, 'Question 3', 20);
 
-        self::assertSame($first[0]['content'], $third[0]['content'], 'System identique octet pour octet malgré un changement de profil.');
-        self::assertStringContainsString('préfère les réponses courtes', $third[array_key_last($third)]['content'], 'Profil courant transmis en fin de message user.');
+        self::assertNotSame($first[0]['content'], $third[0]['content'], 'Le profil fait partie du préfixe : sa réécriture nocturne l\'invalide une fois.');
+        self::assertStringContainsString('préfère les réponses courtes', $third[0]['content'], 'Profil courant dans le system.');
+        self::assertStringNotContainsString('Profil utilisateur', $third[array_key_last($third)]['content'], 'La mémoire reste seule en fin de message user.');
     }
 
     private function memoryRepository(ChatConversation $conversation, string $summary): ChatMessageRepository

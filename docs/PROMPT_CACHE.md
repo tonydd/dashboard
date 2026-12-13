@@ -24,16 +24,16 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
 3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : liste d'outils
    (`{tools}`), sources prioritaires (`{preferred_sources}`), langue. Un changement de
    configuration admin invalide le cache **une fois** : acceptable.
-   Le profil utilisateur n'y figure plus dans les modes locaux : il est réécrit par la consolidation
-   nocturne (`ChatDailyProfileService`, 04:30 Europe/Paris) et l'était avant par
-   `ChatMemoryService::summarize()` après chaque réponse assistant — dans les deux cas il change
-   indépendamment de la conversation, donc en tête du prompt il invaliderait le cache dès le début de
-   la séquence. `ChatContextBuilder::buildSynthesis()` transmet donc le `system` tel quel et ajoute le
-   profil, puis la mémoire, en fin du dernier message `user` (règle 2). Le mode pro (Mistral,
-   `build()`/`buildPro()`) reste inchangé : profil et mémoire dans le `system`.
-   Le job nocturne a lui aussi un `system` constant (aucun placeholder) ; son contenu variable
-   (profil courant, condensé de la journée, extraits de conversations demandés `{"read": [ids]}`) est
-   dans le message `user`.
+   Le profil utilisateur est dans le `system` de **tous** les modes, derrière la constante du mode
+   (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`). C'est un cas d'application de
+   cette règle 3 : depuis la consolidation nocturne (`ChatDailyProfileService`, 04:30 Europe/Paris) il
+   ne change plus qu'une fois par nuit, donc il appartient au préfixe réutilisé par le cache KV — le
+   remettre en fin de message `user` coûtait sa réévaluation (≈ 600 jetons, de l'ordre de plusieurs
+   secondes sur CPU) à chaque tour. Sa réécriture nocturne invalide le préfixe une fois, pas par tour.
+   La mémoire, elle, dépend de la question courante : elle reste en fin du dernier message `user`
+   (règle 2). Le job nocturne a lui aussi un `system` constant (aucun placeholder) ; son contenu
+   variable (profil courant, condensé de la journée, extraits de conversations demandés
+   `{"read": [ids]}`) est dans le message `user`.
 4. **`cache_prompt: true` explicite** dans tout payload vers le middleware local
    (`ChatMiddlewareClient::chat()` / `chatStream()`). Ne pas dépendre du défaut du serveur. Un seul
    slot côté backend : pas d'`id_slot`.

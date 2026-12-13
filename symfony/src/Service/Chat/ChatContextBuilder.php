@@ -16,13 +16,11 @@ use App\Repository\ChatMessageRepository;
  * buildPro() utilise le system prompt « expert » du mode pro (Mistral) et
  * buildSynthesis() le prompt de synthèse des modes locaux (Recherche/Réflexion),
  * où le dernier message user porte la question courante et les sources.
- * Les modes locaux n'ajoutent rien au system prompt : la mémoire (choisie en
- * fonction de la question) et le profil utilisateur sont ajoutés en fin du
- * message user courant par buildSynthesis(). Le profil est pourtant présenté
- * comme durable, mais il est réécrit hors conversation par la consolidation
- * nocturne (ChatDailyProfileService) : placé en tête du system, il changerait
- * le préfixe [system + historique] d'un tour à l'autre et ferait perdre le
- * cache KV.
+ * Tous les modes placent le profil utilisateur dans le system prompt, derrière
+ * la constante du mode : il est durable (réécrit une fois par nuit par
+ * ChatDailyProfileService), donc il appartient au préfixe réutilisé par le
+ * cache KV. La mémoire, elle, dépend de la question courante : elle reste en
+ * fin du message user, ajoutée par buildSynthesis().
  */
 final readonly class ChatContextBuilder
 {
@@ -68,9 +66,10 @@ PROMPT;
      * comme un texte collé. Le system prompt fourni par l'appelant contient
      * déjà la règle de langue de la synthèse.
      *
-     * Le system ne reçoit aucune section variable : le profil (durable) et la
-     * mémoire (choisie d'après la question courante) sont ajoutés à la fin de
-     * $currentUserContent, le profil d'abord.
+     * Le system reçoit le profil durable (réécrit une fois par nuit par
+     * ChatDailyProfileService), pas la mémoire : profil stable = préfixe
+     * réutilisé par le cache KV, alors que la mémoire dépend de la question
+     * courante et reste en fin de $currentUserContent.
      *
      * @return array<int, array{role: string, content: string}>
      */
@@ -79,7 +78,7 @@ PROMPT;
         $recent = $this->recentTurns($conversation, $window);
         $lastUserMessage = $this->lastUserMessage($recent);
 
-        $prompt = [['role' => 'system', 'content' => $systemPrompt]];
+        $prompt = [['role' => 'system', 'content' => $systemPrompt.$this->profileSection($user)]];
         foreach ($recent as $message) {
             if ($lastUserMessage !== null && $message === $lastUserMessage) {
                 // Question courante : jamais dupliquée dans l'historique.
@@ -89,7 +88,7 @@ PROMPT;
         }
         $prompt[] = [
             'role' => 'user',
-            'content' => $currentUserContent.$this->profileSection($user).$this->memorySection($user, $lastUserMessage),
+            'content' => $currentUserContent.$this->memorySection($user, $lastUserMessage),
         ];
 
         return $prompt;
@@ -181,9 +180,9 @@ PROMPT;
 
     /**
      * Section « profil » de l'utilisateur, précédée d'une ligne vide, ou chaîne
-     * vide si aucun profil extrait. Destinée au mode pro uniquement : elle est
-     * réécrite hors conversation (consolidation nocturne), donc placée en fin
-     * du message user pour les modes locaux (cache de prompt llama.cpp).
+     * vide si aucun profil extrait. Ajoutée au system prompt de tous les modes
+     * (derrière la constante du mode, qui reste le préfixe commun) : le profil
+     * est durable, seule la consolidation nocturne le réécrit.
      */
     private function profileSection(?DashboardUser $user): string
     {
