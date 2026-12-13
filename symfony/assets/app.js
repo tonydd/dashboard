@@ -3,7 +3,6 @@ import './styles/admin.css';
 import './dashboard.js';
 import './camera.js';
 import './status.js';
-import './thermor.js';
 import './heating.js';
 import './notifications.js';
 import './notification-overlay.js';
