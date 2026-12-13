@@ -37,7 +37,8 @@ final readonly class ChatMemoryService
 
     private const PROFILE_SECTION_HEADER = 'Profil utilisateur :';
 
-    private const PROFILE_MAX_CHARS = 1200;
+    /** Longueur au-delà de laquelle le profil est tronqué à l'injection (aussi la cible du summarize). */
+    public const PROFILE_MAX_CHARS = 1200;
 
     /** Pliage d'accents pour la comparaison mots-clés ↔ prompt (même alphabet que la regex d'extraction). */
     private const ACCENT_MAP = ['à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ç' => 'c'];
