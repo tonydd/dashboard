@@ -4,9 +4,11 @@ namespace App\Tests\Controller;
 
 use App\Entity\CameraEvent;
 use App\Entity\DashboardUser;
+use App\Scheduler\Message\NotificationSweepMessage;
 use App\Service\CameraMediaStorage;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 
 final class CameraEventControllerTest extends WebTestCase
 {
@@ -56,6 +58,31 @@ final class CameraEventControllerTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(204);
         self::assertSame('', $client->getResponse()->getContent());
+    }
+
+    public function testValidEventTriggersAnImmediateNotificationSweep(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('camera-event-sweep-test'));
+        $csrf = $this->csrfToken($client);
+        static::getContainer()->get('messenger.transport.async')->reset();
+
+        $client->request(
+            'POST',
+            '/api/camera/events',
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $csrf],
+            content: $this->payload($this->uniqueCamera()),
+        );
+
+        self::assertResponseStatusCodeSame(204);
+        $sent = static::getContainer()->get('messenger.transport.async')->getSent();
+        // One sweep now, one a few seconds later so the second pass can send the
+        // deliveries the first one created.
+        self::assertCount(2, $sent);
+        self::assertInstanceOf(NotificationSweepMessage::class, $sent[0]->getMessage());
+        self::assertInstanceOf(NotificationSweepMessage::class, $sent[1]->getMessage());
+        self::assertNull($sent[0]->last(DelayStamp::class));
+        self::assertNotNull($sent[1]->last(DelayStamp::class));
     }
 
     public function testEmptyCameraReturns422(): void

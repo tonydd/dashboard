@@ -365,8 +365,10 @@ exposé comme source de règle de notification `camera_motion` (voir `docs/API_B
 Conséquences pratiques pour le client :
 
 - une caméra n'apparaît dans `parameters` de la source qu'**après son premier événement** ;
-- le balayage des règles tourne chaque minute : compter jusqu'à ~2 min avant le Web Push, la
-  notification locale sur l'appareil caméra restant la seule alerte immédiate ;
+- chaque `POST` déclenche lui-même le balayage des notifications
+  (`NotificationSweepMessage` dispatché sur le bus `async`, plus une relance différée de 3 s pour que
+  la passe « livraison » voie les lignes créées par la passe « règles ») : le Web Push part en
+  1 à 3 s. Le cron minute reste le filet de sécurité si le dispatch échoue ;
 - un `429` est une réponse normale en cas de mouvement continu : ne pas réessayer.
 
 ## 7.1 Téléverser le clip de l'incident

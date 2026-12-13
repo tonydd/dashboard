@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Entity\CameraEvent;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
+use App\Scheduler\Message\NotificationSweepMessage;
 use App\Service\CameraEventRateLimiter;
 use App\Service\CameraEventRetention;
 use App\Service\CameraMediaStorage;
@@ -13,6 +14,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
@@ -30,6 +33,13 @@ class CameraEventController
     /** A downscaled 640x480 JPEG is 30-80 KB; this cap only rejects abuse. */
     private const MAX_SNAPSHOT_BYTES = 400 * 1024;
 
+    /**
+     * Delay before the second sweep of the same event, in milliseconds. The rule
+     * sweep creates the deliveries during the first pass and the delivery sweep
+     * selects its batch before that, so a single run can never send them.
+     */
+    private const NOTIFY_FOLLOW_UP_DELAY_MS = 3000;
+
     public function __construct(
         private readonly KeyValueRepository $keyValues,
         private readonly CameraEventRateLimiter $rateLimiter,
@@ -37,6 +47,7 @@ class CameraEventController
         private readonly CameraMediaStorage $storage,
         private readonly CameraEventRetention $retention,
         private readonly LoggerInterface $logger,
+        private readonly MessageBusInterface $messageBus,
     ) {
     }
 
@@ -151,6 +162,7 @@ class CameraEventController
 
         $this->keyValues->setValue(KeyValueKey::CameraMotion, $existing);
 
+        $this->notifyImmediately();
         $this->pruneQuietly();
 
         if ($jpeg === null) {
@@ -164,6 +176,29 @@ class CameraEventController
             ],
             Response::HTTP_CREATED,
         );
+    }
+
+    /**
+     * The notification sweep runs on a one-minute cron: a motion reported now would
+     * reach the push devices up to a minute later. Dispatching it here makes the
+     * push leave in seconds. The delayed copy is not a retry: it is what actually
+     * sends, because the delivery batch is selected before the rule sweep of the
+     * same run inserts it. The rule sweep itself is idempotent (previous_match and
+     * previous_subject), so the second pass creates no duplicate occurrence.
+     */
+    private function notifyImmediately(): void
+    {
+        try {
+            $this->messageBus->dispatch(new NotificationSweepMessage());
+            $this->messageBus->dispatch(
+                new NotificationSweepMessage(),
+                [new DelayStamp(self::NOTIFY_FOLLOW_UP_DELAY_MS)],
+            );
+        } catch (\Throwable $exception) {
+            // A transport hiccup must not cost the caller its event: the cron sweep
+            // still picks the motion up within a minute.
+            $this->logger->warning('Déclenchement immédiat des notifications impossible', ['exception' => $exception]);
+        }
     }
 
     private function pruneQuietly(): void

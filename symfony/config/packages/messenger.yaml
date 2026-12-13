@@ -24,6 +24,9 @@ framework:
             App\Message\GenerateChatReply: async
             App\Message\SummarizeChatMessage: async
             App\Message\TranscodeCameraClip: async
+            # A camera motion posts this message so the push leaves within seconds
+            # instead of waiting for the one-minute cron tick (CameraEventController).
+            App\Scheduler\Message\NotificationSweepMessage: async
             Symfony\Component\Mailer\Messenger\SendEmailMessage: async
             Symfony\Component\Notifier\Message\ChatMessage: async
             Symfony\Component\Notifier\Message\SmsMessage: async
