@@ -413,9 +413,12 @@ if (chatPage) {
   }
 
   function restoreModeSelection() {
+    // Le mode par défaut défini par utilisateur (admin « Chat IA », rendu par le
+    // serveur) prime sur le dernier mode mémorisé par ce navigateur : la mémoire
+    // locale ne sert plus que de repli quand aucun défaut n'est configuré.
     const saved = globalThis.localStorage ? localStorage.getItem(MODE_STORAGE_KEY) : null;
-    if (!saved) return;
-    const radio = form.querySelector(`input[name="chat-mode"][value="${saved}"]`);
+    const selection = logic.initialModeSelection(form.dataset.chatDefaultMode || '', saved);
+    const radio = form.querySelector(`input[name="chat-mode"][value="${selection}"]`);
     if (radio) radio.checked = true;
   }
 

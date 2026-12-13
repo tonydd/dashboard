@@ -31,6 +31,7 @@ enum KeyValueKey: string
     case ChatReplyLengthProfiles = 'chat_reply_length_profiles';
     case ChatShoppingLevels = 'chat_shopping_levels';
     case ChatLlmProfiles = 'chat_llm_profiles';
+    case ChatDefaultModes = 'chat_default_modes';
     case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
     case ChatThroughputStats = 'chat_throughput_stats';
     case ChatStageTimings = 'chat_stage_timings';

@@ -15,6 +15,8 @@
   const MAX_CONTENT_LENGTH = 4000;
   const MODES = ['local', 'pro'];
   const LEVELS = ['standard', 'deep', 'research', 'assistant'];
+  /** Valeurs du sélecteur de mode (radios `chat-mode`), partagées avec l'admin. */
+  const SELECTIONS = ['local:standard', 'local:deep', 'local:research', 'local:assistant', 'pro'];
   const LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', research: 'Investigation', assistant: 'Assistant', pro: 'Pro' };
   const STATUTS_EN_COURS = ['pending', 'running', 'waiting'];
 
@@ -169,6 +171,20 @@
       sources: Array.isArray(msg.sources) ? msg.sources : [],
       createdAt: msg.createdAt || '',
     };
+  }
+
+  /**
+   * Sélection appliquée à l'ouverture du Minichat : le mode par défaut défini
+   * par utilisateur (admin « Chat IA », rendu par le serveur dans
+   * data-chat-default-mode) prime sur le dernier mode choisi dans ce navigateur
+   * (localStorage) ; sans défaut configuré, ce dernier s'applique, sinon
+   * Recherche.
+   */
+  function initialModeSelection(serverDefault, storedSelection) {
+    for (const candidate of [serverDefault, storedSelection]) {
+      if (SELECTIONS.includes(candidate)) return candidate;
+    }
+    return 'local:standard';
   }
 
   /**
@@ -552,6 +568,7 @@
     MAX_CONTENT_LENGTH,
     MODES,
     LEVELS,
+    SELECTIONS,
     LEVEL_LABELS,
     nextPollDelay,
     shouldStopPolling,
@@ -565,6 +582,7 @@
     isNearBottom,
     followTarget,
     formatMessage,
+    initialModeSelection,
     parseModeSelection,
     formatRelativeDate,
     formatTime,

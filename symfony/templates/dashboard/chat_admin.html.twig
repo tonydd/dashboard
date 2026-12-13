@@ -284,6 +284,39 @@
   </form>
 
   <section class="widget chat-admin-form">
+    <h2 class="status-section-title">Mode Minichat par défaut — par utilisateur</h2>
+    <p class="status-detail">Mode présélectionné à chaque ouverture de <code>/chat</code> pour ce compte : il <strong>prime sur le dernier mode choisi dans le navigateur</strong> (mémoire locale), qui ne sert plus que de repli quand aucun défaut n’est défini. « Défaut du code » = Recherche. Effet au prochain chargement du chat, sans redémarrage.</p>
+
+    {% if chatUserDefaultModes is empty %}
+      <p class="status-detail">Aucun compte utilisateur.</p>
+    {% else %}
+      {% for entry in chatUserDefaultModes %}
+      <form method="post" action="{{ path('admin_chat_ia_default_mode') }}" class="chat-admin-memory-profile">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token('admin_chat_default_mode') }}">
+        <input type="hidden" name="user" value="{{ entry.user.id }}">
+        <header>
+          <strong>{{ entry.user.userIdentifier }}</strong>
+          <span class="status-detail">{{ entry.selection is null ? 'défaut du code' : entry.selection }}</span>
+        </header>
+        <div class="chat-admin-field">
+          {% set field_id = 'default-mode-' ~ entry.user.id %}
+          <label for="{{ field_id }}">Mode par défaut</label>
+          <select id="{{ field_id }}" name="selection">
+            <option value=""{{ entry.selection is null ? ' selected' : '' }}>Défaut du code (Recherche)</option>
+            {% for value, label in defaultModeLabels %}
+            <option value="{{ value }}"{{ entry.selection == value ? ' selected' : '' }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="chat-admin-actions">
+          <button type="submit">Enregistrer ce mode</button>
+        </div>
+      </form>
+      {% endfor %}
+    {% endif %}
+  </section>
+
+  <section class="widget chat-admin-form">
     <h2 class="status-section-title">Profils mémorisés des utilisateurs</h2>
     <p class="status-detail">Le LLM consolide, échange après échange, un profil durable par utilisateur (faits, préférences) injecté dans chaque prompt du chat. Un profil erroné ou obsolète peut être supprimé : il sera reconstruit au prochain échange. Les conversations et les résumés mémoire ne sont pas touchés.</p>
 

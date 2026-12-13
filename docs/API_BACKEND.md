@@ -3607,6 +3607,38 @@ Pipelines réellement exécutés (choisis par `mode` puis `level`, `ChatStreamSe
 | `local` | `assistant` | `ChatToolLoopService::runWithEvents()` (outils maison) |
 | `local` | `standard` ou `deep` | `ChatResearchService::runWithEvents()` (recherche web) |
 
+### Mode par défaut du Minichat, par utilisateur
+
+Chaque compte du dashboard peut avoir un mode Minichat présélectionné, réglé
+dans l'admin `/ornithorynque/chat-ia` (section « Mode Minichat par défaut »,
+`POST /ornithorynque/chat-ia/default-mode`, `ROLE_ADMIN` + jeton CSRF
+`admin_chat_default_mode`) :
+
+- stockage : clé KeyValue `chat_default_modes` = `{"<userId>": "<sélection>"}`
+  (`ChatDefaultModeService`), ni migration ni table dédiée ; une sélection vide
+  supprime l'entrée (retour au défaut du code) ;
+- sélections acceptées, identiques aux radios du sélecteur de mode :
+  `local:standard` (Recherche), `local:deep` (Réflexion), `local:research`
+  (Investigation), `local:assistant` (Assistant), `pro` ;
+- `GET /chat` coche la radio correspondante et publie la valeur dans
+  `data-chat-default-mode` sur le formulaire ; ce défaut **prime sur le dernier
+  mode mémorisé par le navigateur** (`localStorage` `minichat-mode`), qui ne
+  sert plus que de repli quand aucun défaut n'est configuré
+  (`ChatLogic.initialModeSelection`) ;
+- effet au prochain chargement du chat, sans redémarrage de worker.
+
+Le même réglage est disponible en console (même service, même clé KeyValue) :
+
+```bash
+php bin/console app:chat:mode tablet              # affiche le défaut courant
+php bin/console app:chat:mode tablet local:deep    # Réflexion par défaut pour « tablet »
+php bin/console app:chat:mode tablet default       # supprime le défaut (Recherche, mémoire du navigateur)
+```
+
+`app:chat:mode` (`ChatDefaultModeCommand`) accepte les cinq sélections ci-dessus
+plus `default`/`none` pour supprimer le défaut ; un utilisateur inconnu ou une
+sélection invalide sort en code `2` sans rien écrire.
+
 ### Synthèse des modes de recherche : sources et plafonds
 
 Le bloc « sources » de la synthèse (`ChatResearchService::sourceBlocks()`, public, réutilisé par

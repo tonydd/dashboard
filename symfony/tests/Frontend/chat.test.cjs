@@ -437,3 +437,18 @@ test('followTarget borne la cible de défilement entre 0 et maxScroll', () => {
   assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400 }), 0);
   assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: -50 }), 0);
 });
+
+test('initialModeSelection : défaut par utilisateur, puis mémoire du navigateur, puis Recherche', () => {
+  assert.deepEqual(logic.SELECTIONS, ['local:standard', 'local:deep', 'local:research', 'local:assistant', 'pro']);
+  // Le mode par défaut réglé côté serveur prime sur le dernier mode du navigateur.
+  assert.equal(logic.initialModeSelection('local:deep', 'pro'), 'local:deep');
+  // Sans défaut configuré, le dernier choix mémorisé par ce navigateur s'applique.
+  assert.equal(logic.initialModeSelection('', 'local:research'), 'local:research');
+  assert.equal(logic.initialModeSelection(null, 'pro'), 'pro');
+  // Ni défaut ni mémoire : Recherche.
+  assert.equal(logic.initialModeSelection('', null), 'local:standard');
+  assert.equal(logic.initialModeSelection(undefined, undefined), 'local:standard');
+  // Valeurs inconnues (localStorage d'une version antérieure, radio absente) ignorées.
+  assert.equal(logic.initialModeSelection('local:bogus', 'local:unknown'), 'local:standard');
+  assert.equal(logic.initialModeSelection('local:bogus', 'local:assistant'), 'local:assistant');
+});

@@ -3,10 +3,13 @@
 namespace App\Controller;
 
 use App\Entity\ChatUserProfile;
+use App\Entity\DashboardUser;
 use App\Enum\KeyValueKey;
 use App\Repository\ChatUserProfileRepository;
+use App\Repository\DashboardUserRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatAdminService;
+use App\Service\Chat\ChatDefaultModeService;
 use App\Service\Chat\ChatOfficeCompletionsService;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\MistralApiClient;
@@ -75,6 +78,8 @@ class ChatAdminController extends AbstractController
         private readonly MistralApiClient $mistral,
         private readonly KeyValueRepository $keyValues,
         private readonly ChatUserProfileRepository $chatProfiles,
+        private readonly DashboardUserRepository $users,
+        private readonly ChatDefaultModeService $defaultModes,
         private readonly EntityManagerInterface $em,
     ) {
     }
@@ -97,6 +102,8 @@ class ChatAdminController extends AbstractController
             'health' => $this->adminService->fetchHealth(),
             'injectedContext' => $this->adminService->fetchContext(),
             'chatProfiles' => $this->chatProfiles->findAll(),
+            'chatUserDefaultModes' => $this->userDefaultModes(),
+            'defaultModeLabels' => ChatDefaultModeService::LABELS,
             'officeAiBackend' => $this->officeCompletions->resolveBackend(),
             'mistralConfigured' => $this->mistral->isConfigured(),
             'message' => (string) $request->query->get('message', ''),
@@ -123,6 +130,39 @@ class ChatAdminController extends AbstractController
         $this->em->flush();
 
         return $this->redirectToIndex(message: sprintf('Profil mémorisé de « %s » supprimé : il sera reconstruit au prochain échange.', $username));
+    }
+
+    /**
+     * Mode Minichat par défaut d'un utilisateur : il est présélectionné à chaque
+     * ouverture de /chat et prime sur le dernier mode mémorisé par le navigateur.
+     * Sélection vide = retour au défaut du code (Recherche).
+     */
+    #[Route('/ornithorynque/chat-ia/default-mode', name: 'admin_chat_ia_default_mode', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid('admin_chat_default_mode', tokenKey: '_csrf_token')]
+    public function saveDefaultMode(Request $request): Response
+    {
+        $user = $this->users->find($request->request->getInt('user'));
+        if (!$user instanceof DashboardUser) {
+            return $this->redirectToIndex(error: 'Utilisateur introuvable.');
+        }
+
+        $selection = (string) $request->request->get('selection', '');
+        if ($selection !== '' && !in_array($selection, ChatDefaultModeService::SELECTIONS, true)) {
+            return $this->redirectToIndex(error: 'Mode Minichat par défaut invalide.');
+        }
+
+        $this->defaultModes->save($user, $selection === '' ? null : $selection);
+
+        $label = $selection === ''
+            ? 'défaut du code (Recherche)'
+            : ChatDefaultModeService::label($selection);
+
+        return $this->redirectToIndex(message: sprintf(
+            'Mode Minichat par défaut de « %s » : %s. Effet au prochain chargement du chat.',
+            $user->getUserIdentifier(),
+            $label,
+        ));
     }
 
     #[Route('/ornithorynque/chat-ia/office-backend', name: 'admin_chat_ia_office_backend', methods: ['POST'])]
@@ -284,6 +324,27 @@ class ChatAdminController extends AbstractController
             'reasoning_budget' => $this->nullableInt($data['reasoning_budget'] ?? null),
             'extra_args' => $extraArgs,
         ];
+    }
+
+    /**
+     * Comptes du dashboard avec leur mode Minichat par défaut (null = aucun,
+     * donc défaut du code plus mémoire locale du navigateur).
+     *
+     * @return list<array{user: DashboardUser, selection: ?string}>
+     */
+    private function userDefaultModes(): array
+    {
+        $selectionByUser = $this->defaultModes->all();
+        $rows = [];
+        foreach ($this->users->findAllOrderedByUsername() as $user) {
+            $userId = $user->getId();
+            $rows[] = [
+                'user' => $user,
+                'selection' => $userId === null ? null : ($selectionByUser[$userId] ?? null),
+            ];
+        }
+
+        return $rows;
     }
 
     private function redirectToIndex(string $message = '', string $error = ''): Response
