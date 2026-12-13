@@ -27,9 +27,9 @@ use Psr\Log\LoggerInterface;
 final readonly class ChatMemoryService
 {
     /** Prompt de résumé stable (identique à chaque appel, pour le cache de prompt llama.cpp). */
-    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\", \"profile\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons, couvrant le sujet de l'échange (question et réponse, pas seulement la réponse) ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale) ; profile est le profil consolidé de l'utilisateur, en français : uniquement des faits durables et des préférences le concernant (identité, foyer, famille, habitudes, goûts, format de réponse préféré), en conservant les informations du profil fourni qui restent vraies et sans jamais y mettre le contenu éphémère de la conversation, 1200 caractères maximum.";
+    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\", \"profile\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons, couvrant le sujet de l'échange (question et réponse, pas seulement la réponse) ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale) ; profile est le profil consolidé de l'utilisateur, en français : uniquement des faits durables et des préférences le concernant (identité, foyer, famille, habitudes, goûts, format de réponse préféré), en conservant les informations du profil fourni qui restent vraies et sans jamais y mettre le contenu éphémère de la conversation, 2400 caractères maximum.";
 
-    private const SUMMARIZE_MAX_TOKENS = 600;
+    private const SUMMARIZE_MAX_TOKENS = 1000;
 
     private const MEMORY_SECTION_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
 
@@ -37,8 +37,8 @@ final readonly class ChatMemoryService
 
     private const PROFILE_SECTION_HEADER = 'Profil utilisateur :';
 
-    /** Longueur au-delà de laquelle le profil est tronqué à l'injection (aussi la cible du summarize). */
-    public const PROFILE_MAX_CHARS = 1200;
+    /** Longueur du profil transmis au prompt et plafond du profil stocké (voir parseSummaryJson). */
+    public const PROFILE_MAX_CHARS = 2400;
 
     /** Pliage d'accents pour la comparaison mots-clés ↔ prompt (même alphabet que la regex d'extraction). */
     private const ACCENT_MAP = ['à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ç' => 'c'];

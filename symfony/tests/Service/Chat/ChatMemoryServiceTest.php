@@ -277,11 +277,11 @@ final class ChatMemoryServiceTest extends TestCase
     public function testSummarizeCapsStoredProfileAtMaxChars(): void
     {
         $message = $this->assistantMessage('Réponse');
-        $long = str_repeat('a', 1500);
+        $long = str_repeat('a', ChatMemoryService::PROFILE_MAX_CHARS + 300);
         $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x'], 'profile' => $long]);
         $profiles = $this->createMock(ChatUserProfileRepository::class);
         $profiles->expects(self::once())->method('storeProfile')
-            ->with(self::anything(), mb_substr($long, 0, 1200))
+            ->with(self::anything(), mb_substr($long, 0, ChatMemoryService::PROFILE_MAX_CHARS))
             ->willReturn(new ChatUserProfile($message->getConversation()->getUser()));
         $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
 
