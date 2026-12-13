@@ -20,6 +20,9 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class ChatMemoryServiceTest extends TestCase
 {
+    /** Dépôt de profils mocké par profiledUser() et injecté au service suivant. */
+    private ?ChatUserProfileRepository $profilesForNextService = null;
+
     public function testExtractSignificantWordsFiltersStopwordsShortWordsAndDuplicates(): void
     {
         $service = $this->buildService([]);
@@ -308,6 +311,85 @@ final class ChatMemoryServiceTest extends TestCase
         $service = $this->buildService([], null, $profiles);
 
         self::assertSame("Profil utilisateur :\nHabite à Lyon.", $service->buildProfileSection($user));
+    }
+
+    /* ----- buildRelevantProfileSection : profil filtré sur la question ----- */
+
+    public function testBuildRelevantProfileSectionKeepsOnlyLinesSharingAWordWithTheQuestion(): void
+    {
+        $profile = "La maison est chauffée par une pompe à chaleur.\nLe véhicule est une Citroën électrique.\nLa chaudière à condensation a été installée en 2023.";
+        $user = $this->profiledUser($profile, true);
+
+        $section = $this->service()->buildRelevantProfileSection($user, 'Comment entretenir ma chaudière ?');
+
+        self::assertStringStartsWith(ChatMemoryService::PROFILE_SECTION_HEADER, $section);
+        self::assertStringContainsString('La chaudière à condensation', $section);
+        self::assertStringNotContainsString('pompe à chaleur', $section, 'Ligne sans mot partagé avec la question : écartée.');
+        self::assertStringNotContainsString('Citroën', $section, 'Ligne sans mot partagé avec la question : écartée.');
+    }
+
+    public function testBuildRelevantProfileSectionReturnsEmptyWithoutRelevantLine(): void
+    {
+        $user = $this->profiledUser('Habite à Lyon, près des quais.', true);
+
+        $section = $this->service()->buildRelevantProfileSection($user, 'Quelle est la capitale du Japon ?');
+
+        self::assertSame('', $section, 'Aucune ligne ne partage un mot significatif : section vide.');
+    }
+
+    public function testBuildRelevantProfileSectionReturnsEmptyWhenQuestionHasNoSignificantWord(): void
+    {
+        $user = $this->profiledUser('Habite à Lyon avec une chaudière.', true);
+
+        $section = $this->service()->buildRelevantProfileSection($user, 'ok');
+
+        // « ok » n'a aucun mot significatif (≥ 4 caractères) : section vide.
+        self::assertSame('', $section);
+    }
+
+    public function testBuildRelevantProfileSectionReturnsEmptyWithoutProfile(): void
+    {
+        $user = $this->profiledUser('', false);
+
+        $section = $this->service()->buildRelevantProfileSection($user, 'Comment entretenir ma chaudière ?');
+
+        self::assertSame('', $section, 'Sans profil extrait : section vide.');
+    }
+
+    public function testBuildRelevantProfileSectionCapsAtMaxChars(): void
+    {
+        // Deux longues lignes pertinentes : la 2e ne tient plus dans le plafond.
+        $line1 = 'Chaudière : '.str_repeat('a', 700);
+        $line2 = 'Chaudière et chauffage : '.str_repeat('b', 400);
+        $user = $this->profiledUser($line1."\n".$line2, true);
+
+        $section = $this->service()->buildRelevantProfileSection($user, 'Comment régler la chaudière ?');
+
+        self::assertLessThanOrEqual(ChatMemoryService::PROFILE_RELEVANT_MAX_CHARS + 30, mb_strlen($section), 'Section plafonnée (plafond + en-tête/énumération).');
+        self::assertStringContainsString('Chaudière :', $section, 'La première ligne pertinente est conservée.');
+        self::assertStringNotContainsString('bbbb', $section, 'La ligne qui dépasserait le plafond est écartée.');
+    }
+
+    /**
+     * Utilisateur avec un profil extrait (ou non) branché sur le profil mocké.
+     */
+    private function profiledUser(string $profile, bool $withProfile): DashboardUser
+    {
+        $user = new DashboardUser('profile-user');
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        if ($withProfile) {
+            $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile($profile));
+        }
+
+        $this->profilesForNextService = $profiles;
+
+        return $user;
+    }
+
+    /** Service de mémoire : utilise les profiles mockés par profiledUser(). */
+    private function service(): ChatMemoryService
+    {
+        return $this->buildService([], null, $this->profilesForNextService);
     }
 
     /** @param MockResponse[] $responses */

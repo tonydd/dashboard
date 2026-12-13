@@ -58,6 +58,16 @@ Deux décisions successives, avec la même liste d'outils :
    Le prompt impose : outil absent de l'objet = non interrogé, requête courte et
    autonome (pas la question recopiée), somme des `slots` ≤ `{meta_slots}`, slots non
    attribués rendus à la recherche web générale.
+   `"queries"` accepte **0 à 5** requêtes : une liste vide (avec `"shopping"` vide et
+   aucun outil retenu) est une **décision de ne pas chercher**, pas une erreur — la
+   planification le renvoie aussi sur la première question d'une conversation, et le
+   pipeline répond alors directement (`ChatLocalPipelineService::directAnswer()`) sans
+   recherche, sans évaluation et sans rédacteur de recherche. Le plan porte cette
+   décision dans sa clé `decision` (`ChatResearchService::DECISION_NO_SEARCH`,
+   `DECISION_GENERAL_SEARCH`, `DECISION_SHOPPING_SEARCH`,
+   `DECISION_SPECIALIZED_SEARCH`, `DECISION_INVALID`) : une sortie inexploitable vaut
+   `invalid_generator_output` et **conserve** le repli sur la question brute, si bien
+   qu'une erreur de génération ne supprime jamais une recherche nécessaire.
 2. **Évaluation des tours suivants** (`ChatLocalPipelineService::assess()`, prompt
    `DEFAULT_ASSESSMENT_PROMPT`) : la clé `"meta"` est acceptée avec la décision
    `"research_more"` uniquement — sans tour suivant, aucune source spécialisée ne

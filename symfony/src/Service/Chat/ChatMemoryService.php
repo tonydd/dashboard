@@ -34,14 +34,21 @@ final readonly class ChatMemoryService
 
     private const SUMMARIZE_MAX_TOKENS = 1000;
 
-    private const MEMORY_SECTION_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
+    public const MEMORY_SECTION_HEADER = 'CONTEXTE MÉMOIRE (rappels fiables sur l\'utilisateur, issus de conversations passées) :';
 
     private const MEMORY_SUMMARY_MAX_CHARS = 300;
 
-    private const PROFILE_SECTION_HEADER = 'Profil utilisateur :';
+    public const PROFILE_SECTION_HEADER = 'Profil utilisateur :';
 
     /** Longueur du profil transmis au prompt ; plafond appliqué par ChatDailyProfileService à l'écriture. */
     public const PROFILE_MAX_CHARS = 2400;
+
+    /**
+     * Plafond du profil filtré sur la question (ChatContextScope::Relevant) : le
+     * rédacteur n'a besoin que des lignes qui touchent la question, pas des
+     * 2400 caractères du profil complet.
+     */
+    public const PROFILE_RELEVANT_MAX_CHARS = 800;
 
     /** Pliage d'accents pour la comparaison mots-clés ↔ prompt (même alphabet que la regex d'extraction). */
     private const ACCENT_MAP = ['à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ç' => 'c'];
@@ -239,6 +246,50 @@ final readonly class ChatMemoryService
         }
 
         return self::PROFILE_SECTION_HEADER."\n".mb_strimwidth($profile, 0, self::PROFILE_MAX_CHARS, '…');
+    }
+
+    /**
+     * Bloc du profil durable réduit aux lignes qui touchent la question
+     * courante : même comparaison mots-clés normalisée que la mémoire, donc aucun
+     * appel LLM supplémentaire. Le profil est du texte libre écrit par la
+     * consolidation nocturne, découpé ici en lignes ; sont conservées, dans
+     * l'ordre du profil, celles dont un mot significatif est repris par la
+     * question, jusqu'au plafond PROFILE_RELEVANT_MAX_CHARS.
+     *
+     * Aucune ligne ne correspond (question sans rapport avec le profil, simple
+     * confirmation) : chaîne vide. Mieux vaut ne rien transmettre que le profil
+     * entier à un appel où il ne change pas la réponse.
+     */
+    public function buildRelevantProfileSection(DashboardUser $user, string $question): string
+    {
+        $profile = $this->profiles->findProfile($user)?->getProfile();
+        if ($profile === null || trim($profile) === '') {
+            return '';
+        }
+        [, $questionWords] = $this->significantWords($question);
+        if ($questionWords === []) {
+            return '';
+        }
+        $lines = [];
+        $length = 0;
+        foreach (preg_split('/\R/u', $profile) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            [, $lineWords] = $this->significantWords($line);
+            if (array_intersect($questionWords, $lineWords) === []) {
+                continue;
+            }
+            $size = mb_strlen($line);
+            if ($length + $size > self::PROFILE_RELEVANT_MAX_CHARS) {
+                continue;
+            }
+            $lines[] = '- '.$line;
+            $length += $size;
+        }
+
+        return $lines === [] ? '' : self::PROFILE_SECTION_HEADER."\n".implode("\n", $lines);
     }
 
     /**

@@ -26,12 +26,24 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
    autorisés (`{meta_tools}`) et quota de sources du niveau (`{meta_slots}`, prompts de
    planification et d'évaluation — 5 en local, 15 pour les niveaux historiques), langue. Un
    changement de configuration admin invalide le cache **une fois** : acceptable.
-   Le profil utilisateur est dans le `system` de **tous** les modes, derrière la constante du mode
-   (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`). C'est un cas d'application de
-   cette règle 3 : depuis la consolidation nocturne (`ChatDailyProfileService`, 04:30 Europe/Paris) il
-   ne change plus qu'une fois par nuit, donc il appartient au préfixe réutilisé par le cache KV — le
-   remettre en fin de message `user` coûtait sa réévaluation (≈ 600 jetons, de l'ordre de plusieurs
-   secondes sur CPU) à chaque tour. Sa réécriture nocturne invalide le préfixe une fois, pas par tour.
+   Le profil utilisateur reste dans le `system`, derrière la constante du mode
+   (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`), mais **sa portée dépend de
+   l'appel** (`App\Enum\ChatContextScope`, 2026-12-14) : depuis la consolidation nocturne
+   (`ChatDailyProfileService`, 04:30 Europe/Paris) il ne change qu'une fois par nuit, donc il appartient
+   au préfixe réutilisé par le cache KV — le remettre en fin de message `user` coûtait sa réévaluation
+   (≈ 600 jetons, de l'ordre de plusieurs secondes sur CPU) à chaque tour.
+   - `Full` : profil complet + mémoire pertinente — modes conversationnels (`build()`, `buildPro()`,
+     réponse finale du mode `assistant`), où la réponse est personnalisée.
+   - `Relevant` : **rédacteur** du pipeline de recherche (`ChatLocalPipelineService::buildSynthesis()`,
+     clarification, `ChatResearchService::buildSynthesisMessages()`) — uniquement les lignes du profil
+     qui partagent un mot significatif avec la question, les requêtes du tour et les titres des sources
+     retenues (plafond `ChatMemoryService::PROFILE_RELEVANT_MAX_CHARS`, 800 caractères), et rien du tout
+     si aucune ligne ne correspond. Le `system` du rédacteur varie donc d'une question à l'autre : c'est
+     accepté parce que la synthèse n'est appelée qu'une fois par message (aucun préfixe à réemployer
+     entre deux tours), et cela supprime jusqu'à 2400 caractères de contexte personnel par appel.
+   - `None` : **évaluateur de suffisance** (`ChatLocalPipelineService::assess()`) — ni profil ni mémoire.
+     Son `system` reste identique d'un tour à l'autre, donc réutilisable par le cache KV, et il juge la
+     qualité documentaire des sources, pas la situation de l'utilisateur.
    La mémoire, elle, dépend de la question courante : elle reste en fin du dernier message `user`
    (règle 2). Le job nocturne a lui aussi un `system` constant (aucun placeholder) ; son contenu
    variable (profil courant, condensé de la journée, extraits de conversations demandés
@@ -117,9 +129,11 @@ deuxième requête d'une même conversation.
 
 - Inventaire des appelants et faits mesurés : `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md`
   et `kv-cache-audit-lfm3.md` (ne pas recopier les chiffres ici : une source, un endroit).
-- Code concerné : `symfony/src/Service/Chat/` — `ChatContextBuilder` (assemblage), `ChatMiddlewareClient`
-  (payload), le pipeline local (`ChatLocalPipelineService` : une seule constante de prompt `system`
-  pour l'évaluation **et** la synthèse, tous tours confondus), les services de mode
+- Code concerné : `symfony/src/Service/Chat/` — `ChatContextBuilder` (assemblage, portée des sections
+  personnelles via `App\Enum\ChatContextScope`), `ChatMiddlewareClient` (payload), le pipeline local
+  (`ChatLocalPipelineService` : une constante de prompt `system` pour l'évaluation — `DEFAULT_ASSESSMENT_PROMPT`,
+  identique à tous les tours — et, pour la synthèse, le prompt public de `ChatResearchService`, tous deux
+  sans valeur qui varie d'un tour à l'autre), les services de mode
   (`ChatResearchService`, `ChatInvestigationService`, `ChatToolLoopService`,
   `ChatOfficeCompletionsService`, `ChatMemoryService`).
 - Backend et middleware : `~/Workspace/architecture/interfaces/research-middleware--llama--searxng--shopping--loopback.md`.

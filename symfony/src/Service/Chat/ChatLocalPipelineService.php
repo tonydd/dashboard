@@ -4,7 +4,9 @@ namespace App\Service\Chat;
 
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
+use App\Enum\ChatContextScope;
 use App\Enum\ChatMessageLevel;
+use Psr\Log\LoggerInterface;
 
 /**
  * Mode « Local » du Minichat : mode unique et privé (réponse produite par le
@@ -19,9 +21,10 @@ use App\Enum\ChatMessageLevel;
  *
  * Boucle (bornée par MAX_TOURS) :
  *   1. tour 1 : planification initiale via ChatResearchService (profil interne
- *      « fast ») ; une relance peut décider qu'aucune recherche n'est
- *      nécessaire — la réponse est alors directe, à partir de la conversation
- *      (comportement de l'ancien mode Recherche) ;
+ *      « fast ») ; la planification peut conclure qu'aucune recherche n'est
+ *      nécessaire, sur la première question comme sur une relance — la réponse
+ *      est alors directe, conversationnelle, sans tour de recherche ni
+ *      évaluation (comportement de l'ancien mode Recherche) ;
  *   2. recherche des sources choisies par le LLM (outils spécialisés et proxy
  *      SearXNG du middleware, slots répartis par ChatResearchService) +
  *      extraction plein texte (trafilatura), sources dédupliquées par URL entre
@@ -115,6 +118,9 @@ PROMPT;
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
         private ChatProgressStats $progressStats,
+        // Optionnel : les tests unitaires construisent le service sans logger, et
+        // le pipeline doit rester utilisable sans instrumentation.
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -132,6 +138,24 @@ PROMPT;
         $question = $this->research->lastUserQuestion($conversation);
         $level = ChatMessageLevel::Local;
 
+        // Instrumentation : compteurs des appels réellement effectués par ce
+        // pipeline et volumes de contexte transmis (voir logTrace()).
+        $startedAt = microtime(true);
+        $metrics = [
+            'research_decision' => ChatResearchService::DECISION_NO_SEARCH,
+            'plan_calls' => 0,
+            'web_queries' => 0,
+            'shopping_queries' => 0,
+            'meta_tools' => 0,
+            'search_turns' => 0,
+            'assessment_calls' => 0,
+            'synthesis_calls' => 0,
+            'context_profile_chars' => 0,
+            'context_memory_chars' => 0,
+            'context_total_chars' => 0,
+            'completion_tokens' => 0,
+        ];
+
         $emit('stage', [
             'stage' => 'planning',
             'message' => 'Mode local : recherche approfondie, comptez plusieurs minutes…',
@@ -146,19 +170,25 @@ PROMPT;
         $missing = [];
 
         for ($turn = 1; $turn <= self::MAX_TURNS; ++$turn) {
-            $turnPlan = 1 === $turn
-                ? $this->initialPlan($question, $conversation, $emit, $level)
-                : ['web' => $nextQueries, 'shopping' => [], 'meta' => $nextMeta];
+            if (1 === $turn) {
+                $turnPlan = $this->initialPlan($question, $conversation, $emit, $level, $metrics);
+            } else {
+                $turnPlan = ['web' => $nextQueries, 'shopping' => [], 'meta' => $nextMeta];
+            }
             if ($turnPlan === null) {
-                // Relance sans recherche : réponse directe, déjà streamée.
-                return $this->directAnswer($question, $conversation, $emit, $level);
+                // Décision « aucune recherche » : réponse directe, déjà streamée.
+                return $this->directAnswer($question, $conversation, $emit, $level, $metrics, $startedAt);
             }
             $queries = $turnPlan['web'];
             $shoppingQueries = $turnPlan['shopping'];
             $metaSelection = $turnPlan['meta'];
-            if ($queries === [] && $shoppingQueries === []) {
+            if ($queries === [] && $shoppingQueries === [] && $metaSelection === []) {
                 break;
             }
+            $metrics['web_queries'] += count($queries);
+            $metrics['shopping_queries'] += count($shoppingQueries);
+            $metrics['meta_tools'] += count($metaSelection);
+            ++$metrics['search_turns'];
             $allQueries = $this->mergeQueries($allQueries, $this->mergeQueries($queries, $shoppingQueries));
 
             $emit('stage', [
@@ -201,7 +231,7 @@ PROMPT;
                 'message' => sprintf('Tour %d/%d : évaluation des éléments collectés…', $turn, self::MAX_TURNS),
                 'progress' => 10 + ($turn - 1) * 7,
             ]);
-            $assessment = $this->assess($question, $allQueries, $sources, $conversation, $turn);
+            $assessment = $this->assess($question, $allQueries, $sources, $conversation, $turn, $metrics);
             $missing = $assessment['missing'];
 
             if ($assessment['decision'] === self::DECISION_ASK_USER) {
@@ -214,7 +244,9 @@ PROMPT;
                     $this->buildClarifyMessages($question, $sources, $missing, $conversation, $level),
                     $level,
                     $emit,
+                    $metrics,
                 );
+                $this->logTrace($metrics, $startedAt);
 
                 return [
                     'content' => $this->research->cleanCitations($content, count($sources)),
@@ -240,7 +272,9 @@ PROMPT;
             $this->buildSynthesis($question, $allQueries, $sources, $conversation, $level),
             $level,
             $emit,
+            $metrics,
         );
+        $this->logTrace($metrics, $startedAt);
 
         return [
             'content' => $this->research->cleanCitations($content, count($sources)),
@@ -252,35 +286,42 @@ PROMPT;
      * Plan initial (premier tour) : planification standard (profil interne
      * « fast ») — requêtes web +, si la question porte sur un achat, requêtes
      * produit routées vers les moteurs e-commerce (cf.
-     * ChatResearchService::searchWeb) + méta-moteurs choisis par le modèle — avec
-     * repli sur la question brute pour que le premier tour cherche toujours.
+     * ChatResearchService::searchWeb) + méta-moteurs choisis par le modèle.
      *
-     * Une liste vide sur une relance est une décision explicite « répondre
-     * directement » : retourne null (l'appelant streame la réponse directe).
+     * Un plan sans requête ni outil est une décision explicite « répondre
+     * directement » (première question ou relance) : retourne null et l'appelant
+     * streame la réponse conversationnelle. Une sortie de planification
+     * inexploitable n'arrive jamais ici : ChatResearchService y substitue la
+     * question brute, donc la recherche a bien lieu.
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, string>}|null
+     * @param array<string, int|string> $metrics compteurs d'instrumentation, mis à jour ici
+     *
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>, decision: string}|null
      */
-    private function initialPlan(string $question, ChatConversation $conversation, callable $emit, ChatMessageLevel $level): ?array
+    private function initialPlan(string $question, ChatConversation $conversation, callable $emit, ChatMessageLevel $level, array &$metrics): ?array
     {
         if (trim($question) === '') {
-            return ['web' => [], 'shopping' => [], 'meta' => []];
+            return null;
         }
+        ++$metrics['plan_calls'];
         $plan = $this->research->planQueries($question, $level, $conversation);
-        if ($plan['web'] === [] && $plan['shopping'] === []) {
-            return $this->research->hasPriorReply($conversation) ? null : ['web' => [$question], 'shopping' => [], 'meta' => []];
+        $metrics['research_decision'] = $plan['decision'];
+        if ($plan['web'] === [] && $plan['shopping'] === [] && $plan['meta'] === []) {
+            return null;
         }
 
         return $plan;
     }
 
     /**
-     * Réponse directe d'une relance sans recherche : aucun tour, un seul appel
-     * LLM, comme l'ancien mode Recherche sur une question de suivi.
+     * Réponse directe sans recherche : aucun tour, un seul appel LLM, comme
+     * l'ancien mode Recherche sur une question de suivi.
      *
+     * @param array<string, int|string> $metrics compteurs d'instrumentation, mis à jour ici
      * @param callable(string, array<string, mixed>): void $emit
      * @return array{content: string, sources: array<int, array{id: int, title: string, url: string}>}
      */
-    private function directAnswer(string $question, ChatConversation $conversation, callable $emit, ChatMessageLevel $level): array
+    private function directAnswer(string $question, ChatConversation $conversation, callable $emit, ChatMessageLevel $level, array &$metrics, float $startedAt): array
     {
         $emit('stage', [
             'stage' => 'synthesis',
@@ -291,7 +332,9 @@ PROMPT;
             $this->buildSynthesis($question, [], [], $conversation, $level),
             $level,
             $emit,
+            $metrics,
         );
+        $this->logTrace($metrics, $startedAt);
 
         return [
             'content' => $this->research->cleanCitations($content, 0),
@@ -305,11 +348,16 @@ PROMPT;
      * « answer » : la boucle s'arrête et la synthèse finale expose les limites,
      * sans jamais bloquer ni inventer.
      *
+     * Le prompt ne reçoit ni le profil utilisateur ni la mémoire
+     * (ChatContextScope::None) : l'évaluateur juge la qualité documentaire des
+     * sources, pas la situation personnelle de l'utilisateur.
+     *
      * @param array<int, string> $allQueries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     * @param array<string, int|string> $metrics compteurs d'instrumentation, mis à jour ici
      * @return array{decision: string, next_queries: array<int, string>, meta: array<string, string>, missing: array<int, string>, reason: string}
      */
-    private function assess(string $question, array $allQueries, array $sources, ChatConversation $conversation, int $turn): array
+    private function assess(string $question, array $allQueries, array $sources, ChatConversation $conversation, int $turn, array &$metrics): array
     {
         $answer = ['decision' => self::DECISION_ANSWER, 'next_queries' => [], 'meta' => [], 'missing' => [], 'reason' => ''];
         if ($sources === []) {
@@ -338,10 +386,13 @@ PROMPT;
             $conversation->getUser(),
             $user,
             self::HISTORY_MESSAGES,
+            ChatContextScope::None,
         );
 
         // Indisponible/occupé : l'exception remonte pour que le message passe
         // en Waiting (retry automatique) comme les autres modes.
+        ++$metrics['assessment_calls'];
+        $this->recordContext($metrics, $messages);
         $raw = $this->middlewareClient->chat($messages, self::ASSESSMENT_MAX_TOKENS, 0.15, ChatMessageLevel::Local->value);
 
         try {
@@ -391,7 +442,25 @@ PROMPT;
                 $level,
             ),
             self::HISTORY_MESSAGES,
+            ChatContextScope::Relevant,
+            // Référence de la sélection du profil : la demande, les requêtes
+            // réellement lancées et les sujets des sources — jamais les libellés
+            // et instructions du message user, qui feraient correspondre des
+            // lignes du profil sans rapport avec la demande.
+            $this->relevanceText($question, $queries, $sources),
         );
+    }
+
+    /**
+     * Texte de référence de la sélection du profil pertinent (ChatContextScope::
+     * Relevant) : demande + requêtes du tour + titres des sources retenues.
+     *
+     * @param array<int, string> $queries
+     * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
+     */
+    private function relevanceText(string $question, array $queries, array $sources): string
+    {
+        return trim($question.' '.implode(' ', $queries).' '.implode(' ', array_column($sources, 'title')));
     }
 
     /**
@@ -421,6 +490,8 @@ PROMPT;
             $conversation->getUser(),
             $user,
             self::HISTORY_MESSAGES,
+            ChatContextScope::Relevant,
+            trim($question.' '.implode(' ', $missing)),
         );
     }
 
@@ -431,8 +502,9 @@ PROMPT;
      *
      * @param array<int, array{role: string, content: string}> $messages
      * @param callable(string, array<string, mixed>): void $emit
+     * @param array<string, int|string>                        $metrics compteurs d'instrumentation, mis à jour ici
      */
-    private function streamSynthesis(array $messages, ChatMessageLevel $level, callable $emit): string
+    private function streamSynthesis(array $messages, ChatMessageLevel $level, callable $emit, array &$metrics): string
     {
         $maxTokens = $this->research->effectiveMaxTokens($level);
         $expectedTokens = $this->replyTokens->expected($level->value, $maxTokens);
@@ -463,8 +535,46 @@ PROMPT;
             $emit('token', ['text' => $event['content'], ...$stats]);
         }
         $this->research->recordGeneration($level->value, implode('', $parts), $tokens, $usage);
+        ++$metrics['synthesis_calls'];
+        $this->recordContext($metrics, $messages);
+        $metrics['completion_tokens'] += is_numeric($usage['completion_tokens'] ?? null) ? (int) $usage['completion_tokens'] : $tokens;
 
         return implode('', $parts);
+    }
+
+    /**
+     * Volumes du prompt transmis, cumulés sur la génération : total et part des
+     * sections personnelles (profil, mémoire). Seuls les volumes sont conservés,
+     * jamais le contenu.
+     *
+     * @param array<string, int|string> $metrics
+     * @param array<int, array{role: string, content: string}> $messages
+     */
+    private function recordContext(array &$metrics, array $messages): void
+    {
+        $stats = $this->contextBuilder->contextStats($messages);
+        $metrics['context_profile_chars'] = (int) $metrics['context_profile_chars'] + $stats['profile_chars'];
+        $metrics['context_memory_chars'] = (int) $metrics['context_memory_chars'] + $stats['memory_chars'];
+        $metrics['context_total_chars'] = (int) $metrics['context_total_chars'] + $stats['total_chars'];
+    }
+
+    /**
+     * Trace d'une génération terminée : une ligne, des compteurs et des volumes,
+     * jamais la question ni un contenu personnel en clair. Elle permet de
+     * comparer objectivement deux versions du pipeline (décision de recherche,
+     * nombre d'appels LLM, latence, taille du contexte transmis).
+     *
+     * @param array<string, int|string> $metrics compteurs de la génération
+     * @param float $startedAt microtime(true) du début du pipeline
+     */
+    private function logTrace(array &$metrics, float $startedAt): void
+    {
+        if (!$this->logger instanceof LoggerInterface) {
+            return;
+        }
+        $metrics['llm_calls'] = (int) $metrics['plan_calls'] + (int) $metrics['assessment_calls'] + (int) $metrics['synthesis_calls'];
+        $metrics['duration_ms'] = (int) round((microtime(true) - $startedAt) * 1000);
+        $this->logger->info('Chat local : pipeline terminé', $metrics);
     }
 
     /**

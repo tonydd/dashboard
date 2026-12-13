@@ -277,8 +277,9 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            // planification : aucune variante => la question reste l'unique requête
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            // planification : le modèle replanifie la question elle-même, donc
+            // une seule requête après dédoublonnage
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Capitale de la France ?"]}']]]])),
             // 1er passage avec engines=duckduckgo : 4 résultats
             new MockResponse(json_encode(['results' => [
                 ['title' => 'A', 'url' => 'https://a.example', 'content' => 'a', 'engine' => 'google cse'],
@@ -329,7 +330,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["What is the capital of France?"]}']]]])),
             new MockResponse(json_encode(['results' => [
                 ['title' => 'Paris', 'url' => 'https://en.wikipedia.org/wiki/Paris', 'content' => '…', 'engine' => 'duckduckgo'],
                 ['title' => 'France', 'url' => 'https://en.wikipedia.org/wiki/France', 'content' => '…', 'engine' => 'duckduckgo'],
@@ -369,7 +370,7 @@ final class ChatResearchServiceTest extends TestCase
         );
         $requests = [];
         $http = $this->httpMock($requests, [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Question initiale"]}']]]])),
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Réponse courte.']]]])),
         ]);
@@ -415,7 +416,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $http = $this->httpMock($requests, [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Question test ?"]}']]]])),
             new MockResponse(json_encode(['results' => [
                 ['title' => 'Source', 'url' => 'https://source.example', 'content' => 'Extrait.', 'engine' => 'duckduckgo'],
             ]])),
@@ -427,7 +428,7 @@ final class ChatResearchServiceTest extends TestCase
 
         // Prompts figés dans le code : placeholders substitués, aucune surcharge.
         $plan = json_decode((string) $requests[0]['options']['body'], true)['messages'][0]['content'];
-        self::assertStringStartsWith('Tu prépares des recherches web', $plan);
+        self::assertStringStartsWith('Tu décides quelles recherches web sont nécessaires', $plan);
         self::assertStringContainsString('en français', $plan, '{language} substitué.');
         self::assertStringNotContainsString('{language}', $plan);
 
@@ -631,7 +632,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Concurrence des Assurances ?"]}']]]])),
             // Un seul moteur renvoie 5 résultats du même domaine : le cap par
             // domaine (2) doit diversifier la sélection.
             new MockResponse(json_encode(['results' => [
@@ -727,7 +728,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $requests2 = [];
         $http2 = $this->httpMock($requests2, [
-            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": []}']]]])),
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["Ma question ?"]}']]]])),
             new MockResponse(json_encode(['results' => []])),
             new MockResponse(json_encode(['choices' => [['message' => ['content' => 'OK.']]]])),
         ]);
@@ -1300,6 +1301,166 @@ final class ChatResearchServiceTest extends TestCase
 
         self::assertSame(1, $wiki->nbAppels, 'Le moteur sélectionné dans "meta" est interrogé une fois.');
         self::assertSame('isolants biosourcés', $wiki->derniereRequete, 'Le moteur reçoit la requête dédiée de la planification.');
+    }
+
+    /* ----- Contrat de planification : décisions et replis ----- */
+
+    /**
+     * Première question d'une conversation (aucune réponse assistant
+     * antérieure) : la planification seule est lancée, les réponses suivantes
+     * (ex. une recherche) restent disponibles dans le même MockHttpClient.
+     * Le niveau du message est Standard : la planification passe par le profil
+     * interne « fast », cohérent avec ce fixture.
+     *
+     * @return array{0: array{web: array, shopping: array, meta: array, decision: string}, 1: ChatResearchService, 2: ChatConversation}
+     */
+    private function planFirstQuestion(string $question, string $planJson, array &$requests, ?ChatMetaEngineRegistry $registry = null, array $extraResponses = []): array
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('plan-user'));
+        $userMessage = $this->message($conversation, ChatMessageRole::User, $question, ChatMessageStatus::Done);
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage]);
+        $keyValues = $this->keyValues();
+        $responses = [
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => $planJson]]]])),
+            ...$extraResponses,
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
+            $registry,
+        );
+
+        return [$service->planQueries($question, ChatMessageLevel::Standard, $conversation), $service, $conversation];
+    }
+
+    /** Première question, plan vide : décision « no_search », aucune recherche. */
+    public function testFirstQuestionWithEmptyPlanDecidesNoSearch(): void
+    {
+        $requests = [];
+        [$plan] = $this->planFirstQuestion('Résume-moi notre discussion de ce matin', '{"queries": [], "shopping": [], "meta": {}}', $requests);
+
+        // « no_search » est une décision du modèle, y compris sur la première
+        // question d'une conversation : aucun repli sur la question brute.
+        self::assertSame(ChatResearchService::DECISION_NO_SEARCH, $plan['decision']);
+        self::assertSame([], $plan['web']);
+        self::assertSame([], $plan['shopping']);
+        self::assertSame([], $plan['meta']);
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')), 'Aucune recherche web déclenchée par un plan vide.');
+        // Fixture cohérent : la planification passe par le profil interne « fast ».
+        $planBody = json_decode((string) $requests[0]['options']['body'], true);
+        self::assertSame('fast', $planBody['level']);
+    }
+
+    /** Première question, JSON de plan invalide : repli question brute + recherche. */
+    public function testFirstQuestionWithInvalidPlanJsonFallsBackToRawQuestionAndSearches(): void
+    {
+        $question = 'Quels sont les meilleurs isolants pour des combles en 2026 ?';
+        $requests = [];
+        [$plan, $service] = $this->planFirstQuestion($question, '{"queries": [', $requests, extraResponses: [
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Isolants biosourcés', 'url' => 'https://isolants.example/page', 'content' => 'Extrait', 'engine' => 'duckduckgo'],
+            ]])),
+        ]);
+
+        // Sortie inexploitable : décision dédiée, mais la recherche est conservée.
+        self::assertSame(ChatResearchService::DECISION_INVALID, $plan['decision']);
+        self::assertSame([$question], $plan['web']);
+
+        $service->searchWeb($plan['web'], ChatMessageLevel::Standard);
+        $searches = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(1, $searches, 'La recherche de repli a bien lieu.');
+        parse_str((string) parse_url($searches[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame($question, $qs['q'], 'La question brute est recherchée telle quelle.');
+    }
+
+    /** « queries » d'un mauvais type : sortie inexploitable, repli question brute. */
+    public function testPlanWithWrongQueriesTypeIsInvalidGeneratorOutput(): void
+    {
+        $requests = [];
+        [$plan] = $this->planFirstQuestion('Capitale de la France ?', '{"queries": "pas une liste"}', $requests);
+
+        self::assertSame(ChatResearchService::DECISION_INVALID, $plan['decision']);
+        self::assertSame(['Capitale de la France ?'], $plan['web']);
+        self::assertSame([], $plan['shopping']);
+        self::assertSame([], $plan['meta']);
+    }
+
+    /** Requêtes web vides ou blanches : filtrées, décision « no_search ». */
+    public function testPlanWithEmptyQueryStringsDecidesNoSearch(): void
+    {
+        $requests = [];
+        [$plan] = $this->planFirstQuestion('Capitale de la France ?', '{"queries": ["", "  "]}', $requests);
+
+        self::assertSame(ChatResearchService::DECISION_NO_SEARCH, $plan['decision']);
+        self::assertSame([], $plan['web']);
+    }
+
+    /** Requête produit sans requête web : décision « shopping_search ». */
+    public function testPlanWithShoppingQueriesDecidesShoppingSearch(): void
+    {
+        $requests = [];
+        [$plan] = $this->planFirstQuestion('Un bon poêle à granulés pour 80 m² ?', '{"queries": [], "shopping": ["poêle à granulés"]}', $requests);
+
+        self::assertSame(ChatResearchService::DECISION_SHOPPING_SEARCH, $plan['decision']);
+        // Première question : la couche shopping ne dispense pas de la recherche
+        // générale de la question brute.
+        self::assertSame(['Un bon poêle à granulés pour 80 m² ?'], $plan['web']);
+        self::assertSame(['poêle à granulés'], $plan['shopping']);
+    }
+
+    /** Requêtes web planifiées : décision « general_search », question en tête. */
+    public function testPlanWithWebQueriesDecidesGeneralSearch(): void
+    {
+        $requests = [];
+        [$plan] = $this->planFirstQuestion('Quelle météo à Strasbourg ce week-end ?', '{"queries": ["météo Strasbourg"]}', $requests);
+
+        self::assertSame(ChatResearchService::DECISION_GENERAL_SEARCH, $plan['decision']);
+        // Première question : la question brute est recherchée en premier, la
+        // variante du L complète sans la remplacer.
+        self::assertSame(['Quelle météo à Strasbourg ce week-end ?', 'météo Strasbourg'], $plan['web']);
+        self::assertSame([], $plan['shopping']);
+    }
+
+    /** Outil spécialisé avec requête dédiée : décision « specialized_search ». */
+    public function testPlanWithMetaToolDedicatedQueryDecidesSpecializedSearch(): void
+    {
+        $wiki = $this->fauxMoteur('wikipedia', $this->sourcesFictives('wiki', 1));
+        $requests = [];
+        [$plan] = $this->planFirstQuestion(
+            'Histoire du poêle à granulés',
+            '{"queries": [], "meta": {"wikipedia": {"query": "poêle à granulés", "slots": 1}}}',
+            $requests,
+            $this->metaRegistry([$wiki]),
+        );
+
+        self::assertSame(ChatResearchService::DECISION_SPECIALIZED_SEARCH, $plan['decision']);
+        self::assertSame([], $plan['web']);
+        self::assertSame(['wikipedia' => ['query' => 'poêle à granulés', 'slots' => 1]], $plan['meta']);
+    }
+
+    /** Outil spécialisé sans requête dédiée (forme « slots » seule) : rien n'est lancé. */
+    public function testPlanWithMetaToolWithoutDedicatedQueryDecidesNoSearch(): void
+    {
+        $wiki = $this->fauxMoteur('wikipedia', $this->sourcesFictives('wiki', 1));
+        $requests = [];
+        [$plan] = $this->planFirstQuestion(
+            'Histoire du poêle à granulés',
+            '{"queries": [], "meta": {"wikipedia": 1}}',
+            $requests,
+            $this->metaRegistry([$wiki]),
+        );
+
+        // Sans requête dédiée, un outil spécialisé n'a pas de repli possible :
+        // il est écarté et la décision reste « no_search ».
+        self::assertSame(ChatResearchService::DECISION_NO_SEARCH, $plan['decision']);
+        self::assertSame([], $plan['meta']);
+        self::assertSame(0, $wiki->nbAppels, 'Aucun moteur n’est interrogé par la planification.');
     }
 }
 

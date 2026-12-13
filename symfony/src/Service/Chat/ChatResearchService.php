@@ -4,6 +4,7 @@ namespace App\Service\Chat;
 
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
+use App\Enum\ChatContextScope;
 use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\KeyValueKey;
@@ -166,14 +167,27 @@ final readonly class ChatResearchService
     /** Code de langue SearXNG pour biaiser les résultats de recherche. Public : réutilisé par les méta-moteurs. */
     public const SEARXNG_LANGUAGE = 'fr-FR';
 
+    /**
+     * Décision de recherche rendue par la planification, en plus des requêtes.
+     * Publiques : les pipelines s'en servent pour court-circuiter la recherche
+     * documentaire et l'instrumentation les journalise telles quelles.
+     * « no_search » est une décision du modèle, jamais un échec : une sortie
+     * inexploitable vaut « invalid_generator_output » et conserve la recherche.
+     */
+    public const DECISION_NO_SEARCH = 'no_search';
+    public const DECISION_GENERAL_SEARCH = 'general_search';
+    public const DECISION_SHOPPING_SEARCH = 'shopping_search';
+    public const DECISION_SPECIALIZED_SEARCH = 'specialized_search';
+    public const DECISION_INVALID = 'invalid_generator_output';
+
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
-Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
-de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"], "meta": {"outil": {"query": "requête dédiée", "slots": 2}}},
-sans texte autour, sans explication.
-- "queries" : entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons) pour
-  les informations générales de la question.
+Tu décides quelles recherches web sont nécessaires pour répondre à une demande. Réponds UNIQUEMENT avec un objet JSON
+de la forme {"queries": [], "shopping": [], "meta": {}}, sans texte autour, sans explication.
+- "queries" : entre 0 et 5 requêtes web courtes, précises et indépendantes (pas de doublons) pour
+  les informations générales de la demande. Une liste vide [] signifie qu'aucune recherche web
+  générale n'est nécessaire : ce n'est ni une erreur ni une recherche échouée.
 - "shopping" : requêtes de recherche de PRODUITS à acheter (prix, comparaison, achat d'un article
-  précis) — liste vide [] si la question ne porte pas sur un achat.
+  précis) — liste vide [] si la demande ne porte pas sur un achat.
 - "meta" : répartition des {meta_slots} sources entre les outils de recherche que TU choisis de
   lancer, sous la forme {"identifiant d'outil": {"query": "requête dédiée", "slots": 2}}. Rien
   n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé. Chaque outil
@@ -182,9 +196,22 @@ sans texte autour, sans explication.
   ne dépasse pas {meta_slots}, et les slots non attribués reviennent à la recherche web générale.
   Exemple : {"reddit": {"query": "retour d'expérience poêle à granulés", "slots": 2}, "wikipedia": {"query": "poêle à granulés", "slots": 1}}
 {meta_tools}
+Quand aucune recherche n'est nécessaire :
+- une demande conversationnelle n'est pas un sujet de recherche : une confirmation, une salutation, une
+  traduction, une reformulation, un résumé ou une répétition d'un contenu fourni se répondent sans
+  recherche ;
+- une information déjà présente dans la conversation ou dans le contexte ne doit pas être recherchée à
+  nouveau sans raison ;
+- ne transforme jamais une instruction en requête documentaire : réponds alors {"queries": [], "shopping": [], "meta": {}}.
+Quand une recherche est nécessaire (actualité, météo, prix, faits, chiffres, dates, procédures, versions
+ou modèles récents, littérature scientifique), cherche réellement : une demande courte peut exiger une recherche.
+Exemples sans recherche : « Réponds juste "ok" », « Dis simplement bonjour », « Traduis cette phrase »,
+« Reformule ce paragraphe », « Résume le texte fourni » → {"queries": [], "shopping": [], "meta": {}}.
+Exemples avec recherche : « Météo actuelle à Strasbourg », « Prix actuel de l'électricité », « Dernières
+versions d'un logiciel », « Comparaison de modèles locaux actuels », « Recherche scientifique sur une maladie ».
 Règles impératives :
 - Rédige chaque requête en {language}.
-- Si la question porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
+- Si la demande porte sur un pays ou un contexte local (ex. la France), conserve ce contexte géographique dans les requêtes : ajoute le nom du pays et des termes locaux si nécessaire.
 PROMPT;
 
     /**
@@ -789,12 +816,14 @@ PROMPT;
      * question porte sur un achat requêtes produit « shopping » routées vers les
      * moteurs e-commerce (métamoteur + catégorie SearXNG « shopping », cf.
      * searchWeb()), et sélection des méta-moteurs à lancer (cf. metaSelection()).
-     * Vide des deux listes de requêtes = relance sans recherche (le modèle a
-     * jugé le contexte suffisant) : la sélection de méta-moteurs est alors
-     * ignorée, aucune source spécialisée n'a de sens sans question.
+     * La clé « decision » dit ce qui doit être lancé et distingue une décision du
+     * modèle (« no_search » : rien à chercher, y compris sur la première question
+     * d'une conversation) d'une sortie inexploitable
+     * (« invalid_generator_output » : repli sur la question brute, la recherche
+     * documentaire n'est jamais supprimée par une erreur de génération).
      * Public : le mode Investigation planifie son premier tour via ce mécanisme.
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>, decision: string}
      */
     public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
@@ -813,17 +842,18 @@ PROMPT;
      *
      * @param string $recentContext derniers échanges déjà mis en forme ('' si aucun)
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>, decision: string}
      */
     private function planQueriesWithContext(string $question, ChatMessageLevel $level, bool $followup, string $recentContext): array
     {
         if (trim($question) === '') {
-            return ['web' => [], 'shopping' => [], 'meta' => []];
+            return self::emptyPlan(self::DECISION_NO_SEARCH);
         }
         $maxQueries = in_array($level, [ChatMessageLevel::Local, ChatMessageLevel::Deep, ChatMessageLevel::Investigation], true) ? 5 : 3;
         // Relance (réponse assistant antérieure) : le profil avec raisonnement
-        // léger décide si une recherche est nécessaire ; première question :
-        // recherche systématique via le profil « fast » habituel.
+        // léger décide si une recherche est nécessaire ; première question : le
+        // profil « fast » habituel, qui peut désormais lui aussi conclure qu'il
+        // n'y a rien à chercher.
         try {
             $raw = $this->middlewareClient->chat(
                 [
@@ -842,16 +872,16 @@ PROMPT;
             }
             // Échec de la planification (ex. profil fast_low pas encore déployé
             // côté middleware) : repli sur la question brute, la recherche a lieu.
-            return ['web' => [$question], 'shopping' => [], 'meta' => []];
+            return self::invalidPlan($question);
         }
         try {
             $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return ['web' => [$question], 'shopping' => [], 'meta' => []];
+            return self::invalidPlan($question);
         }
         $web = $data['queries'] ?? [];
         if (!is_array($web)) {
-            return ['web' => [$question], 'shopping' => [], 'meta' => []];
+            return self::invalidPlan($question);
         }
         $cleanWeb = array_values(array_filter(
             array_map(static fn ($q) => is_string($q) ? trim($q) : '', $web),
@@ -866,15 +896,24 @@ PROMPT;
                 static fn (string $q) => $q !== '',
             ))
             : [];
-        // Relance : listes vides = décision explicite « répondre sans recherche ».
-        if ($cleanWeb === [] && $cleanShopping === [] && $followup) {
-            return ['web' => [], 'shopping' => [], 'meta' => []];
+        // Aucune requête web ni produit : décision explicite « répondre sans
+        // recherche », sur une relance comme sur la première question d'une
+        // conversation. Les outils spécialisés ne survivent à cette décision que
+        // s'ils portent leur propre requête dédiée (metaSelection() écarte les
+        // autres, faute de requête de repli).
+        if ($cleanWeb === [] && $cleanShopping === []) {
+            $metaOnly = $this->metaSelection($data['meta'] ?? null, $level, []);
+
+            return $metaOnly === []
+                ? self::emptyPlan(self::DECISION_NO_SEARCH)
+                : ['web' => [], 'shopping' => [], 'meta' => $metaOnly, 'decision' => self::DECISION_SPECIALIZED_SEARCH];
         }
-        // Première question : la question originale est toujours recherchée en
-        // premier (comme dans l'ancien agent) : les variantes du LLM la
-        // complètent sans jamais la remplacer (identifiants, formulations
-        // exactes). En relance, seules les requêtes autonomes du LLM comptent
-        // (la question « approfondir » ne doit pas être cherchée telle quelle).
+        // Requêtes web demandées : sur une première question, la question
+        // originale est recherchée en premier (comme dans l'ancien agent), les
+        // variantes du LLM la complètent sans jamais la remplacer (identifiants,
+        // formulations exactes). En relance, seules les requêtes autonomes du LLM
+        // comptent (la question « approfondir » ne doit pas être cherchée telle
+        // quelle).
         $all = $followup ? $cleanWeb : array_merge([$question], $cleanWeb);
         $seen = [];
         $unique = [];
@@ -897,13 +936,65 @@ PROMPT;
             $uniqueShopping[] = $q;
         }
 
+        $webQueries = array_slice($unique, 0, $maxQueries);
+        $shoppingQueries = array_slice($uniqueShopping, 0, self::MAX_SHOPPING_QUERIES);
+        // Rien n'est lancé automatiquement : la sélection vient du modèle, et un
+        // identifiant inconnu ou désactivé est écarté.
+        $meta = $this->metaSelection($data['meta'] ?? null, $level, $webQueries);
+
         return [
-            'web' => array_slice($unique, 0, $maxQueries),
-            'shopping' => array_slice($uniqueShopping, 0, self::MAX_SHOPPING_QUERIES),
-            // Rien n'est lancé automatiquement : la sélection vient du modèle,
-            // et un identifiant inconnu ou désactivé est écarté.
-            'meta' => $this->metaSelection($data['meta'] ?? null, $level, array_slice($unique, 0, $maxQueries)),
+            'web' => $webQueries,
+            'shopping' => $shoppingQueries,
+            'meta' => $meta,
+            'decision' => $this->planDecision($webQueries, $shoppingQueries, $meta),
         ];
+    }
+
+    /**
+     * Décision de recherche déduite des listes validées : la couche shopping
+     * d'abord (elle est lancée dès qu'une requête produit existe), puis la
+     * recherche web générale, puis les outils spécialisés seuls.
+     *
+     * @param array<int, string> $web
+     * @param array<int, string> $shopping
+     * @param array<string, array{query: string, slots: int}> $meta
+     */
+    private function planDecision(array $web, array $shopping, array $meta): string
+    {
+        if ($shopping !== []) {
+            return self::DECISION_SHOPPING_SEARCH;
+        }
+        if ($web !== []) {
+            return self::DECISION_GENERAL_SEARCH;
+        }
+        if ($meta !== []) {
+            return self::DECISION_SPECIALIZED_SEARCH;
+        }
+
+        return self::DECISION_NO_SEARCH;
+    }
+
+    /**
+     * Plan sans requête, porteur de sa décision.
+     *
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>, decision: string}
+     */
+    private static function emptyPlan(string $decision): array
+    {
+        return ['web' => [], 'shopping' => [], 'meta' => [], 'decision' => $decision];
+    }
+
+    /**
+     * Sortie de planification inexploitable (exception du middleware, JSON
+     * invalide, « queries » de mauvais type) : repli sur la question brute, comme
+     * avant. Une erreur de génération ne doit jamais retirer sa recherche à une
+     * question qui en avait besoin — d'où une décision distincte de « no_search ».
+     *
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>, decision: string}
+     */
+    private function invalidPlan(string $question): array
+    {
+        return ['web' => [$question], 'shopping' => [], 'meta' => [], 'decision' => self::DECISION_INVALID];
     }
 
     /**
@@ -1452,6 +1543,9 @@ PROMPT;
      * conversation en tours user/assistant (questions de suivi) et message user
      * final portant la question courante, les requêtes et les extraits.
      *
+     * Portée « Relevant » : le rédacteur ne reçoit du profil que les lignes qui
+     * touchent la question courante, et la mémoire déjà filtrée par la question.
+     *
      * @param array<int, string> $queries
      * @param array<int, array{id: int, title: string, url: string, content: string}> $sources
      * @return array<int, array{role: string, content: string}>
@@ -1468,6 +1562,8 @@ PROMPT;
             $conversation->getUser(),
             $this->synthesisUserContent($question, $queries, $sources, $maxWords, $level),
             self::HISTORY_MESSAGES,
+            ChatContextScope::Relevant,
+            trim($question.' '.implode(' ', $queries).' '.implode(' ', array_column($sources, 'title'))),
         );
     }
 

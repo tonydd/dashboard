@@ -4,6 +4,7 @@ namespace App\Tests\Service\Chat;
 
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
+use App\Entity\ChatUserProfile;
 use App\Entity\DashboardUser;
 use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
@@ -23,6 +24,7 @@ use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -65,12 +67,12 @@ final class ChatLocalPipelineServiceTest extends TestCase
             ->setStatus($status);
     }
 
-    private function contextBuilder(ChatMessageRepository $messagesRepo): ChatContextBuilder
+    private function contextBuilder(ChatMessageRepository $messagesRepo, ?ChatUserProfileRepository $profiles = null, ?ChatMessageRepository $memoryRepo = null): ChatContextBuilder
     {
         $memoryService = new ChatMemoryService(
             $this->createMock(EntityManagerInterface::class),
-            $this->createMock(ChatMessageRepository::class),
-            $this->createMock(ChatUserProfileRepository::class),
+            $memoryRepo ?? $this->createMock(ChatMessageRepository::class),
+            $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'),
             new NullLogger(),
         );
@@ -78,13 +80,111 @@ final class ChatLocalPipelineServiceTest extends TestCase
         return new ChatContextBuilder($messagesRepo, $memoryService);
     }
 
+    /* ----- Réponse directe (aucune recherche nécessaire) et sections personnelles ----- */
+
+    /**
+     * Premier plan sans aucune recherche (ni web, ni shopping, ni méta) : le
+     * pipeline court-circuite la boucle, streame une synthèse directe avec la
+     * variante « aucune recherche web n'a été faite », et n'émet que
+     * « planning » puis « synthesis » — aucun /search, aucun /extract.
+     */
+    public function testFirstQuestionWithoutResearchNeededAnswersDirectly(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($conversation->getUser()))->setProfile('Habite à Lyon.'));
+        $memoryRepo = $this->createMock(ChatMessageRepository::class);
+        $memoryRepo->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière a été entretenue en octobre.')->setKeywords(['chaudière']),
+        ]);
+
+        $requests = [];
+        $responses = [
+            // 1. planification : aucune requête, aucun outil
+            $this->chatResponse('{"queries": [], "shopping": [], "meta": {}}'),
+            // 2. synthèse directe streamée
+            $this->streamResponse(['Bonjour ! Que puis-je faire pour toi ?']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $this->keyValues(), null, $profiles, $memoryRepo);
+
+        $events = [];
+        $result = $service->runWithEvents($assistantMessage, static function (string $event, array $payload) use (&$events): void {
+            $events[] = [$event, $payload];
+        });
+
+        self::assertSame('Bonjour ! Que puis-je faire pour toi ?', $result['content']);
+        self::assertSame([], $result['sources'], 'Aucune source : la réponse est directe.');
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')), 'Décision « no_search » : aucun appel /search.');
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/extract')), 'Décision « no_search » : aucun appel /extract.');
+
+        // Étapes émises : planification puis synthèse directe, rien d'autre.
+        $stages = array_values(array_map(
+            static fn (array $e): string => (string) ($e[1]['stage'] ?? ''),
+            array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
+        ));
+        self::assertSame(['planning', 'synthesis'], $stages, 'Aucun tour de recherche ni évaluation émis.');
+
+        // Le prompt de synthèse est la variante directe : il annonce qu'aucune
+        // recherche web n'a été faite, sans section sources ni mémoire.
+        $chatCalls = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
+        self::assertCount(2, $chatCalls, 'Exactement deux appels LLM : planification + synthèse.');
+        $synthesisBody = json_decode((string) $chatCalls[1]['options']['body'], true);
+        self::assertStringContainsString("aucune recherche web n'a été faite", $synthesisBody['messages'][0]['content'], 'Le system prompt est la variante directe.');
+        self::assertCount(2, $synthesisBody['messages'], 'System + question courante seule, sans historique ni mémoire.');
+    }
+
+    /**
+     * Instrumentation : une génération journalise exactement une ligne de trace,
+     * avec la décision de recherche, les compteurs d'appels et les volumes de
+     * contexte — jamais la question ni le contenu du profil (données
+     * personnelles).
+     */
+    public function testPipelineLogsOneTraceLineWithDecisionAndContextVolumes(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($conversation->getUser()))->setProfile('Habite à Lyon avec une chaudière à granulés.'));
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": [], "shopping": [], "meta": {}}'),
+            $this->streamResponse(['ok']),
+        ];
+        $traces = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('info')->willReturnCallback(static function (string $message, array $context = []) use (&$traces): void {
+            $traces[] = ['message' => $message, 'context' => $context];
+        });
+
+        $service = $this->service($this->httpMock($requests, $responses), $messagesRepo, $this->keyValues(), null, $profiles, null, $logger);
+        $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertCount(1, $traces, 'Une seule ligne de trace par génération.');
+        self::assertSame('Chat local : pipeline terminé', $traces[0]['message']);
+        $context = $traces[0]['context'];
+        self::assertSame(ChatResearchService::DECISION_NO_SEARCH, $context['research_decision'], 'La décision de recherche est tracée.');
+        self::assertSame(0, $context['search_turns'], 'Aucun tour de recherche.');
+        self::assertSame(0, $context['assessment_calls'], 'Aucune évaluation.');
+        self::assertSame(1, $context['synthesis_calls'], 'Une seule synthèse.');
+        self::assertSame(2, $context['llm_calls'], 'Planification + synthèse.');
+        self::assertSame(0, $context['context_profile_chars'], 'Question sans rapport avec le profil : aucun profil transmis.');
+        self::assertSame(0, $context['context_memory_chars'], 'Question sans mot significatif : aucune mémoire transmise.');
+        self::assertGreaterThan(0, $context['context_total_chars'], 'Les volumes de contexte sont mesurés.');
+        self::assertArrayNotHasKey('question', $context, 'Aucune donnée personnelle dans la trace.');
+    }
+
     /** Pipeline du mode local branché sur un middleware mocké (réponses ordonnées). */
-    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues, ?ChatMetaEngineRegistry $metaEngines = null): ChatLocalPipelineService
+    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues, ?ChatMetaEngineRegistry $metaEngines = null, ?ChatUserProfileRepository $profiles = null, ?ChatMessageRepository $memoryRepo = null, ?LoggerInterface $logger = null): ChatLocalPipelineService
     {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
         $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues), $metaEngines);
 
-        return new ChatLocalPipelineService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
+        return new ChatLocalPipelineService($client, $research, $this->contextBuilder($messagesRepo, $profiles, $memoryRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues), $logger);
     }
 
     private function conversation(): array
@@ -465,7 +565,9 @@ final class ChatLocalPipelineServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            $this->chatResponse('{"queries": []}'),
+            // Plan d'une première question : une requête, la recherche web
+            // s'arrête dès que son quota de slots est rempli.
+            $this->chatResponse('{"queries": ["comparatif chauffe-eau thermodynamique"]}'),
             $this->searchResponse($turnOne),
             $this->extractResponse([]),
             $this->chatResponse('{"decision": "research_more", "reason": "manque", "next_queries": ["recoupement"]}'),
@@ -605,8 +707,12 @@ final class ChatLocalPipelineServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            // Plan sans variante : la question brute reste la seule requête.
-            $this->chatResponse('{"queries": []}'),
+            // Plan d'une première question : une requête, donc deux recherches
+            // web qui rendent la même page (dédupliquée par URL).
+            $this->chatResponse('{"queries": ["guide chauffe-eau"]}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
             $this->searchResponse([
                 ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
             ]),
@@ -707,5 +813,143 @@ final class ChatLocalPipelineServiceTest extends TestCase
         self::assertStringContainsString('"wiki" (Faux moteur wiki)', $system, 'Le moteur autorisé est présenté au modèle.');
         self::assertStringContainsString('"searxng" (Recherche web générale)', $system, 'La recherche web générale est un outil à part entière.');
         self::assertStringContainsString('Budget : 5 sources', $system, 'Le quota du mode local est annoncé au modèle.');
+    }
+
+    /**
+     * L'évaluateur (scope None) ne reçoit ni profil utilisateur ni mémoire :
+     * son prompt ne peut pas fuiter de données personnelles vers le modèle.
+     */
+    public function testAssessmentPromptCarriesNoProfileNorMemory(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($conversation->getUser()))->setProfile('Habite à Lyon avec une chaudière à granulés.'));
+        $memoryRepo = $this->createMock(ChatMessageRepository::class);
+        $memoryRepo->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière a été entretenue en octobre.')->setKeywords(['chaudière']),
+        ]);
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["chaudière à granulés avis"]}'),
+            $this->searchResponse([
+                ['title' => 'Retour d\'expérience chaudière', 'url' => 'https://retour.example/chaudiere', 'content' => 'rendement confirmé'],
+            ]),
+            // Deuxième requête du tour (question brute + variante) : quota non atteint.
+            $this->searchResponse([]),
+            $this->extractResponse([]),
+            $this->chatResponse('{"decision": "answer", "reason": "sources suffisantes"}'),
+            $this->streamResponse(['Synthèse finale.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $this->keyValues(), null, $profiles, $memoryRepo);
+
+        $service->runWithEvents($assistantMessage, static function (): void {});
+
+        // Le prompt d'évaluation ne contient ni la section profil ni la
+        // section mémoire, contrairement à la synthèse (scope Relevant).
+        $prompts = [];
+        foreach ($requests as $request) {
+            if (!str_contains($request['url'], '/v1/chat/completions')) {
+                continue;
+            }
+            $body = json_decode((string) $request['options']['body'], true);
+            $prompts[] = (string) $body['messages'][0]['content'];
+        }
+        $assessment = array_values(array_filter(
+            $prompts,
+            static fn (string $prompt): bool => str_contains($prompt, 'Tu évalues si des extraits'),
+        ));
+        self::assertCount(1, $assessment, 'Un seul appel d\'évaluation sur le tour.');
+        self::assertStringNotContainsString('Profil utilisateur', $assessment[0], 'Aucun profil dans le prompt d\'évaluation.');
+        self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $assessment[0], 'Aucune mémoire dans le prompt d\'évaluation.');
+    }
+
+    /** Un plan « shopping » sans requête web déclenche bien la recherche (métamoteur + catégorie SearXNG). */
+    public function testShoppingPlanStillSearchesWithoutWebQueries(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            // 1. planification : requête produit, aucune requête web générale
+            $this->chatResponse('{"queries": [], "shopping": ["poêle à granulés"]}'),
+            // 2. métamoteur shopping (première requête produit)
+            new MockResponse(json_encode([
+                'results' => [
+                    ['site' => 'amazon.fr', 'title' => 'Poêle granulés 7 kW', 'price' => '1499,00 €', 'url' => 'https://www.amazon.fr/dp/p1'],
+                ],
+            ])),
+            // 3. catégorie SearXNG « shopping »
+            $this->searchResponse([
+                ['title' => 'Poêle granulés AliExpress', 'url' => 'https://fr.aliexpress.com/item/2.html', 'content' => '1280 €'],
+            ]),
+            // 4. recherche générale : sur une première question, la question
+            //    brute est cherchée en plus de la requête produit
+            $this->searchResponse([]),
+            // 5. extraction plein texte des offres retenues
+            $this->extractResponse([]),
+            // 6. évaluation : un tour suffit
+            $this->chatResponse('{"decision": "answer", "reason": "offres suffisantes"}'),
+            // 7. synthèse finale streamée
+            $this->streamResponse(['Voici les offres trouvées.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        // Une recherche produit passe par la catégorie SearXNG « shopping » et par
+        // le métamoteur : la décision « shopping_search » n'est pas court-circuitée.
+        $searches = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertGreaterThanOrEqual(1, count($searches), 'Le plan shopping déclenche bien une recherche.');
+        parse_str((string) parse_url($searches[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame('poêle à granulés', $qs['q'], 'La requête produit est transmise telle quelle à SearXNG.');
+        self::assertSame('shopping', $qs['categories'], 'La recherche passe par la catégorie « shopping ».');
+        self::assertCount(1, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/shopping')), 'Le métamoteur shopping est appelé avec la requête produit.');
+        self::assertContains('https://www.amazon.fr/dp/p1', array_column($result['sources'], 'url'), 'Les offres produits entrent dans les sources cumulées.');
+    }
+
+    /** Un plan JSON illisible déclenche le repli sur la question brute. */
+    public function testInvalidPlanJsonStillSearchesTheRawQuestion(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            // 1. planification : sortie inexploitable (pas du JSON)
+            $this->chatResponse('pas du json'),
+            // 2. recherche générale de la question brute (repli)
+            $this->searchResponse([
+                ['title' => 'Source brute', 'url' => 'https://brut.example/page', 'content' => 'extrait', 'engine' => 'duckduckgo'],
+            ]),
+            // 3. extraction plein texte de la source trouvée
+            $this->extractResponse([]),
+            // 4. évaluation : un tour suffit
+            $this->chatResponse('{"decision": "answer", "reason": "couvert"}'),
+            // 5. synthèse finale streamée
+            $this->streamResponse(['Réponse malgré le repli.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        $searches = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(1, $searches, 'Une seule recherche : la question brute du repli.');
+        parse_str((string) parse_url($searches[0]['url'], PHP_URL_QUERY), $qs);
+        self::assertSame(
+            'Comparatif fiabilité des chauffe-eaux thermodynamiques en 2026 ?',
+            $qs['q'],
+            'La question brute est recherchée telle quelle.',
+        );
+        self::assertSame('Réponse malgré le repli.', $result['content']);
     }
 }

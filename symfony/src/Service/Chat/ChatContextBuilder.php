@@ -5,6 +5,7 @@ namespace App\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\DashboardUser;
+use App\Enum\ChatContextScope;
 use App\Enum\ChatMessageRole;
 use App\Repository\ChatMessageRepository;
 
@@ -71,14 +72,24 @@ PROMPT;
      * réutilisé par le cache KV, alors que la mémoire dépend de la question
      * courante et reste en fin de $currentUserContent.
      *
+     * $scope décide de ce que reçoivent les sections personnelles : le rédacteur
+     * d'une recherche n'a besoin que du profil touchant la question
+     * (ChatContextScope::Relevant), l'évaluateur de suffisance d'aucune
+     * (ChatContextScope::None). Le défaut reste le comportement historique.
+     *
+     * $relevanceText est le texte sur lequel la sélection du profil pertinent se
+     * fait (question + requêtes + sujets des sources) : les libellés et
+     * instructions du message user ne doivent pas y entrer, ils feraient
+     * correspondre des lignes du profil sans rapport avec la demande.
+     *
      * @return array<int, array{role: string, content: string}>
      */
-    public function buildSynthesis(string $systemPrompt, ChatConversation $conversation, ?DashboardUser $user, string $currentUserContent, int $window = 20): array
+    public function buildSynthesis(string $systemPrompt, ChatConversation $conversation, ?DashboardUser $user, string $currentUserContent, int $window = 20, ChatContextScope $scope = ChatContextScope::Full, string $relevanceText = ''): array
     {
         $recent = $this->recentTurns($conversation, $window);
         $lastUserMessage = $this->lastUserMessage($recent);
 
-        $prompt = [['role' => 'system', 'content' => $systemPrompt.$this->profileSection($user)]];
+        $prompt = [['role' => 'system', 'content' => $systemPrompt.$this->profileSection($user, $scope, $lastUserMessage, $relevanceText)]];
         foreach ($recent as $message) {
             if ($lastUserMessage !== null && $message === $lastUserMessage) {
                 // Question courante : jamais dupliquée dans l'historique.
@@ -88,10 +99,34 @@ PROMPT;
         }
         $prompt[] = [
             'role' => 'user',
-            'content' => $currentUserContent.$this->memorySection($user, $lastUserMessage),
+            'content' => $currentUserContent.$this->memorySection($user, $lastUserMessage, $scope),
         ];
 
         return $prompt;
+    }
+
+    /**
+     * Volumes d'un prompt déjà construit, pour l'instrumentation du pipeline :
+     * taille totale, part du profil et part de la mémoire. Seuls les volumes sont
+     * journalisés, jamais le contenu (données personnelles).
+     *
+     * @param array<int, array{role: string, content: string}> $messages
+     *
+     * @return array{total_chars: int, profile_chars: int, memory_chars: int}
+     */
+    public function contextStats(array $messages): array
+    {
+        $total = 0;
+        $profile = 0;
+        $memory = 0;
+        foreach ($messages as $message) {
+            $content = (string) ($message['content'] ?? '');
+            $total += mb_strlen($content);
+            $profile += $this->sectionChars($content, ChatMemoryService::PROFILE_SECTION_HEADER, ChatMemoryService::MEMORY_SECTION_HEADER);
+            $memory += $this->sectionChars($content, ChatMemoryService::MEMORY_SECTION_HEADER);
+        }
+
+        return ['total_chars' => $total, 'profile_chars' => $profile, 'memory_chars' => $memory];
     }
 
     /**
@@ -183,14 +218,22 @@ PROMPT;
      * vide si aucun profil extrait. Ajoutée au system prompt de tous les modes
      * (derrière la constante du mode, qui reste le préfixe commun) : le profil
      * est durable, seule la consolidation nocturne le réécrit.
+     *
+     * $scope restreint ce qui est transmis : « Relevant » ne garde que les lignes
+     * du profil qui touchent la question courante, « None » ne transmet rien.
      */
-    private function profileSection(?DashboardUser $user): string
+    private function profileSection(?DashboardUser $user, ChatContextScope $scope = ChatContextScope::Full, ?ChatMessage $lastUserMessage = null, string $relevanceText = ''): string
     {
-        if (!$user instanceof DashboardUser) {
+        if (!$user instanceof DashboardUser || $scope === ChatContextScope::None) {
             return '';
         }
 
-        $profile = $this->memoryService->buildProfileSection($user);
+        $profile = $scope === ChatContextScope::Relevant
+            ? $this->memoryService->buildRelevantProfileSection(
+                $user,
+                $relevanceText !== '' ? $relevanceText : ($lastUserMessage?->getContent() ?? ''),
+            )
+            : $this->memoryService->buildProfileSection($user);
 
         return $profile === '' ? '' : "\n\n".$profile;
     }
@@ -198,11 +241,13 @@ PROMPT;
     /**
      * Section « mémoire » (résumés indexés de l'utilisateur) cherchée à partir
      * du dernier message user, ou chaîne vide si aucune mémoire pertinente.
-     * Précédée d'une ligne vide.
+     * Précédée d'une ligne vide. Ignorée pour ChatContextScope::None : les
+     * résumés de conversations sont des données personnelles sans usage pour un
+     * appel qui ne les a pas demandées.
      */
-    private function memorySection(?DashboardUser $user, ?ChatMessage $lastUserMessage): string
+    private function memorySection(?DashboardUser $user, ?ChatMessage $lastUserMessage, ChatContextScope $scope = ChatContextScope::Full): string
     {
-        if (!$user instanceof DashboardUser || !$lastUserMessage instanceof ChatMessage) {
+        if (!$user instanceof DashboardUser || !$lastUserMessage instanceof ChatMessage || $scope === ChatContextScope::None) {
             return '';
         }
 
@@ -211,5 +256,21 @@ PROMPT;
         );
 
         return $memory === '' ? '' : "\n\n".$memory;
+    }
+
+    /**
+     * Taille d'une section ouverte par $header dans un contenu, jusqu'au prochain
+     * en-tête de section s'il la suit.
+     */
+    private function sectionChars(string $content, string $header, ?string $nextHeader = null): int
+    {
+        $start = mb_strpos($content, $header);
+        if ($start === false) {
+            return 0;
+        }
+        $end = $nextHeader === null ? false : mb_strpos($content, $nextHeader, $start + mb_strlen($header));
+        $tail = $end === false ? mb_substr($content, $start) : mb_substr($content, $start, $end - $start);
+
+        return mb_strlen($tail);
     }
 }

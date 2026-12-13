@@ -5,6 +5,7 @@ namespace App\Tests\Service\Chat;
 use App\Entity\ChatConversation;
 use App\Entity\ChatMessage;
 use App\Entity\ChatUserProfile;
+use App\Enum\ChatContextScope;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Repository\ChatMessageRepository;
@@ -457,5 +458,79 @@ final class ChatContextBuilderTest extends TestCase
         self::assertSame('system', $prompt[0]['role']);
         self::assertStringNotContainsString('CONTEXTE MÉMOIRE', $prompt[0]['content']);
         self::assertStringNotContainsString('déjà connu', $prompt[0]['content']);
+    }
+
+    /* ----- Portées du contexte (ChatContextScope) ----- */
+
+    /**
+     * Portée None (évaluateur de suffisance) : ni profil ni mémoire dans le
+     * prompt de synthèse, contrairement au comportement par défaut (Full).
+     */
+    public function testBuildSynthesisScopeNoneOmitsProfileAndMemory(): void
+    {
+        $user = new DashboardUser('scope-none-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?'),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile('Habite à Lyon.'));
+        $memoryRepository = $this->createMock(ChatMessageRepository::class);
+        $memoryRepository->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière chauffe bien.')->setKeywords(['chaudière']),
+        ]);
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($memoryRepository, $profiles));
+        $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20, ChatContextScope::None);
+
+        $system = $prompt[0]['content'];
+        self::assertStringNotContainsString('Profil utilisateur :', $system, 'Portée None : pas de profil dans le system.');
+        self::assertStringNotContainsString(self::MEMORY_HEADER, $system, 'Portée None : pas de mémoire dans le system.');
+        $last = $prompt[array_key_last($prompt)];
+        self::assertStringNotContainsString(self::MEMORY_HEADER, $last['content'], 'Portée None : pas de mémoire en fin de message user.');
+        self::assertStringNotContainsString('Profil utilisateur :', $last['content'], 'Portée None : pas de profil en fin de message user.');
+    }
+
+    /**
+     * Portée Relevant (rédacteur du pipeline) : seules les lignes du profil qui
+     * partagent un mot avec la question sont transmises, et la mémoire
+     * pertinente reste en fin de message user.
+     */
+    public function testBuildSynthesisScopeRelevantKeepsOnlyProfileLinesMatchingTheQuestion(): void
+    {
+        $user = new DashboardUser('scope-relevant-user');
+        $conversation = (new ChatConversation())->setUser($user)->setTitle('t');
+        $messages = [
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::User)->setContent('Et pour la chaudière ?'),
+        ];
+        $repository = $this->createMock(ChatMessageRepository::class);
+        $repository->method('findByConversationOrdered')->willReturn($messages);
+
+        $profile = "La maison est chauffée par une pompe à chaleur.\nLe véhicule est une Citroën électrique.\nLa chaudière à condensation a été installée en 2023.";
+        $profiles = $this->createMock(ChatUserProfileRepository::class);
+        $profiles->method('findProfile')->willReturn((new ChatUserProfile($user))->setProfile($profile));
+        $memoryRepository = $this->createMock(ChatMessageRepository::class);
+        $memoryRepository->method('searchKeywords')->willReturn([
+            (new ChatMessage())->setConversation($conversation)->setRole(ChatMessageRole::Assistant)
+                ->setStatus(ChatMessageStatus::Done)->setContent('x')
+                ->setSummary('La chaudière chauffe bien.')->setKeywords(['chaudière']),
+        ]);
+
+        $builder = new ChatContextBuilder($repository, $this->memoryService($memoryRepository, $profiles));
+        $prompt = $builder->buildSynthesis('System prompt', $conversation, $user, 'Question', 20, ChatContextScope::Relevant);
+
+        $system = $prompt[0]['content'];
+        self::assertStringContainsString('La chaudière à condensation a été installée en 2023.', $system, 'Portée Relevant : la ligne du profil qui touche la question est conservée.');
+        self::assertStringNotContainsString('pompe à chaleur', $system, 'Portée Relevant : les lignes hors sujet sont écartées.');
+        self::assertStringNotContainsString('Citroën', $system, 'Portée Relevant : les lignes hors sujet sont écartées.');
+
+        $last = $prompt[array_key_last($prompt)];
+        self::assertStringContainsString(self::MEMORY_HEADER, $last['content'], 'La mémoire pertinente reste en fin de message user.');
+        self::assertStringContainsString('La chaudière chauffe bien.', $last['content']);
     }
 }
