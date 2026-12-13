@@ -130,7 +130,7 @@ final readonly class ChatAdminService
     /**
      * Sauvegarde la configuration LLM côté middleware.
      *
-     * @param array<string, mixed> $profiles profils par mode (fast|standard|deep)
+     * @param array<string, mixed> $profiles profils par mode ou usage, incluant les profils historiques
      * @param array<string, mixed> $server   paramètres de démarrage llama-server
      * @return array{ok: bool, restarted: bool, message: string} message lisible pour le flash admin
      */

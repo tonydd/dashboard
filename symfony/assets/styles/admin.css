@@ -5,9 +5,10 @@
 .admin-page {
   display: grid;
   gap: 16px;
-  width: min(960px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  /* Plafond supprimé : pleine largeur, respiration via la marge interne. */
+  padding: 24px clamp(16px, 2.5vw, 40px);
 }
 
 .admin-page .status-header {
@@ -561,6 +562,330 @@
 
 .chat-admin-reset:hover {
   background: rgb(220 38 38 / 10%);
+}
+
+/* Mise en page de la page « Chat IA » : sommaire collant à gauche, sections
+ * numérotées à droite. La page est longue (10 profils, 5 groupes de réglages
+ * serveur) : le sommaire évite de remonter en haut pour changer de section. */
+
+.chat-admin-header {
+  gap: 12px 16px;
+}
+
+.chat-admin-header h1 {
+  font-size: clamp(22px, 2.2vw, 30px);
+}
+
+.chat-admin-lead {
+  flex: 1 1 100%;
+  margin: 0;
+  max-width: 110ch;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.chat-admin-health {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0;
+}
+
+.chat-admin-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+.chat-admin-content {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (min-width: 1180px) {
+  .chat-admin-layout {
+    grid-template-columns: minmax(0, 230px) minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .chat-admin-toc {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+  }
+}
+
+.chat-admin-toc {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.chat-admin-toc-title,
+.chat-admin-legend h3 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.chat-admin-toc-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-admin-toc-list a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.chat-admin-toc-list a:hover,
+.chat-admin-toc-list a:focus-visible {
+  background: rgb(59 130 246 / 8%);
+  color: var(--accent-cool);
+}
+
+/* Pastille numérotée d'une section, reprise dans le sommaire. */
+.chat-admin-step {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgb(59 130 246 / 12%);
+  color: var(--accent-cool);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.chat-admin-legend {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.chat-admin-legend ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-admin-legend li {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted, #8b93a7);
+}
+
+/* Une section = un titre numéroté, un badge d'impact, un chapeau, du contenu. */
+.chat-admin-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-admin-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.chat-admin-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 17px;
+}
+
+/* Les deux sections d'un même formulaire sont séparées par un filet. */
+.chat-admin-section + .chat-admin-section {
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* Les ancres du sommaire ne collent pas le titre au bord haut. */
+.chat-admin [id] {
+  scroll-margin-top: 16px;
+}
+
+/* Regroupement thématique de champs (raisonnement, échantillonnage…). */
+.chat-admin-subgroup {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-cool);
+  border-radius: 8px;
+}
+
+.chat-admin-subgroup h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.chat-admin-subgroup h4 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Réglages détaillés d'un profil : repliés sauf pour les modes du chat public. */
+.chat-admin-profile-body {
+  display: grid;
+  gap: 10px;
+}
+
+.chat-admin-profile-body > summary,
+.chat-admin-context-block > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent-cool);
+}
+
+.chat-admin-legend-facts {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted, #8b93a7);
+}
+
+/* Bloc de contexte injecté : long, il défile dans sa propre zone. */
+.chat-admin-context {
+  margin: 8px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgb(15 23 42 / 4%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+/* Tableaux de synthèse (profils, méta-moteurs). */
+.chat-admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.chat-admin-table caption {
+  padding-bottom: 6px;
+  color: var(--text-muted, #8b93a7);
+  font-size: 12px;
+  text-align: left;
+}
+
+.chat-admin-table th,
+.chat-admin-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  /* Les identifiants et libellés longs (meta_engines[...]) ne débordent pas. */
+  overflow-wrap: anywhere;
+}
+
+.chat-admin-table thead th {
+  font-size: 11px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.chat-admin-table tbody th {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.chat-admin-table-note {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted, #8b93a7);
+}
+
+.chat-admin-table input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Fiches « mode » et « levier » : définitions en deux colonnes. */
+.chat-admin-think-card header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.chat-admin-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.chat-admin-facts dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.chat-admin-facts dd {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--text-muted, #8b93a7);
+}
+
+/* Barre d'enregistrement collante : le formulaire des profils dépasse la hauteur
+ * d'écran. Les widgets de cette page laissent donc passer le sticky
+ * (overflow visible) ; les blocs qui doivent défiler gèrent leur propre overflow. */
+.chat-admin .widget {
+  overflow: visible;
+}
+
+.chat-admin-actions-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  flex-wrap: wrap;
+  margin: 12px -18px -16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 -6px 16px rgb(15 23 42 / 8%);
 }
 
 /* Événements caméra : vignettes de la liste et fiche détaillée */

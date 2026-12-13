@@ -220,7 +220,8 @@ consommateurs manuels de la section précédente tant que la stack tourne) :
   modèle que la production (LFM3-1.7B Q4_K_M), sur CPU.
 - `middleware` : émulation locale du research-middleware
   (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
-  (Bearer token, `level` fast/fast_low/standard/deep/research/assistant, verrou 409,
+  (Bearer token, `level` fast/fast_low/local/standard/deep/research/assistant/
+  office/classify/classify_low, verrou 409,
   `/health`, `/admin/config`, `/shopping`). La génération est réelle ; la recherche web
   et l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
   local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le

@@ -36,6 +36,16 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  */
 class ChatAdminController extends AbstractController
 {
+    /** Profils pilotés par un mode ou un usage du dashboard (Interne, Local, Assistant, Bureau, classifieur documentaire). */
+    private const PROFILE_NAMES = ['fast', 'fast_low', 'local', 'assistant', 'office', 'classify', 'classify_low'];
+
+    /**
+     * Profils des niveaux fusionnés, conservés côté middleware pour les clients
+     * non mis à jour, le rejeu des messages historiques et la distillation
+     * nocturne ; plus aucun mode ne les sélectionne.
+     */
+    private const LEGACY_PROFILES = ['standard', 'deep', 'research'];
+
     /** Défauts des profils (miroir de llm_config.py, affichés si le middleware est injoignable). */
     private const DEFAULT_PROFILES = [
         'fast' => ['max_tokens' => 350, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
@@ -46,6 +56,8 @@ class ChatAdminController extends AbstractController
         'research' => ['max_tokens' => 8000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'assistant' => ['max_tokens' => 2000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'office' => ['max_tokens' => 4000, 'temperature' => 0.2, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'classify' => ['max_tokens' => 500, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => 50, 'repeat_penalty' => 1.1, 'extra' => []],
+        'classify_low' => ['max_tokens' => 1000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => 50, 'repeat_penalty' => 1.1, 'extra' => []],
     ];
 
     /** Défauts serveur (miroir de llm_config.py). */
@@ -66,12 +78,14 @@ class ChatAdminController extends AbstractController
     private const PROFILE_LABELS = [
         'fast' => 'Interne (planification & résumés)',
         'fast_low' => 'Interne relances (décision de recherche, raisonnement léger)',
-        'local' => 'Local (privé, plus lent)',
-        'standard' => 'Recherche',
-        'deep' => 'Réflexion',
-        'research' => 'Investigation (multi-tours, très lent)',
+        'local' => 'Local — niveau unique du chat public (fusion Recherche + Réflexion + Investigation)',
+        'standard' => 'Historique — ancien niveau « Recherche » (plus sélectionné)',
+        'deep' => 'Historique — ancien niveau « Réflexion » (plus sélectionné)',
+        'research' => 'Historique — ancien niveau « Investigation » (plus sélectionné)',
         'assistant' => 'Assistant (données de la maison, boucle d\'outils)',
         'office' => 'Complétions bureau (Euro-Office)',
+        'classify' => 'Classifieur documentaire nocturne',
+        'classify_low' => 'Classifieur documentaire — 2e essai (raisonnement faible)',
     ];
 
     public function __construct(
@@ -96,8 +110,18 @@ class ChatAdminController extends AbstractController
         $config = $this->adminService->fetchConfig();
         $middlewareUnreachable = $config === null;
 
+        $profiles = $config['profiles'] ?? self::DEFAULT_PROFILES;
+        $legacyProfiles = [];
+        foreach (self::LEGACY_PROFILES as $name) {
+            if (isset($profiles[$name])) {
+                $legacyProfiles[$name] = $profiles[$name];
+                unset($profiles[$name]);
+            }
+        }
+
         return $this->render('dashboard/chat_admin.html.twig', [
-            'profiles' => $config['profiles'] ?? self::DEFAULT_PROFILES,
+            'profiles' => $profiles,
+            'legacyProfiles' => $legacyProfiles,
             'server' => $config['server'] ?? self::DEFAULT_SERVER,
             'profileLabels' => self::PROFILE_LABELS,
             'replyLengths' => $this->researchService->replyLengthProfileSettings(),
@@ -204,10 +228,10 @@ class ChatAdminController extends AbstractController
         $serverInput = $request->request->all('server');
 
         $profiles = [];
-        // Niveau « local » inclus : sans lui, normalize_profiles du middleware
-        // restaurerait silencieusement ses défauts. Les noms historiques
-        // (standard/deep/research) sont conservés pour les profils déployés.
-        foreach (['fast', 'fast_low', 'local', 'standard', 'deep', 'research', 'assistant', 'office'] as $name) {
+        // Tous les profils affichés sont renvoyés, profils historiques inclus :
+        // un profil omis serait remplacé par les défauts du middleware
+        // (normalize_profiles hérite champ par champ).
+        foreach ([...self::PROFILE_NAMES, ...self::LEGACY_PROFILES] as $name) {
             $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
         }
         $error = null;

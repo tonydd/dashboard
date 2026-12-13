@@ -3,8 +3,9 @@
 .heating-page {
   display: grid;
   gap: 16px;
-  width: min(980px, 100%);
-  padding: 24px;
+  width: 100%;
+  /* Plafond supprimé : pleine largeur, respiration via la marge interne. */
+  padding: 24px clamp(16px, 2.5vw, 40px);
 }
 
 .heating-header {

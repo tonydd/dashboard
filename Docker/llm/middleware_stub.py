@@ -20,7 +20,8 @@ Contrats exposés (tous derrière `Authorization: Bearer <MIDDLEWARE_TOKEN>`) :
                                   Node + Chromium headless du serveur home)
 - POST /extract                -> extraits en dur ({"urls", "max_chars"})
 - POST /v1/chat/completions    -> proxy llama-server, verrou fichier (409),
-                                  champ "level" (fast|fast_low|standard|deep|research|assistant|office)
+                                  champ "level" (fast|fast_low|local|standard|deep|
+                                  research|assistant|office|classify|classify_low)
 - GET/PUT /admin/config        -> profils + section serveur (persistés en JSON)
 """
 from __future__ import annotations
@@ -55,7 +56,10 @@ LOCK_PATH = STUB_STATE_DIR / "research.lock"
 
 # Vraies valeurs de ~/Nextcloud/Logiciels/local-research-agent/llm_config.py,
 # pour que l'admin « Chat IA » du dashboard se comporte comme en production.
-PROFILE_NAMES = ("fast", "fast_low", "standard", "deep", "research", "assistant", "office")
+PROFILE_NAMES = (
+    "fast", "fast_low", "local", "standard", "deep", "research",
+    "assistant", "office", "classify", "classify_low",
+)
 REASONING_EFFORTS = {"none", "low", "medium", "high"}
 DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     "fast": {
@@ -69,6 +73,17 @@ DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
         "max_tokens": 800, "temperature": 0.15, "top_p": 0.9,
         "reasoning_effort": "low", "top_k": None, "repeat_penalty": None, "extra": {},
     },
+    # Niveau unique du chat public, issu de la fusion de standard, deep et
+    # investigation : un seul profil pour l'évaluation multi-tours et la
+    # synthèse finale. Raisonnement élevé (recoupement) et budget large, la
+    # lenteur étant assumée (génération en arrière-plan + notification).
+    "local": {
+        "max_tokens": 4096, "temperature": 0.1, "top_p": 0.9,
+        "reasoning_effort": "high", "top_k": None, "repeat_penalty": None, "extra": {},
+    },
+    # Niveaux fusionnés : plus sélectionnés par le chat, conservés pour les
+    # clients non mis à jour, le rejeu des messages historiques et la
+    # distillation nocturne.
     "standard": {
         "max_tokens": 700, "temperature": 0.15, "top_p": 0.9,
         "reasoning_effort": "none", "top_k": None, "repeat_penalty": None, "extra": {},
@@ -77,8 +92,6 @@ DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
         "max_tokens": 3000, "temperature": 0.15, "top_p": 0.9,
         "reasoning_effort": "high", "top_k": None, "repeat_penalty": None, "extra": {},
     },
-    # Mode Investigation : évaluation et synthèse multi-tours — raisonnement
-    # maximal et budget de tokens très large (la réponse finale est longue).
     "research": {
         "max_tokens": 8000, "temperature": 0.1, "top_p": 0.9,
         "reasoning_effort": "high", "top_k": None, "repeat_penalty": None, "extra": {},
@@ -94,6 +107,18 @@ DEFAULT_PROFILES: dict[str, dict[str, Any]] = {
     "office": {
         "max_tokens": 4000, "temperature": 0.2, "top_p": 0.9,
         "reasoning_effort": "low", "top_k": None, "repeat_penalty": None, "extra": {},
+    },
+    # Classifieur documentaire nocturne (doc-classifier sur .59) : sortie JSON
+    # courte et contrainte, raisonnement coupé (avec le raisonnement actif,
+    # LFM3 renvoie un contenu vide).
+    "classify": {
+        "max_tokens": 500, "temperature": 0.1, "top_p": 0.9,
+        "reasoning_effort": "none", "top_k": 50, "repeat_penalty": 1.1, "extra": {},
+    },
+    # 2e essai du classifieur : raisonnement faible pour fiabiliser le JSON.
+    "classify_low": {
+        "max_tokens": 1000, "temperature": 0.1, "top_p": 0.9,
+        "reasoning_effort": "low", "top_k": 50, "repeat_penalty": 1.1, "extra": {},
     },
 }
 DEFAULT_SERVER: dict[str, Any] = {

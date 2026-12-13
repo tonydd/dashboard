@@ -1118,12 +1118,15 @@ dialog::backdrop {
 
 /* ------------------------------- Page statut ------------------------------ */
 
+/* Plafonds de largeur supprimés sur les pages consultées sur ordinateur/mobile :
+ * pleine largeur avec une marge interne qui respire. Seules les pages de la
+ * tablette (/tablet, /slideshow) conservent leur cadre fixe 1280x800. */
 .status-page {
   display: grid;
   gap: 20px;
-  width: min(900px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  padding: 24px clamp(16px, 2.5vw, 40px);
 }
 
 .status-header {
@@ -1349,9 +1352,9 @@ dialog::backdrop {
 .tablet-background-page {
   display: grid;
   gap: 20px;
-  width: min(760px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  padding: 24px clamp(16px, 2.5vw, 40px);
 }
 
 .background-error {
@@ -1575,9 +1578,9 @@ dialog::backdrop {
 .water-heater-page {
   display: grid;
   gap: 18px;
-  width: min(860px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 24px 16px;
+  padding: 24px clamp(16px, 2.5vw, 40px);
   justify-items: stretch;
 }
 

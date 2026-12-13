@@ -54,7 +54,8 @@
 </main>
 
 <style>
-  .camera-events { padding: 1rem; max-width: 960px; margin: 0 auto; }
+  {# Plafond supprimé : pleine largeur, respiration via la marge interne. #}
+  .camera-events { padding: 1rem clamp(16px, 2.5vw, 40px); width: 100%; margin: 0 auto; }
   .camera-events-empty { opacity: .7; }
   .camera-event-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
   .camera-event { border: 1px solid rgba(127, 127, 127, .35); border-radius: 12px; padding: .75rem; }
