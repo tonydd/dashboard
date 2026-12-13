@@ -84,7 +84,17 @@ test.describe('chat streaming', () => {
       for (let i = 0; i < 25; i++) {
         await page.waitForTimeout(400);
         const bubble = page.locator('.chat-bubble-assistant').last();
-        lengths.push((await bubble.count()) > 0 ? ((await bubble.textContent()) || '').trim().length : -1);
+        if ((await bubble.count()) === 0) {
+          lengths.push(-1);
+          continue;
+        }
+        // L'accusé de réception « mode local » (p.chat-notice) est affiché en
+        // tête de la bulle : le compter reviendrait à mesurer une réponse déjà
+        // longue alors que seule la synthèse doit croître.
+        lengths.push(await bubble.evaluate((element) => {
+          const notice = element.querySelector('.chat-notice');
+          return (element.textContent || '').replace(notice ? notice.textContent : '', '').trim().length;
+        }));
         if (lengths[lengths.length - 1] > 60) break;
       }
       const positives = lengths.filter((l) => l > 0);

@@ -3,10 +3,11 @@
 /**
  * Stub du middleware LLM pour la pile E2E (servi par le conteneur php-e2e sur
  * 127.0.0.1:8090). Implémente les quatre points d'API utilisés par le
- * pipeline de recherche : planification (/v1/chat/completions stream:false),
- * recherche (/search), extraction (/extract) et synthèse streamée
- * (/v1/chat/completions stream:true). Les tokens sont espacés dans le temps
- * pour rendre l'affichage progressif observable par Playwright.
+ * pipeline de recherche : planification (/v1/chat/completions), recherche
+ * (/search), extraction (/extract) et synthèse streamée
+ * (/v1/chat/completions stream:true). Seuls les tokens de synthèse sont espacés
+ * dans le temps, pour rendre l'affichage progressif observable par Playwright ;
+ * les appels internes (planification, évaluation) répondent immédiatement.
  */
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -37,9 +38,36 @@ if ($path === '/v1/chat/completions') {
         return;
     }
 
-    // Synthèse streamée : petits morceaux espacés, format OpenAI.
     header('Content-Type: text/event-stream');
     header('Cache-Control: no-cache');
+
+    // Appels internes du pipeline (planification des requêtes, évaluation d'un
+    // tour) : le worker les consomme en flux depuis que le bouton Stop sonde la
+    // génération (ChatMiddlewareClient::chat()), mais ils attendent un JSON
+    // court, comme les profils « fast » du vrai middleware. Réponse immédiate,
+    // donc : seule la synthèse est étalée dans le temps, pour rendre
+    // l'affichage progressif observable par Playwright.
+    $prompt = '';
+    foreach ($body['messages'] ?? [] as $message) {
+        $prompt .= (string) ($message['content'] ?? '');
+    }
+    $internal = match (true) {
+        str_contains($prompt, '{"queries"') => '{"queries":["requete e2e"],"shopping":[]}',
+        str_contains($prompt, '"research_more"') => '{"decision":"answer","next_queries":[],"missing":[]}',
+        default => null,
+    };
+    if ($internal !== null) {
+        echo 'data: '.json_encode(['choices' => [['delta' => ['content' => $internal]]]])."\n\n";
+        echo "data: [DONE]\n\n";
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+        flush();
+
+        return;
+    }
+
+    // Synthèse streamée : petits morceaux espacés, format OpenAI.
     $text = "Réponse e2e complète et détaillée, citant sa source [1] pour la démonstration du flux.\n\n| Élément | Valeur |\n|---|---|\n| flux | streamé |";
     foreach (mb_str_split($text, 6) as $chunk) {
         echo 'data: '.json_encode(['choices' => [['delta' => ['content' => $chunk]]]])."\n\n";
