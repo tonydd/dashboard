@@ -171,10 +171,16 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $keyValues->expects($this->once())->method('setValue')->with(
             $this->equalTo(KeyValueKey::ChatMetaEngines),
             $this->callback(static function (array $matrix): bool {
-                // La matrice écrite désactive « wikipedia » sur standard uniquement,
-                // et couvre explicitement les quatre niveaux de chaque moteur.
-                return $matrix['wikipedia'] === ['standard' => false, 'deep' => true, 'research' => true, 'assistant' => false]
-                    && $matrix['service-public'] === ['standard' => true, 'deep' => true, 'research' => true, 'assistant' => false];
+                // La matrice écrite désactive « wikipedia » sur le niveau local
+                // uniquement ; les niveaux historiques gardent leur réglage
+                // (actif par défaut) pour le rejeu de distillation.
+                return $matrix['wikipedia'] === [
+                    'local' => false, 'assistant' => true,
+                    'standard' => true, 'deep' => true, 'research' => true,
+                ] && $matrix['service-public'] === [
+                    'local' => true, 'assistant' => true,
+                    'standard' => true, 'deep' => true, 'research' => true,
+                ];
             }),
         );
 
@@ -184,17 +190,17 @@ final class ChatMetaEngineRegistryTest extends TestCase
         );
 
         $registry->saveSettings([
-            'wikipedia' => ['standard' => false, 'deep' => true, 'research' => true],
-            'service-public' => ['standard' => true, 'deep' => true, 'research' => true],
+            'wikipedia' => ['local' => false, 'assistant' => true],
+            'service-public' => ['local' => true, 'assistant' => true],
         ]);
 
         // Le round-trip se voit dans settings() : simule la persistance KeyValue
         // (ce que setValue vient d'écrire est relu par getValue).
-        $store[KeyValueKey::ChatMetaEngines->name] = ['wikipedia' => ['standard' => false]];
+        $store[KeyValueKey::ChatMetaEngines->name] = ['wikipedia' => ['local' => false]];
         $settings = $registry->settings();
-        self::assertFalse($settings['wikipedia']['standard']);
-        self::assertTrue($settings['wikipedia']['deep'], 'Niveau non désactivé : reste actif.');
-        self::assertTrue($settings['service-public']['standard'], 'L’autre moteur n’est pas touché.');
+        self::assertFalse($settings['wikipedia']['local']);
+        self::assertTrue($settings['wikipedia']['deep'], 'Niveau historique non touché : reste actif.');
+        self::assertTrue($settings['service-public']['local'], 'L’autre moteur n’est pas touché.');
     }
 
     public function testSaveSettingsPuisHarvestExclutLeMoteurDesactive(): void
@@ -215,11 +221,11 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteur = new MoteurFactice('wikipedia', self::sources('wikipedia', 2));
         $registry = new ChatMetaEngineRegistry([$moteur], $keyValues);
 
-        $registry->saveSettings(['wikipedia' => ['standard' => false, 'deep' => true, 'research' => true]]);
+        $registry->saveSettings(['wikipedia' => ['local' => false, 'assistant' => false]]);
 
-        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 4), 'Moteur désactivé sur standard : 0 source.');
+        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Local, [], 4), 'Moteur désactivé sur local : 0 source.');
         self::assertSame(0, $moteur->nbAppels, 'Le moteur désactivé n’est même pas interrogé.');
-        self::assertCount(2, $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur deep.');
+        self::assertCount(2, $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur un niveau historique rejoué.');
     }
 
     public function testEnginesRenvoieIdentifiantsEtLibellesDansLOrdre(): void

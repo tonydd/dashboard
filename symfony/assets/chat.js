@@ -414,7 +414,7 @@ if (chatPage) {
 
   function currentModeSelection() {
     const checked = form.querySelector('input[name="chat-mode"]:checked');
-    return checked ? checked.value : 'local:standard';
+    return checked ? checked.value : 'local';
   }
 
   function restoreModeSelection() {
@@ -430,9 +430,7 @@ if (chatPage) {
   /* ---------- Sélecteur de mode : picto + menu déroulant ---------- */
 
   const MODE_ICONS = {
-    'local:standard': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>',
-    'local:deep': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>',
-    'local:research': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path stroke="currentColor" stroke-width="2" d="M12 1.2v3.4M12 19.4v3.4M1.2 12h3.4M19.4 12h3.4"/></svg>',
+    local: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>',
     'local:assistant': '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7v6a2 2 0 0 0 2 2h2v-7H7.5A5.5 5.5 0 0 1 17.5 10H15v7h2.5a2 2 0 0 0 2-2V9a7 7 0 0 0-7-7z"/></svg>',
     pro: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>',
   };
@@ -446,7 +444,7 @@ if (chatPage) {
   /** Synchronise le picto du bouton et surligne l'item actif du menu. */
   function updateModeTrigger() {
     const selection = currentModeSelection();
-    modeTriggerIcon.innerHTML = MODE_ICONS[selection] || MODE_ICONS['local:standard'];
+    modeTriggerIcon.innerHTML = MODE_ICONS[selection] || MODE_ICONS.local;
     for (const item of modeMenu.querySelectorAll('.chat-mode-item')) {
       const input = item.querySelector('input');
       item.classList.toggle('active', input.checked);
@@ -750,7 +748,7 @@ if (chatPage) {
     if (!activeConversation || !Array.isArray(activeConversation.messages) || activeConversation.messages.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'chat-empty';
-      empty.textContent = 'Posez votre question : une recherche web est effectuée, puis une réponse synthétisée avec ses sources.';
+      empty.textContent = 'Posez votre question : la réponse est générée localement, avec ses sources.';
       messagesEl.append(empty);
       mountGameCard();
       if (focused !== null) focused.focus({ preventScroll: true });
@@ -791,8 +789,10 @@ if (chatPage) {
       bubble.className = `chat-bubble chat-bubble-${message.role}` + (message.status === 'error' ? ' chat-bubble-error' : '');
       if (message.role === 'assistant') {
         // Réponse LLM : markdown rendu en HTML échappé (renderMarkdown n'injecte
-        // que des balises sûres après échappement complet du texte).
-        bubble.innerHTML = message.text ? logic.renderMarkdown(message.text) : '';
+        // que des balises sûres après échappement complet du texte). Pendant le
+        // flux, l'accusé de réception « génération lente » (frame notice) est
+        // affiché en tête de la bulle, avant le premier token.
+        bubble.innerHTML = isLive ? liveBubbleHtml() : (message.text ? logic.renderMarkdown(message.text) : '');
       } else {
         // Message utilisateur : texte brut uniquement, jamais d'HTML.
         bubble.textContent = message.text;
@@ -888,6 +888,19 @@ if (chatPage) {
   }
 
   /**
+   * Contenu HTML de la bulle en cours de flux : la notice « génération lente »
+   * (non persistée, reçue en frame `notice` juste après `created`) en tête,
+   * puis le markdown du texte déjà reçu. La notice disparaît avec le
+   * placeholder quand la réponse finale est rendue depuis l'état serveur.
+   */
+  function liveBubbleHtml() {
+    const notice = liveStream && liveStream.notice
+      ? `<p class="chat-notice">${logic.escapeHtml(liveStream.notice)}</p>`
+      : '';
+    return notice + (liveStream.text ? logic.renderMarkdown(liveStream.text) : '');
+  }
+
+  /**
    * Met à jour le flux affiché en place (texte + progression) au lieu de
    * reconstruire la conversation à chaque token. Retourne false si le bloc
    * attendu n'est pas celui du flux : le rendu complet est alors nécessaire.
@@ -895,7 +908,7 @@ if (chatPage) {
   function updateStreamingFrame() {
     if (liveStream === null) return false;
     if (liveBubble === null) return false;
-    liveBubble.innerHTML = liveStream.text ? logic.renderMarkdown(liveStream.text) : '';
+    liveBubble.innerHTML = liveBubbleHtml();
     if (liveProgressLabel !== null) {
       const elapsed = liveStream.startedAt ? (Date.now() - liveStream.startedAt) / 1000 : undefined;
       liveProgressLabel.textContent = logic.formatProgressLabel(
@@ -1108,7 +1121,12 @@ if (chatPage) {
       return;
     }
     // On quitte la conversation propriétaire du flux : détachement explicite.
-    if (streamingConversationId !== null && streamingConversationId !== id) detachStream();
+    // La génération continue en arrière-plan (worker) : on le signale.
+    let leftGeneratingStream = false;
+    if (streamingConversationId !== null && streamingConversationId !== id) {
+      detachStream();
+      leftGeneratingStream = true;
+    }
     // Nouvelle conversation affichée : on repart du bas du fil. Un simple
     // rafraîchissement de la même conversation (fin de génération) ne doit pas
     // ramener de force celui qui relit plus haut.
@@ -1119,7 +1137,9 @@ if (chatPage) {
     activeConversation = response.data;
     // Sélection depuis le tiroir mobile : on le referme.
     if (mobileQuery.matches) setSidebarOpen(false);
-    setStatus('');
+    setStatus(leftGeneratingStream
+      ? 'La réponse continue de se générer en arrière-plan ; vous recevrez une notification à la fin.'
+      : '');
     renderActive();
     schedulePolling();
     // Génération en cours sur cette conversation (changement de conversation,
@@ -1314,6 +1334,14 @@ if (chatPage) {
             expandedSources.delete(target);
             expandedSources.add(`id-${frame.data.messageId}`);
           }
+        }
+      } else if (frame.event === 'notice') {
+        // Accusé de réception « génération lente » : affiché en tête de la
+        // bulle en cours, une seule fois (le ré-attachement rejoue la frame
+        // depuis le curseur 0, sans doublon).
+        if (!liveStream.notice) {
+          liveStream.notice = String(frame.data.message || '');
+          renderActive();
         }
       } else if (frame.event === 'stage') {
         // Nouvelle étape : la précédente reste affichée et passe « terminé ».
@@ -1578,9 +1606,10 @@ if (chatPage) {
     // bouton rond est donc Stop même sur une autre conversation) : annulation
     // réelle côté serveur (statut stopped) visant la conversation propriétaire
     // du message, pas celle qui est affichée. Le flux SSE reste ouvert : le
-    // worker détecte l'annulation à son prochain point d'émission, persiste le
-    // texte partiel et publie « stopped » — le rechargement affiche l'état
-    // final cohérent (statut + texte partiel), verrou libéré.
+    // worker détecte l'annulation en moins d'une seconde (sonde interrogée
+    // pendant chaque lecture réseau du middleware, y compris les appels non
+    // streamés de planification et d'évaluation), persiste le texte partiel et
+    // publie « stopped » — le rechargement affiche l'état final cohérent.
     if (sending || generating !== null) {
       if (stopRequested) return;
       const target = logic.stopTarget(generating);

@@ -35,9 +35,11 @@ final class PromptCacheStabilityTest extends TestCase
         'ChatOfficeCompletionsService.php' => [],
         // Constants d'un mode : la langue et le contexte français sont figés,
         // les sources prioritaires ne changent qu'avec la configuration admin.
-        'ChatInvestigationService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{max_next_queries}'],
+        // Mode local (fusion Recherche/Réflexion/Investigation) : le numéro de
+        // tour et la longueur de réponse restent dans le message user.
+        'ChatLocalPipelineService.php' => ['{language}', '{french_context}', '{preferred_sources}', '{max_next_queries}'],
         // Mode Recherche/Réflexion : {length_rule} a rejoint le message user,
-        // comme dans Investigation et Assistant.
+        // comme dans le mode local et Assistant.
         'ChatResearchService.php' => ['{language}', '{french_context}', '{preferred_sources}'],
         // Liste d'outils figée par la configuration admin.
         'ChatToolLoopService.php' => ['{tools}'],

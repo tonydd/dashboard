@@ -2,7 +2,9 @@
 
 namespace App\Tests\Service\Chat;
 
+use App\Exception\ChatGenerationStopped;
 use App\Exception\ChatMiddlewareException;
+use App\Service\Chat\ChatGenerationCancellation;
 use App\Service\Chat\ChatMiddlewareClient;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
@@ -393,5 +395,86 @@ final class ChatMiddlewareClientTest extends TestCase
         self::assertCount(1, $logger->records, 'Une ligne de journal par génération locale.');
         self::assertSame('info', $logger->records[0]['level']);
         self::assertSame(['cached' => 336, 'prompt' => 400], $logger->records[0]['context']);
+    }
+
+    public function testChatAbortsWhenCancellationSignalsOnFirstChunk(): void
+    {
+        $calls = 0;
+        $cancellation = new ChatGenerationCancellation();
+        $cancellation->arm(static function () use (&$calls): bool {
+            ++$calls;
+
+            return true;
+        });
+
+        // Corps découpé en plusieurs morceaux : la lecture par morceaux doit
+        // consulter shouldAbort() avant même d'avoir complété la réponse.
+        $chunks = static function (): array {
+            $chunks = [];
+            for ($i = 0; $i < 5; ++$i) {
+                $chunks[] = '{"choices":[{"message":{"content":"part'.($i + 1).'"}}]}';
+            }
+
+            return $chunks;
+        };
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse($chunks())),
+            'http://127.0.0.1:8090',
+            'token',
+            cancellation: $cancellation,
+        );
+
+        try {
+            $client->chat([['role' => 'user', 'content' => 'Salut']]);
+            self::fail('ChatGenerationStopped attendue dès le premier morceau.');
+        } catch (ChatGenerationStopped) {
+            self::assertSame(1, $calls, 'La sonde est interrogée au premier morceau.');
+        }
+    }
+
+    public function testChatStreamAbortsWhenCancellationSignalsWhileIterating(): void
+    {
+        $calls = 0;
+        $cancellation = new ChatGenerationCancellation();
+        $cancellation->arm(static function () use (&$calls): bool {
+            ++$calls;
+
+            return true;
+        });
+
+        $chunks = static function (): \Generator {
+            for ($i = 0; $i < 5; ++$i) {
+                yield "data: {\"choices\":[{\"delta\":{\"content\":\"mot".($i + 1)."\"}}]}\n\n";
+            }
+            yield "data: [DONE]\n\n";
+        };
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse($chunks(), ['response_headers' => ['Content-Type' => 'text/event-stream']])),
+            'http://127.0.0.1:8090',
+            'token',
+            cancellation: $cancellation,
+        );
+
+        try {
+            iterator_to_array($client->chatStream([['role' => 'user', 'content' => 'Salut']]));
+            self::fail("ChatGenerationStopped attendue pendant l'itération du flux.");
+        } catch (ChatGenerationStopped) {
+            self::assertSame(1, $calls, "Aucun morceau lu après la demande d'arrêt.");
+        }
+    }
+
+    public function testChatWithoutCancellationBehavesNormally(): void
+    {
+        // Sans instance de signal d'annulation (défaut historique), le
+        // comportement de chat() reste inchangé.
+        $client = new ChatMiddlewareClient(
+            new MockHttpClient(static fn (): MockResponse => new MockResponse(json_encode([
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Bonjour !']]],
+            ]))),
+            'http://127.0.0.1:8090',
+            'token',
+        );
+
+        self::assertSame('Bonjour !', $client->chat([['role' => 'user', 'content' => 'Salut']]));
     }
 }

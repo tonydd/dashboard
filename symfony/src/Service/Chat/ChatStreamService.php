@@ -14,12 +14,15 @@ use App\Exception\MistralApiException;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Génère la réponse assistant (mode pro : Mistral, mode local niveau
- * Investigation : boucle multi-tours du ChatInvestigationService, niveau
- * Assistant : consultation des données de la maison via ChatToolLoopService,
- * autres niveaux : pipeline recherche du ChatResearchService) en émettant un
- * flux d'événements via $emit :
+ * Génère la réponse assistant (mode pro : Mistral, mode local niveau `local` :
+ * pipeline unique adaptatif du ChatLocalPipelineService, niveau Assistant :
+ * consultation des données de la maison via ChatToolLoopService, niveaux
+ * historiques standard/deep/research : pipeline recherche du
+ * ChatResearchService, conservé pour le rejeu et les messages anciens) en
+ * émettant un flux d'événements via $emit :
  *   - ('created', ['messageId' => int])
+ *   - ('notice', ['message' => string]) accusé de réception des modes lents
+ *     (local, assistant), émis avant le premier appel au modèle
  *   - ('stage', ['stage' => string, 'message' => string, 'progress' => int, 'eta_seconds' => int])
  *   - ('links', ['links' => array<int, array{id: int, title: string, url: string}>])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
@@ -61,25 +64,52 @@ final readonly class ChatStreamService
      */
     private const EXPECTED_MAX_TOKENS = 4000;
 
+    public const WAITING_MESSAGE = 'Modèle indisponible, requête en attente, traitement automatique';
+
     /**
-     * Vérification de l'annulation : une lecture DB toutes les N événements —
-     * les tokens affluent, la requête de rafraîchissement doit rester rare.
+     * Contrôle de l'annulation par point d'émission : une lecture du statut
+     * toutes les N émissions (les jetons affluent, la base ne doit pas être
+     * martelée). Les appels réseau, eux, vérifient l'annulation à chaque
+     * morceau reçu (ChatGenerationCancellation).
      */
     private const STOP_CHECK_INTERVAL = 16;
 
-    public const WAITING_MESSAGE = 'Modèle indisponible, requête en attente, traitement automatique';
+    /** Accusé de réception du mode local (émis avant le premier appel au modèle). */
+    public const NOTICE_LOCAL = 'Mode local : votre question part à l\'agent privé, qui travaille entièrement sur la maison. '
+        .'Comptez plusieurs minutes, c\'est normal : la réponse continue même si vous fermez cette page et vous recevrez une notification dès qu\'elle sera prête. '
+        .'Besoin d\'une réponse tout de suite ? Le mode Pro répond en quelques secondes.';
+
+    /** Accusé de réception du mode Assistant (boucle d\'outils sur les données de la maison). */
+    public const NOTICE_ASSISTANT = 'Mode Assistant : l\'agent interroge les données réelles de la maison, entièrement en local. '
+        .'Comptez une à deux minutes, c\'est normal : la réponse continue même si vous fermez cette page et vous recevrez une notification dès qu\'elle sera prête. '
+        .'Besoin d\'une réponse tout de suite ? Le mode Pro répond en quelques secondes.';
+
+    /** Texte de l\'accusé de réception du mode, ou null pour un mode rapide (pro). */
+    private function slowModeNotice(ChatMessage $assistantMessage): ?string
+    {
+        if ($assistantMessage->getMode() === 'pro') {
+            return null;
+        }
+
+        return match ($assistantMessage->getLevel()) {
+            ChatMessageLevel::Local => self::NOTICE_LOCAL,
+            ChatMessageLevel::Assistant => self::NOTICE_ASSISTANT,
+            default => null,
+        };
+    }
 
     public function __construct(
         private EntityManagerInterface $em,
         private ChatContextBuilder $contextBuilder,
         private ChatResearchService $researchService,
-        private ChatInvestigationService $investigationService,
+        private ChatLocalPipelineService $localPipeline,
         private ChatToolLoopService $toolLoopService,
         private MistralApiClient $mistralClient,
         private ChatProUsageService $proUsage,
         private ChatReplyTokensStats $replyTokens,
         private ChatProgressStats $progressStats,
         private ChatMiddlewarePayloadLog $payloadLog,
+        private ChatGenerationCancellation $cancellation,
     ) {
     }
 
@@ -98,6 +128,16 @@ final readonly class ChatStreamService
         // payloads du message précédent seraient attribués à celui-ci.
         $this->payloadLog->reset();
 
+        // Annulation coopérative : la sonde relit le statut du message et est
+        // interrogée pendant chaque lecture réseau du middleware (au plus une
+        // fois par 0,5 s), ce qui rend le bouton Stop quasi immédiat même
+        // pendant la planification ou l'évaluation, qui durent des minutes.
+        $this->cancellation->arm(function () use ($assistantMessage): bool {
+            $this->em->refresh($assistantMessage);
+
+            return $assistantMessage->getStatus() === ChatMessageStatus::Stopped;
+        });
+
         // Wrapper du canal d'événements : accumule le texte partiel (pour
         // l'annulation), détecte le statut Stopped posé par l'endpoint de stop
         // (l'exception déroule la pile de génération, la fermeture du flux HTTP
@@ -107,8 +147,12 @@ final readonly class ChatStreamService
         $events = 0;
         $profile = $assistantMessage->getMode() === 'pro' ? 'pro' : $assistantMessage->getLevel()->value;
         $expectedTokens = $this->replyTokens->expected($profile, self::EXPECTED_MAX_TOKENS);
-        $etaMaxSeconds = $assistantMessage->getLevel() === ChatMessageLevel::Investigation && $assistantMessage->getMode() !== 'pro'
-            ? ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION
+        // Le mode local peut enchaîner plusieurs tours de recherche : son ETA
+        // est plafonnée plus haut, sinon elle serait fausse dès les premières
+        // secondes (les niveaux historiques routés vers le pipeline de
+        // recherche gardent l'ancien plafond).
+        $etaMaxSeconds = in_array($assistantMessage->getLevel(), [ChatMessageLevel::Local, ChatMessageLevel::Investigation], true) && $assistantMessage->getMode() !== 'pro'
+            ? ChatStreamProgress::ETA_MAX_SECONDS_LOCAL
             : ChatStreamProgress::ETA_MAX_SECONDS;
         $stage = null;
         $stageStartedAt = null;
@@ -125,11 +169,8 @@ final readonly class ChatStreamService
             $stageStartedAt = null;
         };
         $wrappedEmit = function (string $event, array $payload) use ($emit, &$partial, &$events, &$stage, &$stageStartedAt, $assistantMessage, $profile, $expectedTokens, $etaMaxSeconds): null {
-            if (++$events % self::STOP_CHECK_INTERVAL === 0) {
-                $this->em->refresh($assistantMessage);
-                if ($assistantMessage->getStatus() === ChatMessageStatus::Stopped) {
-                    throw new ChatGenerationStopped();
-                }
+            if (++$events % self::STOP_CHECK_INTERVAL === 0 && $this->cancellation->probeNow()) {
+                throw new ChatGenerationStopped();
             }
             // Après le contrôle d'annulation : le texte partiel correspond
             // exactement aux événements réellement émis.
@@ -158,13 +199,23 @@ final readonly class ChatStreamService
 
         $wrappedEmit('created', ['messageId' => $assistantMessage->getId()]);
 
+        // Accusé de réception immédiat des modes lents, avant tout appel au
+        // modèle : la génération dure plusieurs minutes, l'utilisateur doit
+        // savoir tout de suite qu'il n'a pas affaire à une erreur et qu'il sera
+        // notifié. Texte fixe (aucun appel LLM), affiché par les clients et
+        // rejoué par le relais SSE comme les autres événements.
+        $notice = $this->slowModeNotice($assistantMessage);
+        if ($notice !== null) {
+            $wrappedEmit('notice', ['message' => $notice]);
+        }
+
         try {
             $conversation = $assistantMessage->getConversation();
             if ($assistantMessage->getMode() === 'pro') {
                 $content = $this->generatePro($conversation, $conversation->getUser(), $wrappedEmit);
-            } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Investigation) {
-                // Mode Investigation : boucle multi-tours à haute fiabilité.
-                $result = $this->investigationService->runWithEvents($assistantMessage, $wrappedEmit);
+            } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Local) {
+                // Mode local : pipeline unique adaptatif (un à quatre tours).
+                $result = $this->localPipeline->runWithEvents($assistantMessage, $wrappedEmit);
                 $content = $result['content'];
                 $assistantMessage->setSources($result['sources']);
             } elseif ($assistantMessage->getLevel() === ChatMessageLevel::Assistant) {
@@ -243,6 +294,7 @@ final readonly class ChatStreamService
 
             return ChatMessageStatus::Error;
         } finally {
+            $this->cancellation->disarm();
             $status = $assistantMessage->getStatus();
             // Seules les générations menées à terme alimentent les moyennes :
             // une attente du modèle ou une étape interrompue (Stop, erreur)

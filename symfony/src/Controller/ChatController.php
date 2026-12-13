@@ -305,7 +305,12 @@ class ChatController extends AbstractController
         $this->em->persist($assistantMessage);
         $this->em->flush();
 
-        $this->bus->dispatch(new GenerateChatReply($assistantMessage->getId()));
+        // L'appareil push (header X-Push-Installation) est transmis comme sur
+        // /stream et /retry : parité de notification entre les deux chemins
+        // (202 + polling et SSE), la génération étant asynchrone dans les deux
+        // cas.
+        $pushDeviceId = $this->resolvePushDevice($request);
+        $this->bus->dispatch(new GenerateChatReply($assistantMessage->getId(), $pushDeviceId));
 
         return $this->json([
             'messageId' => $assistantMessage->getId(),
@@ -570,11 +575,13 @@ class ChatController extends AbstractController
         if (!in_array($mode, self::MODES, true)) {
             return $this->json(['error' => 'Mode invalide (local|pro).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
-        // Niveau de génération local (standard|research|assistant, UI Recherche/
-        // Investigation/Assistant) ; sans effet en mode pro.
-        $level = ChatMessageLevel::tryFrom((string) ($data['level'] ?? ChatMessageLevel::Standard->value));
+        // Niveau de génération local ; les valeurs historiques
+        // standard|deep|research restent acceptées (vieux clients) et sont
+        // normalisées en « local » avant persistance (l'historique en base
+        // garde son niveau d'origine). Sans effet en mode pro.
+        $level = ChatMessageLevel::normalize((string) ($data['level'] ?? ChatMessageLevel::Local->value));
         if ($level === null) {
-            return $this->json(['error' => 'Niveau invalide (standard|research|assistant).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return $this->json(['error' => 'Niveau invalide (local|assistant ; standard, deep et research acceptés comme alias).'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         return ['content' => $content, 'mode' => $mode, 'level' => $level];

@@ -2,6 +2,7 @@
 
 namespace App\Service\Chat;
 
+use App\Exception\ChatGenerationStopped;
 use App\Exception\ChatMiddlewareException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -17,6 +18,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 final readonly class ChatMiddlewareClient
 {
     private const TIMEOUT_SECONDS = 600;
+
 
     /**
      * Profil interne du middleware (planification des requêtes, résumés
@@ -44,6 +46,9 @@ final readonly class ChatMiddlewareClient
         private string $researchMiddlewareToken,
         private LoggerInterface $logger = new NullLogger(),
         private ?ChatMiddlewarePayloadLog $payloadLog = null,
+        // Signal d'annulation coopérative (bouton Stop) : interrogé pendant la
+        // lecture de la réponse, y compris pour les appels non streamés.
+        private ?ChatGenerationCancellation $cancellation = null,
     ) {
     }
 
@@ -56,6 +61,28 @@ final readonly class ChatMiddlewareClient
      */
     public function chat(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null): string
     {
+        // Quand une génération peut être annulée (worker du chat), l'appel est
+        // consommé en flux même si l'appelant attend une réponse d'un bloc :
+        // c'est la seule façon d'interrompre une génération de plusieurs minutes
+        // (planification, évaluation) au moment du clic sur Stop, une lecture
+        // bloquante ne rendant la main qu'à la fin. Hors génération annulable
+        // (admin, distillation), la lecture reste d'un seul bloc.
+        if ($this->cancellation?->isArmed() === true) {
+            $parts = [];
+            foreach ($this->chatStream($messages, $maxTokens, $temperature, $level) as $event) {
+                if (($event['type'] ?? null) === 'token' && is_string($event['content'] ?? null)) {
+                    $parts[] = $event['content'];
+                }
+            }
+
+            $content = implode('', $parts);
+            if (trim($content) === '') {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Le modèle local a renvoyé une réponse vide.');
+            }
+
+            return $content;
+        }
+
         $url = rtrim($this->researchMiddlewareUrl, '/').'/v1/chat/completions';
         $payload = [
             'model' => 'local',
@@ -87,8 +114,12 @@ final readonly class ChatMiddlewareClient
             if ($status === 503) {
                 throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Le backend LLM local est indisponible.');
             }
-            $data = $response->toArray();
-        } catch (ChatMiddlewareException $e) {
+            try {
+                $data = json_decode($response->getContent(false), true, 512, JSON_THROW_ON_ERROR);
+            } catch (\JsonException $e) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse invalide du middleware LLM.', $e);
+            }
+        } catch (ChatGenerationStopped | ChatMiddlewareException $e) {
             throw $e;
         } catch (TransportExceptionInterface $e) {
             throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
@@ -159,6 +190,11 @@ final readonly class ChatMiddlewareClient
             }
             $decoder = new SseDecoder();
             foreach ($this->httpClient->stream($response) as $chunk) {
+                if ($this->cancellation?->shouldAbort()) {
+                    // Annulation : on coupe la lecture, donc la génération côté
+                    // middleware, au lieu d'attendre la fin du flux.
+                    throw new ChatGenerationStopped();
+                }
                 if ($chunk->isFirst() || $chunk->isLast()) {
                     continue;
                 }

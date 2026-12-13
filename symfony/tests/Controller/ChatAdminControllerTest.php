@@ -68,7 +68,8 @@ final class ChatAdminControllerTest extends WebTestCase
                 'selection' => 'local:deep',
             ]);
             self::assertResponseRedirects();
-            self::assertSame('local:deep', $this->defaultModes()->configuredFor($target));
+            // Alias historique accepté et normalisé en « local ».
+            self::assertSame('local', $this->defaultModes()->configuredFor($target));
             self::assertNull($this->defaultModes()->configuredFor($other), 'Le défaut est propre à l’utilisateur visé.');
 
             // Valeur hors sélecteur : refusée, le défaut en place reste intact.
@@ -79,7 +80,8 @@ final class ChatAdminControllerTest extends WebTestCase
             ]);
             self::assertResponseRedirects();
             self::assertStringContainsString('error=', (string) $client->getResponse()->headers->get('Location'));
-            self::assertSame('local:deep', $this->defaultModes()->configuredFor($target));
+            // Alias historique accepté et normalisé en « local ».
+            self::assertSame('local', $this->defaultModes()->configuredFor($target));
 
             // Sélection vide : retour au défaut du code (Recherche), entrée supprimée.
             $client->request('POST', '/ornithorynque/chat-ia/default-mode', [
@@ -126,18 +128,20 @@ final class ChatAdminControllerTest extends WebTestCase
         try {
             $client->loginUser($user);
 
-            // Aucun défaut configuré : Recherche, et le front garde la main sur
-            // le dernier mode mémorisé par le navigateur.
+            // Aucun défaut configuré : Local, et le front garde la main sur le
+            // dernier mode mémorisé par le navigateur.
             $crawler = $client->request('GET', '/chat');
             self::assertResponseIsSuccessful();
             self::assertSame('', $crawler->filter('[data-chat-form]')->attr('data-chat-default-mode'));
-            self::assertCount(1, $crawler->filter('input[name="chat-mode"][value="local:standard"][checked]'));
+            self::assertCount(1, $crawler->filter('input[name="chat-mode"][value="local"][checked]'));
 
+            // Un défaut historique (« local:research ») s'affiche comme le
+            // niveau fusionné « local ».
             $this->defaultModes()->save($user, 'local:research');
             $crawler = $client->request('GET', '/chat');
-            self::assertSame('local:research', $crawler->filter('[data-chat-form]')->attr('data-chat-default-mode'));
-            self::assertCount(1, $crawler->filter('input[name="chat-mode"][value="local:research"][checked]'));
-            self::assertCount(0, $crawler->filter('input[name="chat-mode"][value="local:standard"][checked]'));
+            self::assertSame('local', $crawler->filter('[data-chat-form]')->attr('data-chat-default-mode'));
+            self::assertCount(1, $crawler->filter('input[name="chat-mode"][value="local"][checked]'));
+            self::assertCount(0, $crawler->filter('input[name="chat-mode"][value="local:assistant"][checked]'));
         } finally {
             $this->defaultModes()->save($user, null);
             $this->removeUser($user);

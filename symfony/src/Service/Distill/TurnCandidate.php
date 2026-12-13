@@ -53,9 +53,11 @@ final readonly class TurnCandidate
         if (trim($this->assistantContent) === '') {
             return 'assistant_empty';
         }
-        if (!in_array($this->level, ['standard', 'deep'], true)) {
+        if (!in_array($this->level, ['local', 'standard', 'deep'], true)) {
+            // « local » est le niveau fusionné (standard + deep) ; les niveaux
+            // historiques standard et deep restent acceptés (tours anciens).
             // Les niveaux research et assistant ont leur propre pipeline
-            // (investigation multi-tours, boucle d'outils) : hors périmètre V1.
+            // (investigation multi-tours, boucle d'outils) : hors périmètre.
             return 'unsupported_level';
         }
 

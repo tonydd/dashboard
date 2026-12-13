@@ -74,12 +74,13 @@ final class ChatControllerTest extends WebTestCase
         $keyValues = static::getContainer()->get(KeyValueRepository::class);
         try {
             $keyValues->setValue(KeyValueKey::ChatDefaultModes, [$user->getId() => 'local:deep']);
+            // Alias historique : exposé comme le niveau fusionné « local ».
 
             $client->loginUser($user);
             $client->request('GET', '/api/chat/preferences');
             self::assertResponseIsSuccessful();
             $body = json_decode($client->getResponse()->getContent(), true);
-            self::assertSame('local:deep', $body['defaultMode']);
+            self::assertSame('local', $body['defaultMode']);
             self::assertTrue($body['configured']);
             self::assertSame(ChatDefaultModeService::SELECTIONS, $body['modes']);
             self::assertSame(ChatDefaultModeService::LABELS, $body['labels']);
@@ -98,7 +99,7 @@ final class ChatControllerTest extends WebTestCase
             $client->request('GET', '/api/chat/preferences');
             self::assertResponseIsSuccessful();
             $body = json_decode($client->getResponse()->getContent(), true);
-            self::assertSame('local:standard', $body['defaultMode']);
+            self::assertSame('local', $body['defaultMode']);
             self::assertFalse($body['configured']);
             self::assertSame(ChatDefaultModeService::SELECTIONS, $body['modes']);
             self::assertSame(ChatDefaultModeService::LABELS, $body['labels']);
@@ -456,13 +457,13 @@ final class ChatControllerTest extends WebTestCase
 
             $em->clear();
             $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($conversation);
-            self::assertSame('deep', $messages[0]->getLevel()->value);
-            self::assertSame('deep', $messages[1]->getLevel()->value);
+            self::assertSame('local', $messages[0]->getLevel()->value, 'Alias historique normalisé en local.');
+            self::assertSame('local', $messages[1]->getLevel()->value);
 
             $client->request('GET', "/api/chat/conversations/{$id}");
             self::assertResponseIsSuccessful();
             $body = json_decode($client->getResponse()->getContent(), true);
-            self::assertSame('deep', $body['messages'][1]['level']);
+            self::assertSame('local', $body['messages'][1]['level']);
             self::assertArrayHasKey('sources', $body['messages'][1]);
         } finally {
             $this->removeUser($user);
@@ -497,13 +498,13 @@ final class ChatControllerTest extends WebTestCase
 
             $em->clear();
             $messages = static::getContainer()->get(ChatMessageRepository::class)->findByConversationOrdered($conversation);
-            self::assertSame('research', $messages[0]->getLevel()->value);
-            self::assertSame('research', $messages[1]->getLevel()->value);
+            self::assertSame('local', $messages[0]->getLevel()->value, 'Alias historique normalisé en local.');
+            self::assertSame('local', $messages[1]->getLevel()->value);
 
             $client->request('GET', "/api/chat/conversations/{$id}");
             self::assertResponseIsSuccessful();
             $body = json_decode($client->getResponse()->getContent(), true);
-            self::assertSame('research', $body['messages'][1]['level']);
+            self::assertSame('local', $body['messages'][1]['level']);
         } finally {
             $this->removeUser($user);
         }

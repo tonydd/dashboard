@@ -56,48 +56,53 @@ test('sortConversations trie par updatedAt décroissant sans muter l’entrée',
   assert.deepEqual(logic.sortConversations(null), []);
 });
 
-test('parseModeSelection interprète le sélecteur (local:niveau / pro)', () => {
-  // « local:fast » (mode Rapide supprimé) : ramené au niveau standard.
-  assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'standard' });
-  assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'standard' });
-  assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'deep' });
-  assert.deepEqual(logic.parseModeSelection('local:research'), { mode: 'local', level: 'research' });
+test('parseModeSelection interprète le sélecteur (local / local:assistant / pro)', () => {
+  // Valeurs historiques (niveaux fusionnés) : normalisées vers le niveau unique local.
+  assert.deepEqual(logic.parseModeSelection('local:fast'), { mode: 'local', level: 'local' });
+  assert.deepEqual(logic.parseModeSelection('local:standard'), { mode: 'local', level: 'local' });
+  assert.deepEqual(logic.parseModeSelection('local:deep'), { mode: 'local', level: 'local' });
+  assert.deepEqual(logic.parseModeSelection('local:research'), { mode: 'local', level: 'local' });
   assert.deepEqual(logic.parseModeSelection('local:assistant'), { mode: 'local', level: 'assistant' });
   assert.deepEqual(logic.parseModeSelection('pro'), { mode: 'pro', level: 'standard' });
-  // Valeurs inconnues ou anciennes (« local » seul) : repli standard.
-  assert.deepEqual(logic.parseModeSelection('local'), { mode: 'local', level: 'standard' });
-  assert.deepEqual(logic.parseModeSelection('hack'), { mode: 'local', level: 'standard' });
-  assert.deepEqual(logic.parseModeSelection(null), { mode: 'local', level: 'standard' });
+  // Valeurs inconnues ou anciennes (« local » seul) : repli sur le niveau unique local.
+  assert.deepEqual(logic.parseModeSelection('local'), { mode: 'local', level: 'local' });
+  assert.deepEqual(logic.parseModeSelection('hack'), { mode: 'local', level: 'local' });
+  assert.deepEqual(logic.parseModeSelection(null), { mode: 'local', level: 'local' });
 });
 
 test('buildMessagesPayload valide le contenu et envoie mode + level', () => {
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'standard' });
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:deep'), { content: 'bonjour', mode: 'local', level: 'deep' });
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:research'), { content: 'bonjour', mode: 'local', level: 'research' });
+  // Les sélections historiques sont normalisées vers le niveau unique local.
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:fast'), { content: 'bonjour', mode: 'local', level: 'local' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:deep'), { content: 'bonjour', mode: 'local', level: 'local' });
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'local:research'), { content: 'bonjour', mode: 'local', level: 'local' });
   assert.deepEqual(logic.buildMessagesPayload('bonjour', 'pro'), { content: 'bonjour', mode: 'pro', level: 'standard' });
-  // Sélection inconnue : ramenée à local/standard.
-  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'standard' });
+  // Sélection inconnue : ramenée à local/local.
+  assert.deepEqual(logic.buildMessagesPayload('bonjour', 'hack'), { content: 'bonjour', mode: 'local', level: 'local' });
   assert.throws(() => logic.buildMessagesPayload('', 'local:deep'), /vide/);
   // Le contenu est détouré : un message fait d'espaces n'est pas envoyé au LLM.
   assert.throws(() => logic.buildMessagesPayload('   ', 'local'), /vide/);
-  assert.deepEqual(logic.buildMessagesPayload('  bonjour  ', 'local'), { content: 'bonjour', mode: 'local', level: 'standard' });
+  assert.deepEqual(logic.buildMessagesPayload('  bonjour  ', 'local'), { content: 'bonjour', mode: 'local', level: 'local' });
   assert.throws(() => logic.buildMessagesPayload('x'.repeat(4001), 'local'), /4000/);
   assert.deepEqual(logic.buildMessagesPayload('x'.repeat(4000), 'local').content.length, 4000);
 });
 
 test('formatMessage expose le niveau, son libellé et les sources', () => {
+  // Un ancien message « deep » garde son libellé d'origine (historique non réécrit).
   const msg = logic.formatMessage({
     id: 7, role: 'assistant', content: 'réponse', mode: 'local', level: 'deep',
     status: 'done', sources: [{ id: 1, title: 'Wikipedia', url: 'https://fr.wikipedia.org' }],
   });
   assert.equal(msg.modeLabel, 'Réflexion');
+  assert.equal(msg.level, 'deep');
   assert.equal(msg.sources.length, 1);
   const pro = logic.formatMessage({ role: 'assistant', mode: 'pro', status: 'done' });
   assert.equal(pro.modeLabel, 'Pro');
-  assert.equal(pro.level, 'standard');
+  assert.equal(pro.level, 'local');
   assert.deepEqual(pro.sources, []);
   const investigation = logic.formatMessage({ role: 'assistant', mode: 'local', level: 'research', status: 'done' });
   assert.equal(investigation.modeLabel, 'Investigation');
+  const local = logic.formatMessage({ role: 'assistant', mode: 'local', level: 'local', status: 'done' });
+  assert.equal(local.modeLabel, 'Local');
 });
 
 test('formatRelativeDate et formatTime', () => {
@@ -225,6 +230,13 @@ test('parseSseBuffer ignore les frames sans data ou data non-JSON, gère \\r\\n'
   // Sans ligne event : nom par défaut « message ».
   const def = logic.parseSseBuffer('data: {"a":1}\n\n');
   assert.equal(def.frames[0].event, 'message');
+});
+
+test('parseSseBuffer transmet la frame notice (accusé de génération lente)', () => {
+  // Émise juste après « created », rejouée à l'identique par le ré-attachement.
+  const { frames, rest } = logic.parseSseBuffer('event: notice\ndata: {"message":"La génération peut prendre plusieurs minutes."}\n\n');
+  assert.deepEqual(frames, [{ event: 'notice', data: { message: 'La génération peut prendre plusieurs minutes.' } }]);
+  assert.equal(rest, '');
 });
 
 test('formatEta et formatProgressLabel', () => {
@@ -394,7 +406,7 @@ test('buildMessagesPayload détoure le contenu et refuse les espaces', () => {
   assert.deepEqual(logic.buildMessagesPayload('  bonjour  ', 'local:standard'), {
     content: 'bonjour',
     mode: 'local',
-    level: 'standard',
+    level: 'local',
   });
   assert.throws(() => logic.buildMessagesPayload('   ', 'local:standard'), /vide/);
   assert.throws(() => logic.buildMessagesPayload('\n\t ', 'pro'), /vide/);
@@ -438,18 +450,20 @@ test('followTarget borne la cible de défilement entre 0 et maxScroll', () => {
   assert.equal(logic.followTarget({ scrollTop: 500, rowBottom: 500, clientHeight: 400, maxScroll: -50 }), 0);
 });
 
-test('initialModeSelection : défaut par utilisateur, puis mémoire du navigateur, puis Recherche', () => {
-  assert.deepEqual(logic.SELECTIONS, ['local:standard', 'local:deep', 'local:research', 'local:assistant', 'pro']);
+test('initialModeSelection : défaut par utilisateur, puis mémoire du navigateur, puis Local', () => {
+  assert.deepEqual(logic.SELECTIONS, ['local', 'local:assistant', 'pro']);
   // Le mode par défaut réglé côté serveur prime sur le dernier mode du navigateur.
-  assert.equal(logic.initialModeSelection('local:deep', 'pro'), 'local:deep');
+  assert.equal(logic.initialModeSelection('local:assistant', 'pro'), 'local:assistant');
   // Sans défaut configuré, le dernier choix mémorisé par ce navigateur s'applique.
-  assert.equal(logic.initialModeSelection('', 'local:research'), 'local:research');
-  assert.equal(logic.initialModeSelection(null, 'pro'), 'pro');
-  // Ni défaut ni mémoire : Recherche.
-  assert.equal(logic.initialModeSelection('', null), 'local:standard');
-  assert.equal(logic.initialModeSelection(undefined, undefined), 'local:standard');
-  // Valeurs inconnues (localStorage d'une version antérieure, radio absente) ignorées.
-  assert.equal(logic.initialModeSelection('local:bogus', 'local:unknown'), 'local:standard');
+  assert.equal(logic.initialModeSelection('', 'pro'), 'pro');
+  // Ni défaut ni mémoire : Local.
+  assert.equal(logic.initialModeSelection('', null), 'local');
+  assert.equal(logic.initialModeSelection(undefined, undefined), 'local');
+  // Valeurs historiques (localStorage d'une version antérieure) ramenées à Local.
+  assert.equal(logic.initialModeSelection('local:deep', null), 'local');
+  assert.equal(logic.initialModeSelection('local:research', 'local'), 'local');
+  // Valeurs inconnues (radio absente) ignorées.
+  assert.equal(logic.initialModeSelection('local:bogus', 'local:unknown'), 'local');
   assert.equal(logic.initialModeSelection('local:bogus', 'local:assistant'), 'local:assistant');
 });
 

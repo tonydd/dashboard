@@ -22,8 +22,9 @@ final class ChatDefaultModeCommandTest extends TestCase
         $exit = $tester->execute(['user' => 'tablet', 'mode' => 'local:deep']);
 
         self::assertSame(0, $exit);
-        self::assertSame([7 => 'local:deep'], $state);
-        self::assertStringContainsString('Réflexion', $tester->getDisplay());
+        // Alias historique « local:deep » : normalisé en « local » à l'écriture.
+        self::assertSame([7 => 'local'], $state);
+        self::assertStringContainsString('Local', $tester->getDisplay());
         self::assertStringContainsString('prochain chargement', $tester->getDisplay());
     }
 
@@ -36,7 +37,8 @@ final class ChatDefaultModeCommandTest extends TestCase
         $exit = $tester->execute(['user' => 'tablet']);
 
         self::assertSame(0, $exit);
-        self::assertStringContainsString('Investigation (local:research)', $tester->getDisplay());
+        // La valeur historique stockée s'affiche comme le niveau fusionné.
+        self::assertStringContainsString('Local (privé, plus lent) (local)', $tester->getDisplay());
         self::assertSame([7 => 'local:research'], $state, 'Sans argument mode, rien n’est écrit.');
     }
 
@@ -47,7 +49,7 @@ final class ChatDefaultModeCommandTest extends TestCase
 
         $tester = new CommandTester(new ChatDefaultModeCommand($this->usersReturning($user), $this->service($state)));
         self::assertSame(0, $tester->execute(['user' => 'tablet']));
-        self::assertStringContainsString('Recherche (défaut du code)', $tester->getDisplay());
+        self::assertStringContainsString('Local (privé, plus lent) (défaut du code)', $tester->getDisplay());
         self::assertSame([], $state);
     }
 
@@ -74,7 +76,7 @@ final class ChatDefaultModeCommandTest extends TestCase
         self::assertSame(2, $exit, 'Command::INVALID');
         self::assertSame([], $state);
         self::assertStringContainsString('local:bogus', $tester->getDisplay());
-        self::assertStringContainsString('local:deep', $tester->getDisplay());
+        self::assertStringContainsString('local:assistant', $tester->getDisplay());
     }
 
     public function testUnknownUserFails(): void

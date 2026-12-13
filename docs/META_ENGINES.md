@@ -1,7 +1,7 @@
 # Méta-moteurs de recherche du Minichat
 
 Sources de résultats spécialisées, branchées sur le pipeline de recherche des modes
-Recherche / Réflexion / Investigation (`ChatResearchService::searchWeb()`), **sans aucun
+mode local fusionné — ex-niveaux Recherche / Réflexion / Investigation (`ChatResearchService::searchWeb()`), **sans aucun
 appel LLM** : elles ne coûtent pas de jetons, seulement de la latence.
 
 Code : `symfony/src/Service/Chat/MetaEngine/`.
@@ -37,7 +37,7 @@ Tous produisent des sources au format habituel `{title, url, content}` : la tram
 ## Slots : les méta-moteurs ne noient pas le modèle
 
 Les sources méta **prennent des places dans le quota du niveau**, elles ne s'y ajoutent
-pas. Le quota est de 5 sources en Recherche et de 15 en Réflexion/Investigation ; le
+pas. Le quota est de 15 sources en mode local (fusion des anciens niveaux Recherche et Réflexion/Investigation) ; le
 budget laissé aux méta-moteurs est `max(1, quota - 1)`, donc **un slot reste toujours
 réservé à la recherche web générale** :
 
@@ -66,7 +66,7 @@ n'est pas invalidé (aucun prompt système n'est modifié).
 ## Activation (admin « Chat IA »)
 
 `/ornithorynque/chat-ia`, section « Méta-moteurs de recherche par mode » : un jeu de cases
-par moteur et par mode (Recherche, Réflexion, Investigation, Assistant). Stockage :
+par moteur et par mode (`local`, `assistant`). Stockage :
 `KeyValue` `chat_meta_engines`, effet au prochain échange, sans redémarrage.
 Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans effet.
 

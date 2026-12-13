@@ -14,10 +14,12 @@
   const POLL_DELAY_MS = 3000;
   const MAX_CONTENT_LENGTH = 4000;
   const MODES = ['local', 'pro'];
-  const LEVELS = ['standard', 'deep', 'research', 'assistant'];
+  const LEVELS = ['local', 'assistant'];
   /** Valeurs du sélecteur de mode (radios `chat-mode`), partagées avec l'admin. */
-  const SELECTIONS = ['local:standard', 'local:deep', 'local:research', 'local:assistant', 'pro'];
-  const LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', research: 'Investigation', assistant: 'Assistant', pro: 'Pro' };
+  const SELECTIONS = ['local', 'local:assistant', 'pro'];
+  const LEVEL_LABELS = { local: 'Local', assistant: 'Assistant', pro: 'Pro' };
+  /** Libellés des niveaux historiques (standard/deep/research fusionnés) : gardés pour l'affichage des anciens messages. */
+  const LEGACY_LEVEL_LABELS = { standard: 'Recherche', deep: 'Réflexion', research: 'Investigation' };
   const STATUTS_EN_COURS = ['pending', 'running', 'waiting'];
 
   /** Délai avant le prochain polling selon le statut du dernier message assistant. */
@@ -157,14 +159,16 @@
       stopped: 'arrêtée',
     };
     const mode = msg.mode || 'local';
-    const level = LEVELS.includes(msg.level) ? msg.level : 'standard';
+    // Les niveaux historiques (standard/deep/research) restent affichés avec
+    // leur libellé d'origine sur les anciens messages.
+    const level = LEVELS.includes(msg.level) || LEGACY_LEVEL_LABELS[msg.level] ? msg.level : 'local';
     return {
       id: msg.id,
       role: msg.role,
       text: typeof msg.content === 'string' ? msg.content : '',
       mode,
       level,
-      modeLabel: mode === 'pro' ? LEVEL_LABELS.pro : LEVEL_LABELS[level],
+      modeLabel: mode === 'pro' ? LEVEL_LABELS.pro : LEVEL_LABELS[level] || LEGACY_LEVEL_LABELS[level] || LEVEL_LABELS.local,
       status: msg.status || 'done',
       error: typeof msg.error === 'string' ? msg.error : '',
       statusLabel: labels[msg.status] || '',
@@ -211,30 +215,35 @@
    * Sélection appliquée à l'ouverture du Minichat : le mode par défaut défini
    * par utilisateur (admin « Chat IA », rendu par le serveur dans
    * data-chat-default-mode) prime sur le dernier mode choisi dans ce navigateur
-   * (localStorage) ; sans défaut configuré, ce dernier s'applique, sinon
-   * Recherche.
+   * (localStorage) ; sans défaut configuré, ce dernier s'applique, sinon Local.
    */
   function initialModeSelection(serverDefault, storedSelection) {
     for (const candidate of [serverDefault, storedSelection]) {
       if (SELECTIONS.includes(candidate)) return candidate;
     }
-    return 'local:standard';
+    return 'local';
   }
 
   /**
-   * Interprète la valeur du sélecteur de mode (« local:standard »,
-   * « local:deep », « local:research », « pro » ou « local » historique) en
-   * { mode, level } pour l'API.
+   * Interprète la valeur du sélecteur de mode (« local », « local:assistant »,
+   * « pro ») en { mode, level } pour l'API. Les valeurs historiques stockées
+   * (local:standard, local:deep, local:research) sont normalisées vers le
+   * niveau unique « local ».
    */
   function parseModeSelection(value) {
-    if (value === 'pro') {
+    const raw = String(value || 'local');
+    if (raw === 'pro') {
       return { mode: 'pro', level: 'standard' };
     }
-    const [mode, level] = String(value || 'local').split(':');
-    return {
-      mode: MODES.includes(mode) ? mode : 'local',
-      level: LEVELS.includes(level) ? level : 'standard',
-    };
+    const [mode, level] = raw.split(':');
+    if (mode === 'pro') {
+      return { mode: 'pro', level: 'standard' };
+    }
+    if (mode === 'local' && level === 'assistant') {
+      return { mode: 'local', level: 'assistant' };
+    }
+    // Mode pro inconnu ou niveau historique : tout retombe sur le niveau unique local.
+    return { mode: 'local', level: 'local' };
   }
 
   /** Date relative en français (« il y a 5 min », « hier », « 03/12 »). */
@@ -270,7 +279,7 @@
 
   /**
    * Construit le payload POST /messages après validation.
-   * `selection` est la valeur du sélecteur (« local:deep », « pro », …).
+   * `selection` est la valeur du sélecteur (« local », « pro », …).
    * Le contenu est détouré : un message fait uniquement d'espaces est refusé
    * (le serveur, lui, ne valide que la longueur).
    * Lève une Error avec message en français si invalide.

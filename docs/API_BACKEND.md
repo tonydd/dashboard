@@ -3588,7 +3588,15 @@ Statuts possibles (`App\Enum\ChatMessageStatus`, sérialisés en minuscules) :
 Règles vérifiables dans le code :
 
 - Le verrou de génération inclut `waiting` (nouveaux envois refusés pendant l'attente), mais `DELETE /api/chat/conversations/{id}` ne teste que `pending` et `running` : une conversation dont la génération est en `waiting` **peut** être supprimée.
-- **`stop`** pose `stopped` en base immédiatement, sans publier d'événement. Le worker détecte l'annulation à son prochain point d'émission (une lecture en base toutes les 16 émissions), écrit le texte partiel accumulé, renseigne `finished_at` puis publie la trame `stopped`. Si l'arrêt tombe **avant** que le worker ne démarre (`pending`), le handler sort immédiatement (statut plus dans `pending`/`waiting`) : aucun événement `stopped` n'est jamais publié et `finished_at` reste `null`.
+- **`stop`** pose `stopped` en base immédiatement, sans publier d'événement. Le worker détecte l'annulation via
+  `ChatGenerationCancellation` : la sonde (relecture du statut) est interrogée pendant **chaque lecture réseau du
+  middleware** — au plus une fois toutes les 0,5 s, ou tous les 16 morceaux reçus — et à chaque 16ᵉ événement émis.
+  L'annulation est donc prise en compte en moins d'une seconde **y compris pendant la planification ou l'évaluation**,
+  qui sont des appels non streamés de plusieurs dizaines de secondes : la lecture est interrompue, ce qui ferme la
+  connexion au middleware et libère l'emplacement llama.cpp. Le worker écrit ensuite le texte partiel accumulé,
+  renseigne `finished_at` puis publie la trame `stopped`. Si l'arrêt tombe **avant** que le worker ne démarre
+  (`pending`), le handler sort immédiatement (statut plus dans `pending`/`waiting`) : aucun événement `stopped` n'est
+  jamais publié et `finished_at` reste `null`.
 - **Filet de sécurité** : le cron `ChatStaleGenerationSweepMessage` (toutes les minutes) passe en `error` les messages `pending`/`running`/`waiting` sans activité depuis 30 min, avec le message `Génération interrompue (redémarrage du service). Relancez la réponse.` Aucun événement n'est publié par ce balayage ; c'est le repli base du relais SSE qui émet la trame `error` correspondante (≤ 2 s après).
 - Un message `user` est toujours créé avant le message `assistant` : `GET /api/chat/conversations/{id}` renvoie les messages triés par `id` croissant.
 
@@ -3597,16 +3605,21 @@ Règles vérifiables dans le code :
 | Champ | Valeurs acceptées | Remarque |
 |---|---|---|
 | `mode` | `local`, `pro` | `local` = LLM local via middleware ; `pro` = API Mistral. Défaut `local`. |
-| `level` | `standard`, `deep`, `research`, `assistant` | `App\Enum\ChatMessageLevel` : `Standard='standard'`, `Deep='deep'`, `Investigation='research'`, `Assistant='assistant'`. Défaut `standard`. Ignoré en mode `pro`. Le message d'erreur du contrôleur ne cite que `standard\|research\|assistant` alors que `deep` est bien accepté (valeur de l'énumération). |
+| `level` | `local`, `assistant` — alias acceptés `standard`, `deep`, `research` | `App\Enum\ChatMessageLevel` : `Local='local'`, `Assistant='assistant'` (`Standard`/`Deep`/`Investigation` restent déclarés en lecture seule). Défaut `local`. Ignoré en mode `pro`. Les alias historiques sont **normalisés en `local` avant persistance** (`ChatMessageLevel::normalize()`) : l'historique en base garde son niveau d'origine, un vieux client obtient le comportement fusionné sans mise à jour. Valeur inconnue : `422` `Niveau invalide (local\|assistant ; standard, deep et research acceptés comme alias).` |
 
 Pipelines réellement exécutés (choisis par `mode` puis `level`, `ChatStreamService::generate()`) :
 
 | `mode` | `level` | Service |
 |---|---|---|
 | `pro` | quelconque | `ChatStreamService::generatePro()` (Mistral, prompt direct) |
-| `local` | `research` | `ChatInvestigationService::runWithEvents()` (boucle multi-tours) |
+| `local` | `local` | `ChatLocalPipelineService::runWithEvents()` (pipeline unique adaptatif : 1 à 4 tours) |
 | `local` | `assistant` | `ChatToolLoopService::runWithEvents()` (outils maison) |
-| `local` | `standard` ou `deep` | `ChatResearchService::runWithEvents()` (recherche web) |
+| `local` | `standard`, `deep`, `research` (historique) | `ChatResearchService::runWithEvents()` (rejeu/relance d'anciens messages uniquement ; plus jamais choisi par un nouveau message) |
+
+Le mode `local` est le mode privé du Minichat : aucun appel à un fournisseur d'IA, réponse
+produite par le LLM local du middleware. Il est plus lent (un à quatre tours de recherche) et
+la génération continue en arrière-plan dans le worker : le client reçoit une notification à la
+fin (`notice` au démarrage, voir le protocole SSE).
 
 ### Mode par défaut du Minichat, par utilisateur
 
@@ -3619,8 +3632,10 @@ dans l'admin `/ornithorynque/chat-ia` (section « Mode Minichat par défaut »,
   (`ChatDefaultModeService`), ni migration ni table dédiée ; une sélection vide
   supprime l'entrée (retour au défaut du code) ;
 - sélections acceptées, identiques aux radios du sélecteur de mode :
-  `local:standard` (Recherche), `local:deep` (Réflexion), `local:research`
-  (Investigation), `local:assistant` (Assistant), `pro` ;
+  `local` (mode local fusionné), `local:assistant` (Assistant), `pro` ; les
+  sélections historiques (`local:standard`, `local:deep`, `local:research`) sont
+  lues telles quelles et ramenées à `local` (migration
+  `Version20261213193000` + `ChatDefaultModeService::LEGACY_TO_SELECTION`) ;
 - `GET /chat` coche la radio correspondante et publie la valeur dans
   `data-chat-default-mode` sur le formulaire ; ce défaut **prime sur le dernier
   mode mémorisé par le navigateur** (`localStorage` `minichat-mode`), qui ne
@@ -3631,34 +3646,35 @@ dans l'admin `/ornithorynque/chat-ia` (section « Mode Minichat par défaut »,
 Le même réglage est disponible en console (même service, même clé KeyValue) :
 
 ```bash
-php bin/console app:chat:mode tablet              # affiche le défaut courant
-php bin/console app:chat:mode tablet local:deep    # Réflexion par défaut pour « tablet »
-php bin/console app:chat:mode tablet default       # supprime le défaut (Recherche, mémoire du navigateur)
+php bin/console app:chat:mode tablet                # affiche le défaut courant
+php bin/console app:chat:mode tablet local:assistant # Assistant par défaut pour « tablet »
+php bin/console app:chat:mode tablet default         # supprime le défaut (Local, mémoire du navigateur)
 ```
 
-`app:chat:mode` (`ChatDefaultModeCommand`) accepte les cinq sélections ci-dessus
-plus `default`/`none` pour supprimer le défaut ; un utilisateur inconnu ou une
-sélection invalide sort en code `2` sans rien écrire.
+`app:chat:mode` (`ChatDefaultModeCommand`) accepte les trois sélections ci-dessus
+(plus les alias historiques, ramenés à `local`) ainsi que `default`/`none` pour
+supprimer le défaut ; un utilisateur inconnu ou une sélection invalide sort en
+code `2` sans rien écrire.
 
 ### Synthèse des modes de recherche : sources et plafonds
 
-Le bloc « sources » de la synthèse (`ChatResearchService::sourceBlocks()`, public, réutilisé par
-Investigation) est construit ainsi :
+Le bloc « sources » de la synthèse (`ChatResearchService::sourceBlocks()`, public, réutilisé par le
+mode `local`) est construit ainsi :
 
 - dès qu'au moins une page a été lue en entier (extraction plein texte), les sources restées au
   stade du snippet de moteur ne sont plus envoyées que comme référence : ligne
   `[n] titre — url` suivie de `(page non consultée : référence seule, pas d'extrait disponible)` ;
 - si aucune page n'a pu être extraite, les snippets sont envoyés comme avant ;
 - budget de caractères du bloc par niveau, avec troncature par la fin
-  (`SOURCES_BLOCK_MAX_CHARS`) : standard 12 000, deep 24 000, research 24 000 ; la source qui
+  (`SOURCES_BLOCK_MAX_CHARS`) : local 24 000, standard 12 000, deep 24 000, research 24 000 ; la source qui
   dépasse est coupée avec la marque ` […] `, les suivantes passent en référence seule ;
 - la numérotation `[n]` et l'ordre ne changent jamais : les citations de la réponse pointent la
   bonne source affichée sous le message.
 
 Le `max_tokens` envoyé à la synthèse est calculé par `effectiveMaxTokens($level)` partout
-(snapshot admin ChatLlmProfiles, sinon défauts 700/3000/8000 selon le niveau) — dans
-`ChatResearchService::synthesize()`/`synthesizeStream()`/`replayWithSnapshot()` comme dans
-`ChatInvestigationService::streamSynthesis()`.
+(snapshot admin ChatLlmProfiles, sinon défauts 4096 pour `local`, 700/3000/8000 pour les niveaux
+historiques) — dans `ChatResearchService::synthesize()`/`synthesizeStream()`/`replayWithSnapshot()`
+comme dans `ChatLocalPipelineService::streamSynthesis()`.
 
 ### Protocole SSE des trois flux du chat
 
@@ -3688,8 +3704,9 @@ data: {"text":"L'entretien","progress":36,"tokens_estimated":5,"eta_seconds":44}
 | Événement | `data` | Émission |
 |---|---|---|
 | `created` | `{"messageId":42}` | toujours la première trame d'une génération, une seule fois |
+| `notice` | `{"message":"Mode local : votre question part à l'agent privé, …"}` | modes lents (`local`, `assistant`) : juste après `created`, une seule fois, **avant le premier appel au modèle** (texte fixe, sans génération) ; jamais en `pro`. Les clients l'affichent comme un accusé de réception discret, non persisté |
 | `stage` | `{"stage":"planning","message":"…","progress":5,"eta_seconds":74}` | à chaque étape du pipeline |
-| `links` | `{"links":[{"id":1,"title":"…","url":"…"}]}` | recherche web des niveaux `standard`/`deep`/`research` ; jamais en `assistant` ni en `pro` |
+| `links` | `{"links":[{"id":1,"title":"…","url":"…"}]}` | recherche web du niveau `local` (et d'un ancien message `standard`/`deep`/`research` relancé) ; jamais en `assistant` ni en `pro` |
 | `token` | `{"text":"…","progress":41,"tokens_estimated":17,"eta_seconds":38}` | par fragment de texte généré (`eta_seconds` peut être `null`) |
 | `waiting` | `{"messageId":42,"message":"Modèle indisponible, requête en attente, traitement automatique","retry_seconds":30}` | modèle local occupé ou injoignable ; jamais en mode `pro` |
 | `done` | `{"messageId":42,"status":"done","content":"…","sources":[{"id":1,"title":"…","url":"…"}],"payload":[{"model":"local","messages":[…]}]}` — `payload` vaut `null` en mode `pro` ou sans appel local | terminal |
@@ -3700,18 +3717,18 @@ data: {"text":"L'entretien","progress":36,"tokens_estimated":5,"eta_seconds":44}
 
 | `stage` | Pipelines | `progress` émis |
 |---|---|---|
-| `planning` | `standard`/`deep`, `research` | `5` ; `2` en `research` (premier tour) |
-| `search` | `standard`/`deep`, `research` | `18` ; `5 + 7×(tour−1)` en `research` |
-| `reading` | `standard`/`deep`, `research` | `25` ; `7 + 7×(tour−1)` en `research` |
-| `assessment` | `research` uniquement | `10 + 7×(tour−1)` |
+| `planning` | `local` (et niveaux historiques) | `2` en `local` ; `5` sur le pipeline hérité `standard`/`deep` |
+| `search` | `local` (et niveaux historiques) | `5 + 7×(tour−1)` ; `18` sur le pipeline hérité |
+| `reading` | `local` (et niveaux historiques) | `7 + 7×(tour−1)` ; `25` sur le pipeline hérité |
+| `assessment` | `local` uniquement | `10 + 7×(tour−1)` |
 | `tools` | `assistant` | `5`, puis `10 + 5×n° d'outil` |
 | `synthesis` | tous | `35` (`ChatStreamProgress::BASE_PROGRESS`) |
 
-Le worker ajoute (ou remplace) systématiquement `eta_seconds` sur chaque trame `stage` : entier ≥ 0, plafonné à 300 s (1800 s en `research`).
+Le worker ajoute (ou remplace) systématiquement `eta_seconds` sur chaque trame `stage` : entier ≥ 0, plafonné à 300 s, et à 1800 s en `local` (ainsi que pour un ancien message `research` relancé) — `ChatStreamProgress::ETA_MAX_SECONDS_LOCAL`.
 
 **Jamais émis** : l'étape `memory` pourtant citée dans le docblock de `ChatResearchService` (aucun `$emit('stage', ['stage' => 'memory'])`) ; comme **noms d'événements**, `ping`, `heartbeat`, `keepalive`, `close`, `progress`, `sources`, `meta`, `message` ; la sentinelle `[DONE]` d'OpenAI ; toute trame `data:` sans ligne `event:` ; les champs SSE `id:` et `retry:` ; et aucun code HTTP `204`/`304` sur un flux.
 
-**Ordre d'une génération nominale** (mode `local`, `standard`) : `created` → `stage(planning)` → `stage(search)` → `links` → `stage(reading)` → `stage(synthesis)` → `token`… → `done`. Si la planification ne retient aucune requête web, `search`/`links`/`reading` sont sautés : `created` → `stage(planning)` → `stage(synthesis)` → `token`… → `done`. En mode `pro` : `created` → `stage(synthesis)` → `token`… → `done`. En `research`, la séquence `search` → `links` → `reading` → `assessment` se répète par tour, `links` n'apparaissant que si le tour a trouvé de nouvelles sources, avant une unique `synthesis` finale (ou une `synthesis` de demande de précision). En `assistant` : `created` → `stage(tools)` (une ou plusieurs fois) → `stage(synthesis)` → `token`… → `done`, avec `sources` toujours vide.
+**Ordre d'une génération nominale** (mode `local`, niveau `local`) : `created` → `notice` → `stage(planning)` → `stage(search)` → `links` → `stage(reading)` → `stage(assessment)` → `stage(synthesis)` → `token`… → `done`. La séquence `search` → `links` → `reading` → `assessment` se répète à chaque tour (1 à 4), `links` n'apparaissant que si le tour a trouvé de nouvelles sources ; une conclusion `answer` au premier tour est acceptée (aucun tour supplémentaire imposé), et une décision `ask_user` termine par une `synthesis` de demande de précision. Sur une relance dont la planification ne retient aucune requête, la réponse est directe : `created` → `notice` → `stage(planning)` → `stage(synthesis)` → `token`… → `done`, sans `search`, `links`, `reading` ni `assessment`. En mode `pro` : `created` → `stage(synthesis)` → `token`… → `done`. En `assistant` : `created` → `notice` → `stage(tools)` (une ou plusieurs fois) → `stage(synthesis)` → `token`… → `done`, avec `sources` toujours vide.
 
 **Trame de keep-alive** : ligne de commentaire, sans événement ni données, émise environ toutes les **5 s** (`ChatStreamRelay` : `heartbeatSeconds = 5`), y compris pendant l'émission de jetons :
 
@@ -3724,7 +3741,7 @@ Le worker ajoute (ou remplace) systématiquement `eta_seconds` sur chaque trame 
 
 **Durée maximale de la connexion : aucune.** Le flux tourne dans une boucle infinie avec `set_time_limit(0)` et aucun timeout applicatif. Il se termine uniquement sur : trame terminale (`done`, `error`, `stopped`), suppression de la ligne `chat_message` (le relais sort sans trame terminale), ou déconnexion du client (le relais s'arrête, la génération continue dans le worker). Il ne faut donc **pas** réutiliser l'hypothèse « coupure serveur à 300 s » des flux `GET /api/heating/stream` et `GET /api/solar/stream`. Cas particulier : un message passé en `stopped` alors qu'il était encore `pending` n'a pas de `finished_at`, le repli base refuse de le rendre terminal — le flux reste ouvert en keep-alive indéfiniment (voir les notes Android).
 
-**Reprise du flux (rejouer le texte partiel)** : le bus est une **liste** (pas du pub/sub), lue à partir du curseur 0 à chaque connexion. Toute nouvelle connexion à `GET .../{messageId}/stream` rejoue donc *tous* les événements encore présents du message — `created`, `stage`, `links`, puis chaque `token` — avant de suivre la suite en direct. Le texte déjà généré se reconstruit en concaténant `data.text` de chaque trame `token` reçue. Aucune trame « snapshot » ni champ de texte cumulé n'existe.
+**Reprise du flux (rejouer le texte partiel)** : le bus est une **liste** (pas du pub/sub), lue à partir du curseur 0 à chaque connexion. Toute nouvelle connexion à `GET .../{messageId}/stream` rejoue donc *tous* les événements encore présents du message — `created`, `notice`, `stage`, `links`, puis chaque `token` — avant de suivre la suite en direct. Le texte déjà généré se reconstruit en concaténant `data.text` de chaque trame `token` reçue. Aucune trame « snapshot » ni champ de texte cumulé n'existe.
 
 **Repli base** : si la liste Valkey a expiré (> 10 min) ou a été perdue, le relais lit `chat_message` toutes les 2 s et **synthétise** une trame terminale : `done` (`{"messageId","status":"done","content","sources","payload"}`), `error` (`{"messageId","message"}` avec la colonne `error`, ou `Erreur lors de la génération.` si vide), or `stopped` (`{"messageId","status":"stopped","message":"Génération arrêtée.","content","payload"}` seulement si `finished_at` est renseigné). Conséquence : après une reprise, un client peut recevoir les `token` du début, puis un `done` complet — sans garantie que `content` soit égal à la concaténation reçue.
 

@@ -237,9 +237,7 @@
 
     <div class="chat-admin-grid">
       {% for level_key, level_label in {
-        'standard': 'Recherche',
-        'deep': 'Réflexion',
-        'research': 'Investigation',
+        'local': 'Local',
         'assistant': 'Assistant',
       } %}
       <fieldset class="chat-admin-profile">
@@ -250,7 +248,7 @@
             <label for="{{ field_id }}">Mots max — première réponse</label>
             <input type="number" id="{{ field_id }}" name="reply_length[{{ level_key }}][first]" min="0" max="2000"
                    value="{{ replyLengths[level_key].first ?? '' }}" placeholder="{{ replyLengths[level_key].first_effective }}">
-            <p class="chat-admin-help">{% if level_key in ['research', 'assistant'] %}Défaut du mode : illimité (0).{% else %}Limite de la première réponse : courte et synthétique.{% endif %} Vide = hériter du repli ({{ replyLengths[level_key].first_effective }} mots).</p>
+            <p class="chat-admin-help">{% if level_key == 'assistant' %}Défaut du mode : illimité (0).{% else %}Limite de la première réponse : courte et synthétique.{% endif %} Vide = hériter du repli ({{ replyLengths[level_key].first_effective }} mots).</p>
           </div>
           <div class="chat-admin-field">
             {% set field_id = 'reply-length-' ~ level_key ~ '-followup' %}
@@ -267,11 +265,9 @@
     <div class="chat-admin-grid">
       <div class="chat-admin-field chat-admin-field-wide">
         <label>Recherche shopping par mode</label>
-        <p class="chat-admin-help">Moteur de recherche de produits (métamoteur Chromium + moteurs SearXNG « shopping »). Activée, la planification peut marquer des requêtes produit pour les modes Recherche/Réflexion/Investigation ; en mode Assistant, l’outil « product_search » est proposé au modèle. Effet au prochain échange.</p>
+        <p class="chat-admin-help">Moteur de recherche de produits (métamoteur Chromium + moteurs SearXNG « shopping »). Activée, la planification peut marquer des requêtes produit pour le mode Local ; en mode Assistant, l’outil « product_search » est proposé au modèle. Effet au prochain échange.</p>
         <div class="chat-admin-shopping-levels">
-          <label><input type="checkbox" name="shopping_standard" value="1"{% if shoppingLevels.standard %} checked{% endif %}> Recherche</label>
-          <label><input type="checkbox" name="shopping_deep" value="1"{% if shoppingLevels.deep %} checked{% endif %}> Réflexion</label>
-          <label><input type="checkbox" name="shopping_research" value="1"{% if shoppingLevels.research %} checked{% endif %}> Investigation</label>
+          <label><input type="checkbox" name="shopping_local" value="1"{% if shoppingLevels.local %} checked{% endif %}> Local</label>
           <label><input type="checkbox" name="shopping_assistant" value="1"{% if shoppingLevels.assistant %} checked{% endif %}> Assistant</label>
         </div>
       </div>
@@ -280,14 +276,14 @@
     <div class="chat-admin-grid">
       <div class="chat-admin-field chat-admin-field-wide">
         <label>Méta-moteurs de recherche par mode</label>
-        <p class="chat-admin-help">Sources spécialisées interrogées en HTTP pur, sans appel LLM (donc sans jeton) : les domaines prioritaires de l’onglet « Sources » sont forcés par une requête restreinte au domaine, plus les sites publics français et Wikipédia. Chaque moteur <strong>prend des places du quota de sources du mode</strong> : trois moteurs qui répondent en mode Recherche laissent deux places à la recherche générale. Effet au prochain échange.</p>
+        <p class="chat-admin-help">Sources spécialisées interrogées en HTTP pur, sans appel LLM (donc sans jeton) : les domaines prioritaires de l’onglet « Sources » sont forcés par une requête restreinte au domaine, plus les sites publics français et Wikipédia. Chaque moteur <strong>prend des places du quota de sources du mode</strong> : trois moteurs qui répondent en mode Local laissent deux places à la recherche générale. Effet au prochain échange.</p>
         {# Marqueur : sans case cochée, le navigateur n'envoie rien — le formulaire
            doit pouvoir tout désactiver sans être confondu avec un envoi partiel. #}
         <input type="hidden" name="meta_engines_present" value="1">
         {% for engine in metaEngineList %}
           <div class="chat-admin-shopping-levels">
             <span class="chat-admin-help"><code>{{ engine.id }}</code> — {{ engine.label }}</span>
-            {% for level_key, level_label in {'standard': 'Recherche', 'deep': 'Réflexion', 'research': 'Investigation', 'assistant': 'Assistant'} %}
+            {% for level_key, level_label in {'local': 'Local', 'assistant': 'Assistant'} %}
               <label><input type="checkbox" name="meta_engines[{{ engine.id }}][{{ level_key }}]" value="1"{% if metaEngineLevels[engine.id][level_key] %} checked{% endif %}> {{ level_label }}</label>
             {% endfor %}
           </div>
@@ -303,7 +299,7 @@
 
   <section class="widget chat-admin-form">
     <h2 class="status-section-title">Mode Minichat par défaut — par utilisateur</h2>
-    <p class="status-detail">Mode présélectionné à chaque ouverture de <code>/chat</code> pour ce compte : il <strong>prime sur le dernier mode choisi dans le navigateur</strong> (mémoire locale), qui ne sert plus que de repli quand aucun défaut n’est défini. « Défaut du code » = Recherche. Effet au prochain chargement du chat, sans redémarrage.</p>
+    <p class="status-detail">Mode présélectionné à chaque ouverture de <code>/chat</code> pour ce compte : il <strong>prime sur le dernier mode choisi dans le navigateur</strong> (mémoire locale), qui ne sert plus que de repli quand aucun défaut n’est défini. « Défaut du code » = Local. Effet au prochain chargement du chat, sans redémarrage.</p>
 
     {% if chatUserDefaultModes is empty %}
       <p class="status-detail">Aucun compte utilisateur.</p>
@@ -320,7 +316,7 @@
           {% set field_id = 'default-mode-' ~ entry.user.id %}
           <label for="{{ field_id }}">Mode par défaut</label>
           <select id="{{ field_id }}" name="selection">
-            <option value=""{{ entry.selection is null ? ' selected' : '' }}>Défaut du code (Recherche)</option>
+            <option value=""{{ entry.selection is null ? ' selected' : '' }}>Défaut du code (Local)</option>
             {% for value, label in defaultModeLabels %}
             <option value="{{ value }}"{{ entry.selection == value ? ' selected' : '' }}>{{ label }}</option>
             {% endfor %}

@@ -75,24 +75,10 @@
             </button>
             <div class="chat-mode-menu" role="menu" aria-label="Mode de génération" data-chat-mode-menu hidden>
               <label class="chat-mode-item">
-                <input type="radio" name="chat-mode" value="local:standard"{{ chatDefaultMode is null or chatDefaultMode == 'local:standard' ? ' checked' : '' }}>
+                <input type="radio" name="chat-mode" value="local"{{ chatDefaultMode is null or chatDefaultMode == 'local' ? ' checked' : '' }}>
                 <span>
                   <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10 2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>
-                  <span class="chat-mode-text"><strong>Recherche</strong><small>3–5 sources · réponse concise</small></span>
-                </span>
-              </label>
-              <label class="chat-mode-item">
-                <input type="radio" name="chat-mode" value="local:deep"{{ chatDefaultMode == 'local:deep' ? ' checked' : '' }}>
-                <span>
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 21h6a1 1 0 0 0 0-2H9a1 1 0 0 0 0 2zm3-19a7 7 0 0 0-4.1 12.7c.7.6 1.1 1.5 1.1 2.3v1h6v-1c0-.8.4-1.7 1.1-2.3A7 7 0 0 0 12 2z"/></svg>
-                  <span class="chat-mode-text"><strong>Réflexion</strong><small>Sources étendues · raisonnement approfondi</small></span>
-                </span>
-              </label>
-              <label class="chat-mode-item">
-                <input type="radio" name="chat-mode" value="local:research"{{ chatDefaultMode == 'local:research' ? ' checked' : '' }}>
-                <span>
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path stroke="currentColor" stroke-width="2" d="M12 1.2v3.4M12 19.4v3.4M1.2 12h3.4M19.4 12h3.4"/></svg>
-                  <span class="chat-mode-text"><strong>Investigation</strong><small>Recherches multi-tours · haute fiabilité · très lent (plusieurs minutes)</small></span>
+                  <span class="chat-mode-text"><strong>Local</strong><small>100 % local · vos messages ne sont envoyés à aucun fournisseur d'IA · plus lent (quelques minutes)</small></span>
                 </span>
               </label>
               <label class="chat-mode-item">
@@ -118,6 +104,7 @@
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.9 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z"/></svg>
           </button>
         </div>
+        <p class="chat-mode-note">La génération continue en arrière-plan, même si vous changez de page : vous recevez une notification à la fin.</p>
       </form>
     </section>
     <div class="chat-scrim" data-chat-scrim hidden></div>

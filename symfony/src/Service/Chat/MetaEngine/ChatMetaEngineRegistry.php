@@ -18,7 +18,13 @@ use Psr\Log\NullLogger;
 final readonly class ChatMetaEngineRegistry
 {
     /** Niveaux qui font une recherche web : Assistant passe par la boucle d'outils. */
-    private const WEB_LEVELS = ['standard', 'deep', 'research'];
+    private const WEB_LEVELS = ['local'];
+
+    /**
+     * Niveaux historiques (lecture seule) : encore acceptés ici pour le replay
+     * des messages anciens, qui font une recherche web.
+     */
+    private const LEGACY_WEB_LEVELS = ['standard', 'deep', 'research'];
 
     /**
      * Sources retenues par moteur avant répartition : deux suffisent pour que
@@ -47,7 +53,9 @@ final readonly class ChatMetaEngineRegistry
      */
     public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines, int $slotBudget): array
     {
-        if ($queries === [] || $slotBudget <= 0 || !in_array($level->value, self::WEB_LEVELS, true)) {
+        if ($queries === [] || $slotBudget <= 0
+            || (!in_array($level->value, self::WEB_LEVELS, true)
+                && !in_array($level->value, self::LEGACY_WEB_LEVELS, true))) {
             return [];
         }
 
@@ -121,7 +129,8 @@ final readonly class ChatMetaEngineRegistry
 
     /**
      * Réglages d'activation par moteur et par niveau (admin « Chat IA »,
-     * défaut : actif sur les trois niveaux de recherche).
+     * défaut : actif sur le niveau fusionné et les niveaux de recherche
+     * historiques).
      *
      * @return array<string, array<string, bool>>
      */
@@ -131,8 +140,10 @@ final readonly class ChatMetaEngineRegistry
         $stored = is_array($stored) ? $stored : [];
         $settings = [];
         foreach ($this->engines as $engine) {
-            foreach (['standard', 'deep', 'research', 'assistant'] as $levelName) {
-                $default = in_array($levelName, self::WEB_LEVELS, true);
+            foreach (['local', 'standard', 'deep', 'research', 'assistant'] as $levelName) {
+                // Défaut actif pour tous les niveaux qui font une recherche web,
+                // y compris les niveaux historiques rejoués (distillation).
+                $default = in_array($levelName, [...self::WEB_LEVELS, ...self::LEGACY_WEB_LEVELS], true);
                 $value = $stored[$engine->id()][$levelName] ?? null;
                 $settings[$engine->id()][$levelName] = $value === null ? $default : (bool) $value;
             }
@@ -146,11 +157,20 @@ final readonly class ChatMetaEngineRegistry
      */
     public function saveSettings(array $matrix): void
     {
+        $stored = $this->keyValues->getValue(KeyValueKey::ChatMetaEngines);
+        $stored = is_array($stored) ? $stored : [];
         $settings = [];
         foreach ($this->engines as $engine) {
             $row = is_array($matrix[$engine->id()] ?? null) ? $matrix[$engine->id()] : [];
-            foreach (['standard', 'deep', 'research', 'assistant'] as $levelName) {
+            // Seuls les niveaux sélectionnables sont pilotés par l'admin.
+            foreach (['local', 'assistant'] as $levelName) {
                 $settings[$engine->id()][$levelName] = (bool) ($row[$levelName] ?? false);
+            }
+            // Niveaux historiques (rejeu de distillation) : réglage existant
+            // conservé tel quel, actif par défaut comme avant la fusion.
+            foreach (self::LEGACY_WEB_LEVELS as $levelName) {
+                $existing = $stored[$engine->id()][$levelName] ?? null;
+                $settings[$engine->id()][$levelName] = $existing === null ? true : (bool) $existing;
             }
         }
 

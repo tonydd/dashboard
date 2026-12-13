@@ -98,7 +98,7 @@ préfixe. Le champ `cached_tokens` est aussi exposé dans l'événement `usage` 
 
 ```bash
 # tests ciblés des prompts (docker compose, depuis la racine du dépôt)
-docker compose run --rm php sh -c 'cd /var/www/html && php bin/phpunit --filter "PromptCacheStabilityTest|ChatContextBuilderTest|ChatInvestigationServiceTest|ChatToolLoopServiceTest"'
+docker compose run --rm php sh -c 'cd /var/www/html && php bin/phpunit --filter "PromptCacheStabilityTest|ChatContextBuilderTest|ChatLocalPipelineServiceTest|ChatToolLoopServiceTest"'
 ```
 
 Mesure réelle, après déploiement (déploiement manuel du propriétaire) :
@@ -116,6 +116,8 @@ deuxième requête d'une même conversation.
 - Inventaire des appelants et faits mesurés : `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md`
   et `kv-cache-audit-lfm3.md` (ne pas recopier les chiffres ici : une source, un endroit).
 - Code concerné : `symfony/src/Service/Chat/` — `ChatContextBuilder` (assemblage), `ChatMiddlewareClient`
-  (payload), les services de mode (`ChatResearchService`, `ChatInvestigationService`,
-  `ChatToolLoopService`, `ChatOfficeCompletionsService`, `ChatMemoryService`).
+  (payload), le pipeline local (`ChatLocalPipelineService` : une seule constante de prompt `system`
+  pour l'évaluation **et** la synthèse, tous tours confondus), les services de mode
+  (`ChatResearchService`, `ChatInvestigationService`, `ChatToolLoopService`,
+  `ChatOfficeCompletionsService`, `ChatMemoryService`).
 - Backend et middleware : `~/Workspace/architecture/interfaces/research-middleware--llama--searxng--shopping--loopback.md`.

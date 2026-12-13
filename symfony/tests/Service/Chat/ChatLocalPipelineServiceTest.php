@@ -9,11 +9,12 @@ use App\Enum\ChatMessageLevel;
 use App\Enum\ChatMessageRole;
 use App\Enum\ChatMessageStatus;
 use App\Enum\KeyValueKey;
+use App\Exception\ChatMiddlewareException;
 use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
-use App\Service\Chat\ChatInvestigationService;
+use App\Service\Chat\ChatLocalPipelineService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProgressStats;
@@ -25,7 +26,7 @@ use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
-final class ChatInvestigationServiceTest extends TestCase
+final class ChatLocalPipelineServiceTest extends TestCase
 {
     /**
      * KeyValue mocké : priorités de sources configurables, le reste (limites de
@@ -59,7 +60,7 @@ final class ChatInvestigationServiceTest extends TestCase
             ->setRole($role)
             ->setContent($content)
             ->setMode('local')
-            ->setLevel(ChatMessageLevel::Investigation)
+            ->setLevel(ChatMessageLevel::Local)
             ->setStatus($status);
     }
 
@@ -76,13 +77,13 @@ final class ChatInvestigationServiceTest extends TestCase
         return new ChatContextBuilder($messagesRepo, $memoryService);
     }
 
-    /** Service d'investigation branché sur un middleware mocké (réponses ordonnées). */
-    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues): ChatInvestigationService
+    /** Pipeline du mode local branché sur un middleware mocké (réponses ordonnées). */
+    private function service(MockHttpClient $http, ChatMessageRepository $messagesRepo, KeyValueRepository $keyValues): ChatLocalPipelineService
     {
         $client = new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token');
         $research = new ChatResearchService($client, $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
 
-        return new ChatInvestigationService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
+        return new ChatLocalPipelineService($client, $research, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
     }
 
     private function conversation(): array
@@ -131,11 +132,11 @@ final class ChatInvestigationServiceTest extends TestCase
     }
 
     /**
-     * Le tour 1 ne peut pas conclure : une évaluation qui répond « answer »
-     * déclenche quand même le tour de recoupement, avec des requêtes dérivées
-     * de la question quand l'évaluation n'en propose pas.
+     * MIN_TOURS supprimé : une décision « answer » dès le tour 1 va directement
+     * à la synthèse, sans tour de recoupement imposé. Le middleware reçoit le
+     * niveau « local » (et non « research ») pour l'évaluation et la synthèse.
      */
-    public function testMinimumTurnsForcesRecoupmentBeforeAnswering(): void
+    public function testAnswerDecisionAtFirstTurnGoesStraightToSynthesis(): void
     {
         [$conversation, $userMessage, $assistantMessage] = $this->conversation();
         $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
@@ -143,47 +144,24 @@ final class ChatInvestigationServiceTest extends TestCase
 
         $requests = [];
         $responses = [
-            // 1. planification du premier tour (profil interne fast) : 2 variantes
-            $this->chatResponse('{"queries": ["chauffe-eau thermodynamique fiabilité", "COP chauffe-eau 2026"]}'),
-            // 2. recherche : une requête HTTP par query — la question brute est
-            //    toujours recherchée en premier (première question), puis les variantes
+            // 1. planification du tour 1 (profil interne fast) : la question
+            //    brute est toujours recherchée en premier, puis la variante.
+            $this->chatResponse('{"queries": ["chauffe-eau thermodynamique fiabilité"]}'),
             $this->searchResponse([
                 ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
             ]),
             $this->searchResponse([
-                ['title' => 'Doublon Guide A', 'url' => 'https://a.example/guide', 'content' => 'déjà vu', 'engine' => 'duckduckgo'],
                 ['title' => 'Forum B', 'url' => 'https://b.example/forum', 'content' => 'Extrait B', 'engine' => 'duckduckgo'],
             ]),
-            $this->searchResponse([
-                ['title' => 'Actu C', 'url' => 'https://c.example/actu', 'content' => 'Extrait C', 'engine' => 'google cse'],
-            ]),
-            // 3. extraction plein texte
+            // 2. extraction plein texte
             $this->extractResponse([
                 ['url' => 'https://a.example/guide', 'ok' => true, 'text' => 'TEXTE COMPLET A'],
-                ['url' => 'https://b.example/forum', 'ok' => false],
-                ['url' => 'https://c.example/actu', 'ok' => true, 'text' => 'TEXTE COMPLET C'],
+                ['url' => 'https://b.example/forum', 'ok' => true, 'text' => 'TEXTE COMPLET B'],
             ]),
-            // 4. évaluation du tour 1 : le modèle conclut trop tôt (règle du tour
-            //    minimal ignorée) → la boucle impose quand même un recoupement
+            // 3. évaluation du tour 1 : conclusion immédiate
             $this->chatResponse('{"decision": "answer", "reason": "les extraits couvrent la question"}'),
-            // 5. tour 2 imposé : angles de recoupement dérivés de la question
-            $this->searchResponse([
-                ['title' => 'Test D', 'url' => 'https://d.example/test', 'content' => 'Extrait D', 'engine' => 'duckduckgo'],
-            ]),
-            $this->searchResponse([
-                ['title' => 'Doublon A', 'url' => 'https://a.example/guide', 'content' => 'déjà vu', 'engine' => 'duckduckgo'],
-            ]),
-            $this->searchResponse([
-                ['title' => 'Officiel E', 'url' => 'https://e.example/officiel', 'content' => 'Extrait E', 'engine' => 'duckduckgo'],
-            ]),
-            $this->extractResponse([
-                ['url' => 'https://d.example/test', 'ok' => true, 'text' => 'TEXTE COMPLET D'],
-                ['url' => 'https://e.example/officiel', 'ok' => false],
-            ]),
-            // 6. évaluation du tour 2 : recoupement effectué, on répond
-            $this->chatResponse('{"decision": "answer", "reason": "recoupement effectué"}'),
-            // 7. synthèse finale streamée
-            $this->streamResponse(['Réponse fiable ', 'citée [1] et [9] ?']),
+            // 4. synthèse finale streamée — aucun tour 2
+            $this->streamResponse(['Réponse directe ', 'citée [1] et [2].']),
         ];
         $http = $this->httpMock($requests, $responses);
         $service = $this->service($http, $messagesRepo, $keyValues);
@@ -194,83 +172,47 @@ final class ChatInvestigationServiceTest extends TestCase
         };
         $result = $service->runWithEvents($assistantMessage, $emit);
 
-        // Citation hors bornes ([9] avec 5 sources) retirée du texte final.
-        self::assertSame('Réponse fiable citée [1] et  ?', $result['content']);
+        self::assertSame('Réponse directe citée [1] et [2].', $result['content']);
         self::assertSame([
             ['id' => 1, 'title' => 'Guide A', 'url' => 'https://a.example/guide'],
             ['id' => 2, 'title' => 'Forum B', 'url' => 'https://b.example/forum'],
-            ['id' => 3, 'title' => 'Actu C', 'url' => 'https://c.example/actu'],
-            ['id' => 4, 'title' => 'Test D', 'url' => 'https://d.example/test'],
-            ['id' => 5, 'title' => 'Officiel E', 'url' => 'https://e.example/officiel'],
         ], $result['sources']);
 
-        // Étapes : intro Investigation, deux tours complets, synthèse finale.
+        // Étapes : un seul tour, pas d'évaluation de recoupement, synthèse.
         $stages = array_values(array_map(
             static fn (array $e): array => [$e[1]['stage'], $e[1]['message']],
             array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
         ));
         self::assertSame([
-            ['planning', 'Investigation : recherche multi-tours à haute fiabilité — comptez plusieurs minutes…'],
-            ['search', 'Tour 1/4 : recherche web (3 requête(s))…'],
+            ['planning', 'Mode local : recherche approfondie, comptez plusieurs minutes…'],
+            ['search', 'Tour 1/4 : recherche web (2 requête(s))…'],
             ['reading', 'Tour 1/4 : lecture des pages trouvées…'],
             ['assessment', 'Tour 1/4 : évaluation des éléments collectés…'],
-            ['search', 'Tour 2/4 : recherche web (3 requête(s))…'],
-            ['reading', 'Tour 2/4 : lecture des pages trouvées…'],
-            ['assessment', 'Tour 2/4 : évaluation des éléments collectés…'],
-            ['synthesis', 'Synthèse finale à haute fiabilité…'],
+            ['synthesis', 'Synthèse finale…'],
         ], $stages);
 
-        // Liens consultés émis dès la sortie de SearXNG, tour par tour, avec la
-        // numérotation cumulée des sources.
-        $links = array_values(array_map(
-            static fn (array $e): array => array_column($e[1]['links'], 'url'),
-            array_filter($events, static fn (array $e): bool => $e[0] === 'links'),
-        ));
-        self::assertSame([
-            ['https://a.example/guide', 'https://b.example/forum', 'https://c.example/actu'],
-            ['https://d.example/test', 'https://e.example/officiel'],
-        ], $links);
-        $ids = array_column(
-            array_values(array_filter($events, static fn (array $e): bool => $e[0] === 'links'))[1][1]['links'],
-            'id',
-        );
-        self::assertSame([4, 5], $ids);
+        // Une seule recherche : la question brute + la variante du tour 1.
+        self::assertCount(2, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
 
-        // Tokens de la synthèse finale émis.
-        self::assertSame(['Réponse fiable ', 'citée [1] et [9] ?'], array_map(
-            static fn (array $e): string => $e[1]['text'],
-            array_values(array_filter($events, static fn (array $e): bool => $e[0] === 'token')),
-        ));
-
-        // Tour 2 : le recoupement porte sur des angles dérivés de la question
-        // (point d'interrogation retiré), pas sur les requêtes du tour 1.
-        $searches = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
-        self::assertCount(6, $searches);
-        self::assertSame([
-            'Comparatif fiabilité des chauffe-eaux thermodynamiques en 2026 test comparatif',
-            'Comparatif fiabilité des chauffe-eaux thermodynamiques en 2026 avis et pannes constatées',
-            'Comparatif fiabilité des chauffe-eaux thermodynamiques en 2026 données officielles',
-        ], array_map(static function (array $request): string {
-            parse_str((string) parse_url($request['url'], PHP_URL_QUERY), $query);
-
-            return (string) ($query['q'] ?? '');
-        }, array_slice($searches, 3)));
-
-        // Requêtes middleware : planification sur le profil fast, évaluations et
-        // synthèse sur le profil research.
+        // Requêtes middleware : planification sur le profil fast, évaluation et
+        // synthèse sur le niveau « local » (et plus « research »).
         $chatBodies = array_map(
             static fn (array $r): array => json_decode((string) $r['options']['body'], true),
             array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
         );
-        self::assertCount(4, $chatBodies);
+        self::assertCount(3, $chatBodies, 'Planification, une seule évaluation, synthèse : aucun tour supplémentaire.');
         self::assertSame('fast', $chatBodies[0]['level']);
-        self::assertSame('research', $chatBodies[1]['level']);
-        self::assertSame('research', $chatBodies[2]['level']);
-        self::assertSame('research', $chatBodies[3]['level']);
-        self::assertTrue($chatBodies[3]['stream']);
+        self::assertSame('local', $chatBodies[1]['level']);
+        self::assertSame('local', $chatBodies[2]['level']);
+        self::assertTrue($chatBodies[2]['stream']);
     }
 
-    public function testInvestigationLoopsDeduplicatesSourcesAcrossTurns(): void
+    /**
+     * « research_more » avec next_queries : exactement un tour de recherche de
+     * plus ; les sources sont dédupliquées par URL entre les tours et
+     * renumérotées globalement.
+     */
+    public function testResearchMoreTriggersExactlyOneMoreSearchTurnAndDeduplicatesSources(): void
     {
         [$conversation, $userMessage, $assistantMessage] = $this->conversation();
         $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
@@ -317,9 +259,82 @@ final class ChatInvestigationServiceTest extends TestCase
         self::assertCount(3, $searches);
         parse_str(parse_url($searches[2]['url'], PHP_URL_QUERY), $query);
         self::assertSame('COP réel chauffe-eau thermodynamique', $query['q']);
+
+        // Exactement une évaluation de plus (tour 2), puis la synthèse.
+        $chatBodies = array_map(
+            static fn (array $r): string => (string) $r['options']['body'],
+            array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
+        );
+        self::assertCount(4, $chatBodies, 'Planification + 2 évaluations + synthèse.');
+        self::assertStringContainsString('TOUR DE RECHERCHE : 2 sur 4', $chatBodies[2]);
     }
 
-    public function testInvestigationAsksUserWhenInformationIsMissing(): void
+    /**
+     * JSON d'évaluation illisible : repli sûr « answer » — et depuis la
+     * suppression du tour minimal, la synthèse suit immédiatement, sans tour 2.
+     */
+    public function testInvalidAssessmentJsonFallsBackToAnsweringImmediately(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["question de recherche"]}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([]),
+            // évaluation illisible : repli « answer », synthèse immédiate
+            $this->chatResponse('Je pense que les sources suffisent (pas de JSON).'),
+            $this->streamResponse(['Réponse malgré tout.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertSame('Réponse malgré tout.', $result['content']);
+        // Planification + 1 évaluation + synthèse : pas de tour de recoupement.
+        self::assertCount(3, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
+        self::assertCount(2, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(1, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/extract')));
+    }
+
+    /**
+     * « research_more » sans aucune next_queries : la boucle ne peut rien
+     * chercher de plus, elle s'arrête et la synthèse finale a lieu.
+     */
+    public function testResearchMoreWithoutNextQueriesStopsTheLoop(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            $this->chatResponse('{"queries": ["requête initiale"]}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->searchResponse([]),
+            $this->extractResponse([]),
+            $this->chatResponse('{"decision": "research_more", "reason": "doute", "next_queries": []}'),
+            $this->streamResponse(['Réponse avec limites.']),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues);
+
+        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+
+        self::assertSame('Réponse avec limites.', $result['content']);
+        self::assertCount(2, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(3, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
+    }
+
+    public function testPipelineAsksUserWhenInformationIsMissing(): void
     {
         [$conversation, $userMessage, $assistantMessage] = $this->conversation();
         $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
@@ -369,55 +384,68 @@ final class ChatInvestigationServiceTest extends TestCase
         self::assertStringContainsString('surface du logement', $chatBodies[2]);
     }
 
-    public function testInvalidAssessmentJsonFallsBackToAnsweringAfterMinimumTurns(): void
+    /**
+     * Relance (une réponse assistant existe déjà) dont le plan ne renvoie
+     * aucune requête : réponse directe — zéro recherche web, zéro extraction,
+     * zéro évaluation (un seul appel LLM de synthèse).
+     */
+    public function testFollowUpWithoutPlanAnswersDirectlyWithZeroSearchAndZeroAssessment(): void
     {
-        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
-        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('investigator'));
+        $firstQuestion = $this->message($conversation, ChatMessageRole::User, 'Quel chauffe-eau thermodynamique choisir ?', ChatMessageStatus::Done);
+        $firstReply = $this->message($conversation, ChatMessageRole::Assistant, 'Le modèle X est recommandé.', ChatMessageStatus::Done);
+        $followUp = $this->message($conversation, ChatMessageRole::User, 'Et quelle est sa garantie ?', ChatMessageStatus::Done);
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+        $messagesRepo = $this->messagesRepo([$firstQuestion, $firstReply, $followUp, $assistantMessage]);
         $keyValues = $this->keyValues();
 
         $requests = [];
         $responses = [
-            $this->chatResponse('{"queries": ["question de recherche"]}'),
-            $this->searchResponse([
-                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
-            ]),
-            $this->searchResponse([]),
-            $this->extractResponse([]),
-            // évaluation illisible : repli « answer », mais le tour minimal
-            // impose quand même le recoupement
-            $this->chatResponse('Je pense que les sources suffisent (pas de JSON).'),
-            // tour 2 : les trois angles ne renvoient que la source déjà connue
-            $this->searchResponse([
-                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
-            ]),
-            $this->searchResponse([
-                ['title' => 'Guide A (bis)', 'url' => 'https://a.example/guide', 'content' => 'déjà vu', 'engine' => 'duckduckgo'],
-            ]),
-            $this->searchResponse([
-                ['title' => 'Guide A (ter)', 'url' => 'https://a.example/guide', 'content' => 'déjà vu', 'engine' => 'duckduckgo'],
-            ]),
-            // tour 2 : toujours aucun JSON exploitable → synthèse finale
-            $this->chatResponse('Toujours pas de JSON.'),
-            $this->streamResponse(['Réponse malgré tout.']),
+            // Planification de relance : aucune requête → réponse directe.
+            $this->chatResponse('{"queries": [], "shopping": []}'),
+            // Synthèse directe streamée (variante _DIRECT du prompt de synthèse).
+            $this->streamResponse(['La garantie est de ', '5 ans.']),
         ];
         $http = $this->httpMock($requests, $responses);
         $service = $this->service($http, $messagesRepo, $keyValues);
 
-        $result = $service->runWithEvents($assistantMessage, static function (): void {});
+        $events = [];
+        $emit = static function (string $event, array $payload) use (&$events): void {
+            $events[] = [$event, $payload];
+        };
+        $result = $service->runWithEvents($assistantMessage, $emit);
 
-        self::assertSame('Réponse malgré tout.', $result['content']);
-        // Planification + 2 évaluations (une par tour) + synthèse : la boucle
-        // s'arrête au tour minimal, pas avant.
-        $chatCount = count(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
-        self::assertSame(4, $chatCount);
-        // 2 recherches au tour 1, 3 au tour 2 (aucune source nouvelle : pas d'extraction supplémentaire).
-        self::assertCount(5, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
-        self::assertCount(1, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/extract')));
+        self::assertSame('La garantie est de 5 ans.', $result['content']);
+        self::assertSame([], $result['sources']);
+
+        // Zéro recherche web, zéro extraction : aucune requête /search ni /extract.
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search')));
+        self::assertCount(0, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/extract')));
+
+        // Un seul appel LLM streamé après la planification : aucune évaluation.
+        $chatRequests = array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
+        self::assertCount(2, $chatRequests);
+        $planBody = json_decode((string) $chatRequests[0]['options']['body'], true);
+        self::assertSame('fast_low', $planBody['level'], 'Une relance est planifiée par le profil fast_low.');
+        $synthesisBody = json_decode((string) $chatRequests[1]['options']['body'], true);
+        self::assertSame('local', $synthesisBody['level']);
+        self::assertTrue($synthesisBody['stream']);
+        // Prompt de synthèse « direct » : aucun appel d'évaluation entre les deux.
+        self::assertStringStartsWith('Tu es un assistant conversationnel.', $synthesisBody['messages'][0]['content']);
+        self::assertStringContainsString("aucune recherche web n'a été faite", $synthesisBody['messages'][0]['content']);
+
+        // Étapes : planification puis synthèse directe, sans tour ni évaluation.
+        $stages = array_values(array_map(
+            static fn (array $e): string => $e[1]['stage'],
+            array_filter($events, static fn (array $e): bool => $e[0] === 'stage'),
+        ));
+        self::assertSame(['planning', 'synthesis'], $stages);
     }
 
     /**
      * Le plafond par tour empêche le tour 1 de consommer tout le budget de
-     * sources : le recoupement dispose encore de place.
+     * sources ; atteindre le plafond cumulé (15) arrête la boucle sans
+     * évaluation supplémentaire.
      */
     public function testPerTurnSourceCapKeepsBudgetForRecoupment(): void
     {
@@ -442,7 +470,6 @@ final class ChatInvestigationServiceTest extends TestCase
             $this->chatResponse('{"decision": "research_more", "reason": "manque", "next_queries": ["recoupement"]}'),
             $this->searchResponse($turnTwo),
             $this->extractResponse([]),
-            $this->chatResponse('{"decision": "answer", "reason": "suffisant"}'),
             $this->streamResponse(['Réponse.']),
         ];
         $http = $this->httpMock($requests, $responses);
@@ -451,11 +478,14 @@ final class ChatInvestigationServiceTest extends TestCase
         $result = $service->runWithEvents($assistantMessage, static function (): void {});
 
         // 12 résultats au tour 1 : plafonnés à 8 ; 8 de plus au tour 2 → 16
-        // sources cumulées, sous le budget total (20) et sans rejet du tour 2.
+        // sources cumulées : le plafond total (15) est atteint, la boucle passe
+        // directement à la synthèse (pas d'évaluation après le tour 2).
         self::assertCount(16, $result['sources']);
         self::assertSame(range(1, 16), array_column($result['sources'], 'id'));
         self::assertSame('https://n1.example', $result['sources'][0]['url']);
         self::assertSame('https://n20.example', $result['sources'][15]['url']);
+        // Planification + évaluation du tour 1 + synthèse : pas de 2e évaluation.
+        self::assertCount(3, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
     }
 
     public function testTurnCapStopsLoopingAndAnswers(): void
@@ -498,6 +528,13 @@ final class ChatInvestigationServiceTest extends TestCase
             array_column($result['sources'], 'url'),
         );
         self::assertSame([1, 2, 3, 4], array_column($result['sources'], 'id'));
+        // Le tour 5 demandé par la dernière évaluation n'est jamais exécuté :
+        // le numéro de tour dans le message user plafonne à 4/4.
+        $chatBodies = array_map(
+            static fn (array $r): string => (string) $r['options']['body'],
+            array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions'))),
+        );
+        self::assertStringContainsString('TOUR DE RECHERCHE : 4 sur 4', $chatBodies[4]);
     }
 
     public function testBuiltInPromptsSubstitutePlaceholders(): void
@@ -512,11 +549,6 @@ final class ChatInvestigationServiceTest extends TestCase
             $this->searchResponse([['title' => 'S1', 'url' => 'https://s1.example', 'content' => 'x', 'engine' => 'duckduckgo']]),
             $this->searchResponse([]),
             $this->extractResponse([]),
-            $this->chatResponse('{"decision": "answer", "reason": "ok"}'),
-            // tour minimal imposé : les trois angles ne ramènent que S1
-            $this->searchResponse([['title' => 'S1', 'url' => 'https://s1.example', 'content' => 'x', 'engine' => 'duckduckgo']]),
-            $this->searchResponse([['title' => 'S1 (bis)', 'url' => 'https://s1.example', 'content' => 'x', 'engine' => 'duckduckgo']]),
-            $this->searchResponse([['title' => 'S1 (ter)', 'url' => 'https://s1.example', 'content' => 'x', 'engine' => 'duckduckgo']]),
             $this->chatResponse('{"decision": "answer", "reason": "ok"}'),
             $this->streamResponse(['Réponse.']),
         ];
@@ -538,34 +570,55 @@ final class ChatInvestigationServiceTest extends TestCase
         // Le tour et le minimum imposé ne sont que dans le message utilisateur :
         // le system reste identique d'un tour à l'autre (cache de prompt llama.cpp).
         self::assertStringNotContainsString('{turn}', $assessment);
-        self::assertStringNotContainsString('{min_turns}', $assessment);
-        self::assertSame(
-            $assessment,
-            $chatBodies[2]['messages'][0]['content'],
-            'System d\'évaluation identique octet pour octet entre deux tours.',
-        );
         self::assertStringContainsString(
-            'TOUR DE RECHERCHE : 1 (minimum imposé : 2)',
+            'TOUR DE RECHERCHE : 1 sur 4',
             $chatBodies[1]['messages'][array_key_last($chatBodies[1]['messages'])]['content'],
-            'Le message utilisateur porte le tour en cours.',
-        );
-        self::assertStringContainsString(
-            'TOUR DE RECHERCHE : 2 (minimum imposé : 2)',
-            $chatBodies[2]['messages'][array_key_last($chatBodies[2]['messages'])]['content'],
-            'Le tour en cours suit l\'avancement de la recherche.',
+            'Le message utilisateur porte le tour en cours (n sur 4).',
         );
 
-        // Synthèse : prompt figé, {preferred_sources} substitué, règle de
-        // longueur déplacée en fin de message utilisateur.
-        $synthesis = $chatBodies[3]['messages'][0]['content'];
+        // Synthèse : prompt public du mode local (haute fiabilité), {preferred_sources}
+        // substitué, règle de longueur déplacée en fin de message utilisateur.
+        $synthesis = $chatBodies[2]['messages'][0]['content'];
         self::assertStringStartsWith('Tu es un assistant de recherche web de haute fiabilité.', $synthesis);
         self::assertStringContainsString('wikipedia.org, reddit.com', $synthesis);
         self::assertStringNotContainsString('{preferred_sources}', $synthesis);
         self::assertStringNotContainsString('{length_rule}', $synthesis);
         self::assertStringContainsString(
             'LONGUEUR DE RÉPONSE IMPÉRATIVE :',
-            $chatBodies[3]['messages'][array_key_last($chatBodies[3]['messages'])]['content'],
+            $chatBodies[2]['messages'][array_key_last($chatBodies[2]['messages'])]['content'],
             'La règle de longueur est portée par le message utilisateur.',
         );
+    }
+
+    /**
+     * Modèle occupé ou indisponible pendant l'évaluation : l'exception remonte
+     * (le message passe en Waiting et est retenté), aucun repli dégradé.
+     */
+    public function testBusyExceptionFromAssessmentPropagates(): void
+    {
+        [$conversation, $userMessage, $assistantMessage] = $this->conversation();
+        $messagesRepo = $this->messagesRepo([$userMessage, $assistantMessage]);
+        $keyValues = $this->keyValues();
+
+        $requests = [];
+        $responses = [
+            // Plan sans variante : la question brute reste la seule requête.
+            $this->chatResponse('{"queries": []}'),
+            $this->searchResponse([
+                ['title' => 'Guide A', 'url' => 'https://a.example/guide', 'content' => 'Extrait A', 'engine' => 'duckduckgo'],
+            ]),
+            $this->extractResponse([['url' => 'https://a.example/guide', 'ok' => true, 'text' => 'TEXTE A']]),
+            // évaluation : modèle occupé
+            new MockResponse('{"detail": "busy"}', ['http_code' => 409]),
+        ];
+        $http = $this->httpMock($requests, $responses);
+        $service = $this->service($http, $messagesRepo, $keyValues);
+
+        try {
+            $service->runWithEvents($assistantMessage, static function (): void {});
+            self::fail('L\'exception occupé/indisponible doit remonter.');
+        } catch (ChatMiddlewareException $e) {
+            self::assertSame(ChatMiddlewareException::REASON_BUSY, $e->reason);
+        }
     }
 }

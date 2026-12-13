@@ -54,6 +54,9 @@ final readonly class ChatProgressStats
      */
     private const PIPELINES = [
         'pro' => ['synthesis'],
+        // Niveau fusionné (standard + deep + research) : étapes de
+        // l'ancienne Investigation, évaluation à chaque tour.
+        'local' => ['planning', 'search', 'reading', 'assessment', 'synthesis'],
         'standard' => ['planning', 'search', 'reading', 'synthesis'],
         'deep' => ['planning', 'search', 'reading', 'synthesis'],
         'assistant' => ['tools', 'synthesis'],

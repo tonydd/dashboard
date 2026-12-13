@@ -36,11 +36,12 @@ final class ChatStreamProgress
     public const ETA_MAX_SECONDS = 300;
 
     /**
-     * Plafond d'ETA du mode Investigation : la réponse finale arrive après
-     * plusieurs tours de recherche, une ETA plafonnée à 5 min serait fausse
-     * très tôt dans la génération.
+     * Plafond d'ETA du mode local (fusion des anciens Recherche, Réflexion et
+     * Investigation) : la réponse finale arrive après un à quatre tours de
+     * recherche, une ETA plafonnée à 5 min serait fausse très tôt dans la
+     * génération.
      */
-    public const ETA_MAX_SECONDS_INVESTIGATION = 1800;
+    public const ETA_MAX_SECONDS_LOCAL = 1800;
 
     /**
      * @param int $tokensReceived jetons déjà reçus (événements SSE du moteur)

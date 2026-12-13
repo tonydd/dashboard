@@ -40,6 +40,7 @@ class ChatAdminController extends AbstractController
     private const DEFAULT_PROFILES = [
         'fast' => ['max_tokens' => 350, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'fast_low' => ['max_tokens' => 800, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'local' => ['max_tokens' => 4096, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'standard' => ['max_tokens' => 700, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'research' => ['max_tokens' => 8000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
@@ -65,6 +66,7 @@ class ChatAdminController extends AbstractController
     private const PROFILE_LABELS = [
         'fast' => 'Interne (planification & résumés)',
         'fast_low' => 'Interne relances (décision de recherche, raisonnement léger)',
+        'local' => 'Local (privé, plus lent)',
         'standard' => 'Recherche',
         'deep' => 'Réflexion',
         'research' => 'Investigation (multi-tours, très lent)',
@@ -139,7 +141,7 @@ class ChatAdminController extends AbstractController
     /**
      * Mode Minichat par défaut d'un utilisateur : il est présélectionné à chaque
      * ouverture de /chat et prime sur le dernier mode mémorisé par le navigateur.
-     * Sélection vide = retour au défaut du code (Recherche).
+     * Sélection vide = retour au défaut du code (Local).
      */
     #[Route('/ornithorynque/chat-ia/default-mode', name: 'admin_chat_ia_default_mode', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
@@ -151,7 +153,9 @@ class ChatAdminController extends AbstractController
             return $this->redirectToIndex(error: 'Utilisateur introuvable.');
         }
 
-        $selection = (string) $request->request->get('selection', '');
+        // Alias historiques ramenés au niveau fusionné, comme le fait le service.
+        $selection = ChatDefaultModeService::LEGACY_TO_SELECTION[(string) $request->request->get('selection', '')]
+            ?? (string) $request->request->get('selection', '');
         if ($selection !== '' && !in_array($selection, ChatDefaultModeService::SELECTIONS, true)) {
             return $this->redirectToIndex(error: 'Mode Minichat par défaut invalide.');
         }
@@ -159,7 +163,7 @@ class ChatAdminController extends AbstractController
         $this->defaultModes->save($user, $selection === '' ? null : $selection);
 
         $label = $selection === ''
-            ? 'défaut du code (Recherche)'
+            ? 'défaut du code (Local)'
             : ChatDefaultModeService::label($selection);
 
         return $this->redirectToIndex(message: sprintf(
@@ -200,7 +204,10 @@ class ChatAdminController extends AbstractController
         $serverInput = $request->request->all('server');
 
         $profiles = [];
-        foreach (['fast', 'fast_low', 'standard', 'deep', 'research', 'assistant', 'office'] as $name) {
+        // Niveau « local » inclus : sans lui, normalize_profiles du middleware
+        // restaurerait silencieusement ses défauts. Les noms historiques
+        // (standard/deep/research) sont conservés pour les profils déployés.
+        foreach (['fast', 'fast_low', 'local', 'standard', 'deep', 'research', 'assistant', 'office'] as $name) {
             $profiles[$name] = $this->parseProfile(is_array($profilesInput[$name] ?? null) ? $profilesInput[$name] : []);
         }
         $error = null;
@@ -226,12 +233,13 @@ class ChatAdminController extends AbstractController
     #[IsCsrfTokenValid('admin_chat_generation', tokenKey: '_csrf_token')]
     public function saveGenerationSettings(Request $request): Response
     {
-        // Limites de mots par profil : 8 champs reply_length[niveau][first|followup],
-        // vide = hériter du repli (globale pour Recherche/Réflexion, illimité sinon).
+        // Limites de mots par profil : 4 champs reply_length[niveau][first|followup],
+        // vide = hériter du repli (globale pour Local, illimité pour Assistant).
         $lengthsInput = $request->request->all('reply_length');
         $replyLengths = [];
         $error = null;
-        foreach (['standard', 'deep', 'research', 'assistant'] as $levelName) {
+        // Les noms de niveaux historiques éventuellement postés sont ignorés.
+        foreach (['local', 'assistant'] as $levelName) {
             $row = is_array($lengthsInput[$levelName] ?? null) ? $lengthsInput[$levelName] : [];
             $replyLengths[$levelName] = [
                 'first' => $this->nullableIntOrError($row['first'] ?? null, $levelName, 'première réponse', $error),
@@ -244,9 +252,7 @@ class ChatAdminController extends AbstractController
 
         $this->researchService->saveReplyLengths($replyLengths);
         $this->researchService->saveShoppingLevels(
-            $request->request->getBoolean('shopping_standard'),
-            $request->request->getBoolean('shopping_deep'),
-            $request->request->getBoolean('shopping_research'),
+            $request->request->getBoolean('shopping_local'),
             $request->request->getBoolean('shopping_assistant'),
         );
         // Le marqueur distingue « tout décoché » (aucune case envoyée) d'un

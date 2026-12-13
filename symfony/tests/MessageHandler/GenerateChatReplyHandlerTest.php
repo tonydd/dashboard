@@ -15,8 +15,9 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\ChatUserProfileRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\ChatContextBuilder;
+use App\Service\Chat\ChatGenerationCancellation;
 use App\Service\Chat\ChatHomeToolsService;
-use App\Service\Chat\ChatInvestigationService;
+use App\Service\Chat\ChatLocalPipelineService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatMiddlewarePayloadLog;
@@ -58,6 +59,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+            // Évaluation du mode local : « answer », la synthèse suit.
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"decision": "answer", "reason": "suffisant"}']]]])),
             new MockResponse([
                 "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
                 "data: [DONE]\n\n",
@@ -146,6 +149,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
             new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+            // Évaluation du mode local : « answer », la synthèse suit.
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"decision": "answer", "reason": "suffisant"}']]]])),
             new MockResponse([
                 "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
                 "data: [DONE]\n\n",
@@ -179,6 +184,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
                 new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
                 new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+                // Évaluation du mode local : « answer », la synthèse suit.
+                new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"decision": "answer", "reason": "suffisant"}']]]])),
                 new MockResponse([
                     "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
                     "data: [DONE]\n\n",
@@ -211,6 +218,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
                 new MockResponse(json_encode(['results' => [['title' => 'Wikipedia', 'url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'content' => '…']]])),
                 new MockResponse(json_encode(['extracts' => [['url' => 'https://fr.wikipedia.org/wiki/Bonjour', 'ok' => true, 'text' => 'Texte complet de la page.']]])),
+                // Évaluation du mode local : « answer », la synthèse suit.
+                new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"decision": "answer", "reason": "suffisant"}']]]])),
                 new MockResponse([
                     "data: {\"choices\":[{\"delta\":{\"content\":\"Salut !\"}}]}\n\n",
                     "data: [DONE]\n\n",
@@ -394,7 +403,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     new ChatReplyTokensStats($researchKeyValues),
                     new ChatProgressStats($researchKeyValues),
                 ),
-                new ChatInvestigationService(
+                new ChatLocalPipelineService(
                     new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token', new NullLogger(), $payloadLog),
                     new ChatResearchService(
                         new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token', new NullLogger(), $payloadLog),
@@ -416,6 +425,8 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 new ChatReplyTokensStats($this->createMock(KeyValueRepository::class)),
                 new ChatProgressStats($this->createMock(KeyValueRepository::class)),
                 $payloadLog,
+                // Signal d'annulation : non armé hors génération réelle.
+                new ChatGenerationCancellation(),
             ),
             new InMemoryChatEventBus(),
             $bus ?? $this->createMock(MessageBusInterface::class),

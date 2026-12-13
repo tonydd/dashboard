@@ -11,24 +11,31 @@ use App\Repository\KeyValueRepository;
  * (KeyValue {userId: sélection}, comme ChatProUsage : pas de table dédiée).
  *
  * La sélection reprend exactement les valeurs des radios du sélecteur du
- * Minichat (« local:standard » Recherche, « local:deep » Réflexion,
- * « local:research » Investigation, « local:assistant » Assistant, « pro »).
- * Aucune valeur pour un utilisateur = défaut du code (Recherche), et le dernier
+ * Minichat (« local » fusionné, « local:assistant » Assistant, « pro »).
+ * Aucune valeur pour un utilisateur = défaut du code (Local), et le dernier
  * mode choisi dans le navigateur (localStorage) reprend la main.
  */
 final readonly class ChatDefaultModeService
 {
     /** Valeur sélectionnée quand aucun défaut n'est configuré. */
-    public const DEFAULT_SELECTION = 'local:standard';
+    public const DEFAULT_SELECTION = 'local';
 
     /** Sélections acceptées : mêmes valeurs que le sélecteur de mode du chat. */
-    public const SELECTIONS = ['local:standard', 'local:deep', 'local:research', 'local:assistant', 'pro'];
+    public const SELECTIONS = ['local', 'local:assistant', 'pro'];
+
+    /**
+     * Sélections historiques, encore lues en base (KeyValue
+     * chat_default_modes) et normalisées vers « local ».
+     */
+    public const LEGACY_TO_SELECTION = [
+        'local:standard' => 'local',
+        'local:deep' => 'local',
+        'local:research' => 'local',
+    ];
 
     /** Libellés affichés (admin « Chat IA » et commande `app:chat:mode`). */
     public const LABELS = [
-        'local:standard' => 'Recherche',
-        'local:deep' => 'Réflexion',
-        'local:research' => 'Investigation',
+        'local' => 'Local (privé, plus lent)',
         'local:assistant' => 'Assistant',
         'pro' => 'Pro (Mistral, payant)',
     ];
@@ -61,7 +68,7 @@ final readonly class ChatDefaultModeService
         return $this->all()[$userId] ?? null;
     }
 
-    /** Libellé lisible d'une sélection (« local:deep » → « Réflexion »). */
+    /** Libellé lisible d'une sélection (« local:assistant » → « Assistant »). */
     public static function label(string $selection): string
     {
         return self::LABELS[$selection] ?? $selection;
@@ -81,7 +88,13 @@ final readonly class ChatDefaultModeService
 
         $modes = [];
         foreach ($stored as $userId => $selection) {
-            if (is_string($selection) && in_array($selection, self::SELECTIONS, true)) {
+            if (!is_string($selection)) {
+                continue;
+            }
+            // Normalisation des valeurs historiques (ex. « local:deep ») vers
+            // la sélection fusionnée « local ».
+            $selection = self::LEGACY_TO_SELECTION[$selection] ?? $selection;
+            if (in_array($selection, self::SELECTIONS, true)) {
                 $modes[(int) $userId] = $selection;
             }
         }
@@ -105,7 +118,7 @@ final readonly class ChatDefaultModeService
         if ($selection === null || $selection === '') {
             unset($modes[$userId]);
         } else {
-            $modes[$userId] = $selection;
+            $modes[$userId] = self::LEGACY_TO_SELECTION[$selection] ?? $selection;
         }
 
         $this->keyValues->setValue(KeyValueKey::ChatDefaultModes, $modes === [] ? null : $modes);

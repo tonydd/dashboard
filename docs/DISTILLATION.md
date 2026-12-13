@@ -31,7 +31,7 @@ L'équivalence de contexte est enregistrée (`retrieval.context_equivalence`).
 | Historique des conversations | MySQL, tables `chat_conversation` / `chat_message` (Doctrine, `dashboard_user`) | `symfony/src/Entity/ChatMessage.php`, migration `Version20261204153814.php` |
 | Rôles stockés | `user` / `assistant` uniquement (pas de message `system` en base) | `symfony/src/Enum/ChatMessageRole.php` |
 | Tour terminé | message assistant `status = done` (terminal : `done`, `error`, `stopped`) | `symfony/src/Enum/ChatMessageStatus.php` |
-| Niveaux rejouables | `standard`, `deep` (les niveaux `research` et `assistant` ont leur propre pipeline, hors V1) | `symfony/src/Enum/ChatMessageLevel.php` |
+| Niveaux rejouables | `local` (niveau fusionné, éligible à la distillation) ; les niveaux `research` et `assistant` ont leur propre pipeline, hors V1 | `symfony/src/Enum/ChatMessageLevel.php`, `TurnCandidate.php:56` |
 | Sources archivées | `chat_message.sources` = `{id,title,url}` seulement (aucun extrait, aucun score) | `Version20261204173704.php` |
 | Pipeline local | `ChatResearchService` (planification, SearXNG, extraction, synthèse) + `ChatMiddlewareClient` | `symfony/src/Service/Chat/` |
 | Modèle local | middleware `POST /v1/chat/completions` avec `level=standard`, sur `127.0.0.1:8090` côté serveur public (tunnel inverse `research-tunnel.service` depuis le serveur home) | `config/services.yaml`, `research-tunnel.service` |

@@ -19,12 +19,12 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * par défaut » de l'admin /ornithorynque/chat-ia.
  *
  *   php bin/console app:chat:mode tablet                    # affiche le défaut courant
- *   php bin/console app:chat:mode tablet local:deep          # Réflexion par défaut
+ *   php bin/console app:chat:mode tablet local               # Local par défaut
  *   php bin/console app:chat:mode tablet default             # revient au défaut du code
  */
 #[AsCommand(
     name: 'app:chat:mode',
-    description: 'Affiche ou règle le mode Minichat par défaut d\'un utilisateur (Recherche, Réflexion, Investigation, Assistant, Pro).',
+    description: 'Affiche ou règle le mode Minichat par défaut d\'un utilisateur (Local, Assistant, Pro).',
 )]
 final class ChatDefaultModeCommand extends Command
 {
@@ -92,6 +92,9 @@ final class ChatDefaultModeCommand extends Command
             return Command::SUCCESS;
         }
 
+        // Valeurs historiques (ex. « local:deep ») acceptées et normalisées
+        // vers la sélection fusionnée « local ».
+        $mode = ChatDefaultModeService::LEGACY_TO_SELECTION[$mode] ?? $mode;
         if (!in_array($mode, ChatDefaultModeService::SELECTIONS, true)) {
             $io->error(sprintf(
                 'Mode « %s » inconnu. Valeurs acceptées : %s ; « default » pour supprimer le défaut.',

@@ -948,7 +948,7 @@ final class ChatResearchServiceTest extends TestCase
         $service = new ChatResearchService(
             new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
             $messagesRepo,
-            $this->keyValues(['ChatShoppingLevels' => ['standard' => false, 'deep' => true, 'research' => true, 'assistant' => true]]),
+            $this->keyValues(['ChatShoppingLevels' => ['local' => false, 'standard' => false, 'deep' => true, 'research' => true, 'assistant' => true]]),
             $this->contextBuilder($messagesRepo),
             new ChatReplyTokensStats($this->keyValues()),
             new ChatProgressStats($this->keyValues()),
@@ -982,17 +982,21 @@ final class ChatResearchServiceTest extends TestCase
             new ChatProgressStats($keyValues),
         );
 
-        // Défaut : actif partout.
-        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Standard));
-        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Deep));
-        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Investigation));
+        // Défaut : actif pour les niveaux sélectionnables.
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Local));
         self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Assistant));
+        self::assertSame(['local' => true, 'assistant' => true], $service->shoppingLevels());
 
-        $service->saveShoppingLevels(false, true, false, true);
-        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Standard));
-        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Deep));
-        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Investigation));
+        $service->saveShoppingLevels(false, true);
+        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Local));
         self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Assistant));
+        self::assertSame(['local' => false, 'assistant' => true], $service->shoppingLevels());
+
+        // Clés historiques conservées si elles existaient déjà (rejeu).
+        self::assertSame(['local' => false, 'assistant' => true], $store['ChatShoppingLevels']);
+        $service->saveShoppingLevels(true, false);
+        self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Local));
+        self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Assistant));
     }
 
     /* ----- Méta-moteurs : ils occupent des slots du quota du niveau ----- */
@@ -1036,7 +1040,10 @@ final class ChatResearchServiceTest extends TestCase
     private function scenarioStandard(): array
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('meta-user'));
-        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+        // Niveau explicite standard : ce scénario vérifie le pipeline hérité
+        // (ChatResearchService n'est plus choisi que par un ancien message).
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running)
+            ->setLevel(ChatMessageLevel::Standard);
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $messagesRepo->method('findByConversationOrdered')->willReturn([
             $this->message($conversation, ChatMessageRole::User, 'Quels sont les meilleurs isolants pour des combles ?', ChatMessageStatus::Done),

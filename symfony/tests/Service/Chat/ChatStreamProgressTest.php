@@ -49,10 +49,11 @@ final class ChatStreamProgressTest extends TestCase
         $slow = ChatStreamProgress::compute(100, 4000, $start, $start + 0.0, $start + 10.0);
         self::assertSame(ChatStreamProgress::ETA_MAX_SECONDS, $slow['eta_seconds']);
 
-        // Mode Investigation : le plafond d'ETA est relevé (la réponse finale
-        // arrive après plusieurs tours de recherche, 5 min serait faux très tôt).
-        $investigation = ChatStreamProgress::compute(100, 8000, $start, $start + 0.0, $start + 100.0, ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION);
-        self::assertSame(ChatStreamProgress::ETA_MAX_SECONDS_INVESTIGATION, $investigation['eta_seconds']);
+        // Mode local (ex-Investigation) : le plafond d'ETA est relevé (la
+        // réponse finale arrive après un à quatre tours de recherche, 5 min
+        // serait faux très tôt).
+        $local = ChatStreamProgress::compute(100, 8000, $start, $start + 0.0, $start + 100.0, ChatStreamProgress::ETA_MAX_SECONDS_LOCAL);
+        self::assertSame(ChatStreamProgress::ETA_MAX_SECONDS_LOCAL, $local['eta_seconds']);
     }
 
     public function testEtaIsAvailableBeforeFirstTokenWithCalibration(): void

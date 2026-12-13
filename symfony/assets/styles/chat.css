@@ -794,6 +794,15 @@
   color: var(--muted);
 }
 
+/* Accusé de réception « génération lente » (frame notice, non persistée),
+   affiché en tête de la bulle tant que la réponse est en cours. */
+.chat-notice {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
+  margin: 0 0 0.4rem;
+}
+
 .chat-bubble-status.chat-error-text {
   color: var(--state-alert);
 }
@@ -1718,6 +1727,13 @@
   outline: none;
   border-color: var(--chat-accent);
   background: var(--panel);
+}
+
+/* Rappel de l'exécution en arrière-plan : discret, sous le composeur. */
+.chat-mode-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
 }
 
 .chat-counter {
