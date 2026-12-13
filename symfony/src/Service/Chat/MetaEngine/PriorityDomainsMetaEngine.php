@@ -13,8 +13,19 @@ use App\Enum\ChatMessageLevel;
 final readonly class PriorityDomainsMetaEngine implements ChatMetaEngineInterface
 {
     public const ID = 'priority';
-    /** Trois domaines suffisent : le quota du niveau tranche ensuite. */
-    private const MAX_DOMAINS = 3;
+    /**
+     * Un seul domaine par tour : SearXNG n'a que deux moteurs généraux
+     * (DuckDuckGo et Google CSE), tous deux sensibles au débit — une requête
+     * « site: » par tour suffit à faire remonter la priorité sans les saturer.
+     */
+    private const MAX_DOMAINS = 1;
+
+    /**
+     * Domaines déjà couverts par un moteur dédié : les requêter une seconde fois
+     * en « site: » gaspillerait le seul appel disponible pour un domaine que
+     * seule cette voie peut atteindre (reddit.com par exemple).
+     */
+    private const DEJA_COUVERTS = ['wikipedia.org'];
 
     public function __construct(private SiteScopedSearch $siteScopedSearch)
     {
@@ -32,9 +43,11 @@ final readonly class PriorityDomainsMetaEngine implements ChatMetaEngineInterfac
 
     public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
     {
+        $couverts = array_merge(self::DEJA_COUVERTS, GovFrMetaEngine::DOMAINS);
         $domains = array_values(array_filter(
             $priorityEngines,
-            static fn (string $engine): bool => str_contains($engine, '.'),
+            static fn (string $engine): bool => str_contains($engine, '.')
+                && !in_array($engine, $couverts, true),
         ));
 
         return $this->siteScopedSearch->search($domains, (string) ($queries[0] ?? ''), self::MAX_DOMAINS);

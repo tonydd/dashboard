@@ -15,7 +15,7 @@ final readonly class GovFrMetaEngine implements ChatMetaEngineInterface
     public const ID = 'govfr';
 
     /** Domaines dans l'ordre d'utilité (le premier couvre le plus de demandes). */
-    private const DOMAINS = [
+    public const DOMAINS = [
         'service-public.fr',
         'legifrance.gouv.fr',
         'urssaf.fr',
@@ -23,7 +23,12 @@ final readonly class GovFrMetaEngine implements ChatMetaEngineInterface
         'ameli.fr',
         'data.gouv.fr',
     ];
-    private const MAX_DOMAINS = 3;
+    /**
+     * Un seul domaine par tour (le premier de la liste) : SearXNG n'a que
+     * DuckDuckGo et Google CSE comme moteurs généraux, tous deux sensibles au
+     * débit ; multiplier les requêtes « site: » les met en CAPTCHA/quota.
+     */
+    private const MAX_DOMAINS = 1;
 
     public function __construct(private SiteScopedSearch $siteScopedSearch)
     {

@@ -21,9 +21,14 @@ Les méta-moteurs rendent la priorité **effective** en interrogeant le domaine 
 
 | id | Ce qu'il fait | Configuration |
 |---|---|---|
-| `priority` | une requête restreinte à chaque domaine prioritaire (3 maximum, ordre de l'onglet « Sources ») | aucune : reprend `chat_priority_engines` |
-| `govfr` | sites publics français : `service-public.fr`, `legifrance.gouv.fr`, `urssaf.fr` (liste ordonnée dans `GovFrMetaEngine::DOMAINS`) | code |
+| `priority` | une requête restreinte **au premier domaine prioritaire** de l'onglet « Sources » qui ne soit pas déjà couvert par un moteur dédié (ni `wikipedia.org`, ni un domaine `govfr`) | aucune : reprend `chat_priority_engines` |
+| `govfr` | sites publics français : `service-public.fr` en premier (puis `legifrance.gouv.fr`, `urssaf.fr`, `impots.gouv.fr`, `ameli.fr`, `data.gouv.fr` — un seul par tour) | code (`GovFrMetaEngine::DOMAINS`) |
 | `wikipedia` | API MediaWiki `fr.wikipedia.org` (`action=query&list=search`), 3 résultats | code |
+
+**Un seul domaine par moteur et par tour.** Mesuré le 2026-12-13 : avec trois domaines
+par moteur, les deux seuls moteurs généraux de l'instance (`duckduckgo` → CAPTCHA,
+`google cse` → « Suspended: too many requests ») saturent, et la recherche générale
+elle-même se dégrade. Le quota de sources, lui, est toujours respecté par la registry.
 
 Tous produisent des sources au format habituel `{title, url, content}` : la trame SSE
 `links`, la persistance `chat_message.sources` et l'affichage des clients ne changent pas.
