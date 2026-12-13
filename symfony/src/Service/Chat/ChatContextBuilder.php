@@ -19,9 +19,10 @@ use App\Repository\ChatMessageRepository;
  * Les modes locaux n'ajoutent rien au system prompt : la mémoire (choisie en
  * fonction de la question) et le profil utilisateur sont ajoutés en fin du
  * message user courant par buildSynthesis(). Le profil est pourtant présenté
- * comme durable, mais il est reconsolidé par ChatMemoryService::summarize()
- * après chaque réponse assistant : placé en tête du system, il changerait le
- * préfixe [system + historique] à chaque tour et ferait perdre le cache KV.
+ * comme durable, mais il est réécrit hors conversation par la consolidation
+ * nocturne (ChatDailyProfileService) : placé en tête du system, il changerait
+ * le préfixe [system + historique] d'un tour à l'autre et ferait perdre le
+ * cache KV.
  */
 final readonly class ChatContextBuilder
 {
@@ -181,8 +182,8 @@ PROMPT;
     /**
      * Section « profil » de l'utilisateur, précédée d'une ligne vide, ou chaîne
      * vide si aucun profil extrait. Destinée au mode pro uniquement : elle est
-     * reconsolidée après chaque réponse assistant, donc en fin du message user
-     * pour les modes locaux (cache de prompt llama.cpp).
+     * réécrite hors conversation (consolidation nocturne), donc placée en fin
+     * du message user pour les modes locaux (cache de prompt llama.cpp).
      */
     private function profileSection(?DashboardUser $user): string
     {

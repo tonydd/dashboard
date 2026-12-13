@@ -245,26 +245,12 @@ final class ChatMemoryServiceTest extends TestCase
         self::assertLessThanOrEqual(303, mb_strlen($lines[2] ?? ''), 'Ligne tronquée : 2 tirets + 300 caractères + ellipse.');
     }
 
-    public function testSummarizeStoresConsolidatedProfileOfUser(): void
+    public function testSummarizeNeverWritesTheUserProfile(): void
     {
+        // Le profil n'a qu'un écrivain : la consolidation nocturne
+        // (ChatDailyProfileService). Un champ profile renvoyé ici est ignoré.
         $message = $this->assistantMessage('Réponse sur Lyon');
-        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['lyon'], 'profile' => 'Habite à Lyon, préfère les réponses courtes.']);
-        $profiles = $this->createMock(ChatUserProfileRepository::class);
-        $profiles->expects(self::once())->method('storeProfile')
-            ->with($message->getConversation()->getUser(), 'Habite à Lyon, préfère les réponses courtes.')
-            ->willReturn(new ChatUserProfile($message->getConversation()->getUser()));
-        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
-
-        $service->summarize($message);
-
-        self::assertSame('Résumé.', $message->getSummary(), 'Résumé et profil persistés dans le même appel, même flush.');
-    }
-
-    public function testSummarizeWithoutProfileFieldKeepsExistingProfileUnchanged(): void
-    {
-        // Rétrocompat : ancien prompt en cache côté llama.cpp sans champ profile.
-        $message = $this->assistantMessage('Réponse');
-        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x']]);
+        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['lyon'], 'profile' => 'Habite à Lyon.']);
         $profiles = $this->createMock(ChatUserProfileRepository::class);
         $profiles->expects(self::never())->method('storeProfile');
         $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
@@ -272,23 +258,10 @@ final class ChatMemoryServiceTest extends TestCase
         $service->summarize($message);
 
         self::assertSame('Résumé.', $message->getSummary());
+        self::assertSame(['lyon'], $message->getKeywords());
     }
 
-    public function testSummarizeCapsStoredProfileAtMaxChars(): void
-    {
-        $message = $this->assistantMessage('Réponse');
-        $long = str_repeat('a', ChatMemoryService::PROFILE_MAX_CHARS + 300);
-        $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x'], 'profile' => $long]);
-        $profiles = $this->createMock(ChatUserProfileRepository::class);
-        $profiles->expects(self::once())->method('storeProfile')
-            ->with(self::anything(), mb_substr($long, 0, ChatMemoryService::PROFILE_MAX_CHARS))
-            ->willReturn(new ChatUserProfile($message->getConversation()->getUser()));
-        $service = $this->buildService([new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]))], null, $profiles);
-
-        $service->summarize($message);
-    }
-
-    public function testSummarizeSendsQuestionAndCurrentProfileToLlm(): void
+    public function testSummarizeSendsQuestionAndReplyWithoutTheProfile(): void
     {
         $user = new DashboardUser('input-user');
         $conversation = (new ChatConversation())->setUser($user);
@@ -301,9 +274,7 @@ final class ChatMemoryServiceTest extends TestCase
         $messages = $this->createMock(ChatMessageRepository::class);
         $messages->method('findLastUserMessageBefore')->willReturn($question);
         $profiles = $this->createMock(ChatUserProfileRepository::class);
-        $profiles->method('findProfile')->willReturn(
-            (new ChatUserProfile($user))->setProfile('Chauffage au gaz, maison des années 70.')
-        );
+        $profiles->expects(self::never())->method('findProfile');
         $payload = json_encode(['summary' => 'Résumé.', 'keywords' => ['x']]);
         $response = new MockResponse(json_encode(['choices' => [['message' => ['content' => $payload]]]]));
         $service = new ChatMemoryService(
@@ -320,7 +291,7 @@ final class ChatMemoryServiceTest extends TestCase
         $input = $body['messages'][1]['content'] ?? '';
         self::assertStringContainsString('Quelle est ma chaudière ?', $input, 'La question d\'origine est envoyée au LLM.');
         self::assertStringContainsString('Une Frisquet.', $input, 'La réponse de l\'assistant est envoyée au LLM.');
-        self::assertStringContainsString('Chauffage au gaz, maison des années 70.', $input, 'Le profil actuel est envoyé au LLM pour consolidation.');
+        self::assertStringNotContainsString('Profil actuel', $input, 'Le profil ne passe plus par le summarize par message.');
     }
 
     public function testBuildProfileSectionReturnsEmptyWithoutProfile(): void

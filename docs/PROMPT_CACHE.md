@@ -24,12 +24,16 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
 3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : liste d'outils
    (`{tools}`), sources prioritaires (`{preferred_sources}`), langue. Un changement de
    configuration admin invalide le cache **une fois** : acceptable.
-   Le profil utilisateur n'y figure plus dans les modes locaux : il est reconsolidé par
-   `ChatMemoryService::summarize()` après chaque réponse assistant, donc il change à chaque tour et
-   invaliderait le cache dès le début de la séquence. `ChatContextBuilder::buildSynthesis()` transmet
-   donc le `system` tel quel et ajoute le profil, puis la mémoire, en fin du dernier message `user`
-   (règle 2). Le mode pro (Mistral, `build()`/`buildPro()`) reste inchangé : profil et mémoire dans
-   le `system`.
+   Le profil utilisateur n'y figure plus dans les modes locaux : il est réécrit par la consolidation
+   nocturne (`ChatDailyProfileService`, 04:30 Europe/Paris) et l'était avant par
+   `ChatMemoryService::summarize()` après chaque réponse assistant — dans les deux cas il change
+   indépendamment de la conversation, donc en tête du prompt il invaliderait le cache dès le début de
+   la séquence. `ChatContextBuilder::buildSynthesis()` transmet donc le `system` tel quel et ajoute le
+   profil, puis la mémoire, en fin du dernier message `user` (règle 2). Le mode pro (Mistral,
+   `build()`/`buildPro()`) reste inchangé : profil et mémoire dans le `system`.
+   Le job nocturne a lui aussi un `system` constant (aucun placeholder) ; son contenu variable
+   (profil courant, condensé de la journée, extraits de conversations demandés `{"read": [ids]}`) est
+   dans le message `user`.
 4. **`cache_prompt: true` explicite** dans tout payload vers le middleware local
    (`ChatMiddlewareClient::chat()` / `chatStream()`). Ne pas dépendre du défaut du serveur. Un seul
    slot côté backend : pas d'`id_slot`.

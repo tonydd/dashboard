@@ -29,6 +29,9 @@ final class PromptCacheStabilityTest extends TestCase
         // System prompts sans aucun placeholder.
         'ChatContextBuilder.php' => [],
         'ChatMemoryService.php' => [],
+        // Consolidation nocturne du profil : profil courant, journée et
+        // extraits demandés sont dans le message user, jamais dans le system.
+        'ChatDailyProfileService.php' => [],
         'ChatOfficeCompletionsService.php' => [],
         // Constants d'un mode : la langue et le contexte français sont figés,
         // les sources prioritaires ne changent qu'avec la configuration admin.

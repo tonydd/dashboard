@@ -194,4 +194,64 @@ class ChatMessageRepository extends ServiceEntityRepository
 
         return $qb->getQuery()->getResult();
     }
+
+    /**
+     * Messages assistant terminés dont la réponse est tombée dans la fenêtre,
+     * du plus ancien au plus récent — matière de la consolidation nocturne du
+     * profil. En cas de dépassement de $limit, les réponses les plus récentes
+     * sont conservées. La jointure interne exclut les messages orphelins.
+     *
+     * @return ChatMessage[] ordre chronologique
+     */
+    public function findAssistantDoneBetween(\DateTimeImmutable $from, \DateTimeImmutable $to, int $limit = 400): array
+    {
+        $messages = $this->createQueryBuilder('m')
+            ->innerJoin('m.conversation', 'c')
+            ->addSelect('c')
+            ->andWhere('m.role = :role')
+            ->andWhere('m.status = :status')
+            ->andWhere('m.finishedAt >= :from')
+            ->andWhere('m.finishedAt < :to')
+            ->setParameter('role', ChatMessageRole::Assistant)
+            ->setParameter('status', ChatMessageStatus::Done)
+            ->setParameter('from', $from)
+            ->setParameter('to', $to)
+            ->orderBy('m.id', 'DESC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+
+        return array_reverse($messages);
+    }
+
+    /**
+     * Messages d'un utilisateur dans les conversations demandées, écrits dans
+     * la fenêtre — lecture à la demande de la consolidation nocturne. Le filtre
+     * `c.user` est la garde contre un identifiant halluciné ou emprunté à un
+     * autre compte : il ne renvoie alors aucun message.
+     *
+     * @param array<int, int> $conversationIds
+     * @return ChatMessage[] ordre chronologique
+     */
+    public function findBetweenForUserConversations(DashboardUser $user, array $conversationIds, \DateTimeImmutable $from, \DateTimeImmutable $to, int $limit = 200): array
+    {
+        if ($conversationIds === []) {
+            return [];
+        }
+
+        return $this->createQueryBuilder('m')
+            ->innerJoin('m.conversation', 'c')
+            ->andWhere('c.user = :user')
+            ->andWhere('c.id IN (:ids)')
+            ->andWhere('m.createdAt >= :from')
+            ->andWhere('m.createdAt < :to')
+            ->setParameter('user', $user)
+            ->setParameter('ids', array_values($conversationIds))
+            ->setParameter('from', $from)
+            ->setParameter('to', $to)
+            ->orderBy('m.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+    }
 }

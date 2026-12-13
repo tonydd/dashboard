@@ -12,11 +12,14 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Mémoire indexée par utilisateur : après chaque réponse assistant, le LLM
- * local produit un résumé + des mots-clés persistés sur le ChatMessage, et
- * consolide au même appel le profil durable de l'utilisateur (faits +
- * préférences) dans ChatUserProfile. À chaque nouveau prompt, les résumés les
- * plus pertinents sont retrouvés par recherche LIKE sur les mots-clés et
- * injectés dans le prompt système, avec le profil complet.
+ * local produit un résumé + des mots-clés persistés sur le ChatMessage. À
+ * chaque nouveau prompt, les résumés les plus pertinents sont retrouvés par
+ * recherche LIKE sur les mots-clés et injectés dans le prompt système, avec le
+ * profil complet.
+ *
+ * Le profil durable (ChatUserProfile) n'est PAS écrit ici : il l'est une fois
+ * par nuit par ChatDailyProfileService, seul écrivain, qui reprend la journée
+ * entière avec le raisonnement activé.
  *
  * La comparaison mots-clés ↔ prompt est normalisée (minuscules, accents
  * pliés, pluriel naïf) des deux côtés, et pondérée par la récence : un
@@ -27,7 +30,7 @@ use Psr\Log\LoggerInterface;
 final readonly class ChatMemoryService
 {
     /** Prompt de résumé stable (identique à chaque appel, pour le cache de prompt llama.cpp). */
-    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\", \"profile\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons, couvrant le sujet de l'échange (question et réponse, pas seulement la réponse) ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale) ; profile est le profil consolidé de l'utilisateur, en français : uniquement des faits durables et des préférences le concernant (identité, foyer, famille, habitudes, goûts, format de réponse préféré), en conservant les informations du profil fourni qui restent vraies et sans jamais y mettre le contenu éphémère de la conversation, 2400 caractères maximum.";
+    private const SUMMARIZE_SYSTEM_PROMPT = "Tu es un module de résumé. Tu réponds UNIQUEMENT en JSON strict, sans texte autour, sous la forme {\"summary\": \"...\", \"keywords\": [\"...\"], \"title\": \"...\"}. Le résumé fait 2 à 3 phrases en français ; keywords contient 5 à 10 mots-clés en français, en minuscules, sans doublons, couvrant le sujet de l'échange (question et réponse, pas seulement la réponse) ; title est un titre court de la conversation (3 à 6 mots, en français, sans ponctuation finale).";
 
     private const SUMMARIZE_MAX_TOKENS = 1000;
 
@@ -37,7 +40,7 @@ final readonly class ChatMemoryService
 
     private const PROFILE_SECTION_HEADER = 'Profil utilisateur :';
 
-    /** Longueur du profil transmis au prompt et plafond du profil stocké (voir parseSummaryJson). */
+    /** Longueur du profil transmis au prompt ; plafond appliqué par ChatDailyProfileService à l'écriture. */
     public const PROFILE_MAX_CHARS = 2400;
 
     /** Pliage d'accents pour la comparaison mots-clés ↔ prompt (même alphabet que la regex d'extraction). */
@@ -67,8 +70,6 @@ final readonly class ChatMemoryService
     public function summarize(ChatMessage $message): void
     {
         try {
-            $user = $message->getConversation()->getUser();
-            $currentProfile = $this->profiles->findProfile($user)?->getProfile() ?? '';
             $question = $this->messages->findLastUserMessageBefore($message)?->getContent();
             // Profil interne « fast » : le middleware force alors
             // reasoning_effort=none — sinon LFM3 peut coucher sa réponse dans
@@ -77,7 +78,7 @@ final readonly class ChatMemoryService
             $raw = $this->middlewareClient->chat(
                 [
                     ['role' => 'system', 'content' => self::SUMMARIZE_SYSTEM_PROMPT],
-                    ['role' => 'user', 'content' => $this->buildSummarizeInput($message, $question, $currentProfile)],
+                    ['role' => 'user', 'content' => $this->buildSummarizeInput($message, $question)],
                 ],
                 self::SUMMARIZE_MAX_TOKENS,
                 0.1,
@@ -90,7 +91,7 @@ final readonly class ChatMemoryService
                 $this->logger->warning('Chat : résumé LLM invalide (JSON non parsable), le sweep retentera.');
                 return;
             }
-            [$summary, $keywords, $title, $profile] = $data;
+            [$summary, $keywords, $title] = $data;
             $message->setSummary($summary);
             $message->setKeywords($keywords);
             if ($title !== null) {
@@ -99,9 +100,6 @@ final readonly class ChatMemoryService
                 if ($conversation->getTitle() === ChatConversation::DEFAULT_TITLE) {
                     $conversation->setTitle($title);
                 }
-            }
-            if ($profile !== null) {
-                $this->profiles->storeProfile($user, $profile);
             }
             $this->em->flush();
         } catch (\Throwable $e) {
@@ -112,17 +110,15 @@ final readonly class ChatMemoryService
 
     /**
      * Entrée du summarize : question à l'origine de la réponse + réponse de
-     * l'assistant + profil actuel (le LLM consolide ce dernier à partir de
-     * l'échange).
+     * l'assistant. Le profil n'y entre plus (consolidation nocturne).
      */
-    private function buildSummarizeInput(ChatMessage $message, ?string $question, string $currentProfile): string
+    private function buildSummarizeInput(ChatMessage $message, ?string $question): string
     {
         $parts = [];
         if ($question !== null) {
             $parts[] = "Question de l'utilisateur :\n".$question;
         }
         $parts[] = "Réponse de l'assistant :\n".$message->getContent();
-        $parts[] = 'Profil actuel de l\'utilisateur :'."\n".($currentProfile !== '' ? $currentProfile : '(aucun)');
 
         return implode("\n\n", $parts);
     }
@@ -346,10 +342,10 @@ final readonly class ChatMemoryService
 
     /**
      * Parse la réponse du LLM : JSON strict, tolère les blocs ```json ... ```.
-     * Les champs "title" et "profile" sont optionnels (rétrocompatibilité
-     * avec un ancien prompt mis en cache côté llama.cpp).
+     * Le champ "title" est optionnel (rétrocompatibilité avec un ancien prompt
+     * mis en cache côté llama.cpp) ; un éventuel champ "profile" est ignoré.
      *
-     * @return array{0: string, 1: array<int, string>, 2: string|null, 3: string|null}|null [summary, keywords, title, profile] ou null si invalide
+     * @return array{0: string, 1: array<int, string>, 2: string|null}|null [summary, keywords, title] ou null si invalide
      */
     private function parseSummaryJson(string $raw): ?array
     {
@@ -375,13 +371,6 @@ final readonly class ChatMemoryService
         if ($title === '') {
             $title = null;
         }
-        // Profile absent ou vide → null : le profil existant est conservé tel quel.
-        $profile = $data['profile'] ?? null;
-        $profile = is_string($profile) ? trim(mb_substr($profile, 0, self::PROFILE_MAX_CHARS)) : null;
-        if ($profile === '') {
-            $profile = null;
-        }
-
-        return [trim($summary), $keywords, $title, $profile];
+        return [trim($summary), $keywords, $title];
     }
 }
