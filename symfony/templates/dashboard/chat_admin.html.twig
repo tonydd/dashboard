@@ -101,7 +101,7 @@
       {% endif %}
       <p class="chat-admin-help">Régénéré chaque nuit par la distillation, puis installé automatiquement sur home-server ({{ injectedContext.max_tokens }} jetons max). Toute modification d'empreinte invalide le cache KV du modèle une fois ; l'ancienne version reste active si le nouveau brouillon échoue aux contrôles.</p>
     {% else %}
-      <p class="status-detail"><span class="admin-badge is-error">Contexte illisible</span> le middleware LLM est injoignable — impossible de lire le bloc installé sur home-server.</p>
+      <p class="status-detail"><span class="admin-badge is-error">Contexte illisible</span> le middleware LLM n'a pas répondu à <code>GET /context</code> (service injoignable ou route absente de la version installée sur home-server) — impossible de lire le bloc installé. L'injection dans le chat n'est pas concernée : elle peut rester active.</p>
     {% endif %}
   </section>
 
