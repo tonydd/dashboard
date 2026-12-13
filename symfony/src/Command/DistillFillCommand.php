@@ -18,6 +18,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *
  *   app:distill:fill                      # simulation, aucun appel externe
  *   app:distill:fill --live --until 04:00 # exécution réelle, bornée à 04:00 locale
+ *   app:distill:fill --live --input=taches.jsonl # + tâches écrites à la main
  *
  * S'ajoute à app:distill:run dans la même fenêtre 02:00-04:00 Europe/Paris
  * (après le run, s'il reste des requêtes à consommer). --live exige
@@ -42,7 +43,8 @@ final class DistillFillCommand extends Command
         $this
             ->addOption('live', null, InputOption::VALUE_NONE, 'Exécution réelle : appels OpenRouter sur des tâches synthétiques')
             ->addOption('until', null, InputOption::VALUE_REQUIRED, 'Heure locale de fin de fenêtre (HH:MM), défaut 04:00')
-            ->addOption('max', null, InputOption::VALUE_REQUIRED, 'Nombre maximal de tâches dans ce run (plafonné au quota journalier)')
+            ->addOption('max', null, InputOption::VALUE_REQUIRED, 'Nombre maximal de tâches synthétiques générées dans ce run (plafonné au quota journalier)')
+            ->addOption('input', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Fichier(s) JSONL de tâches écrites à la main, exécutées avant les tâches synthétiques')
             ->addOption('date', null, InputOption::VALUE_REQUIRED, 'Journée locale ciblée (AAAA-MM-JJ) ; défaut : aujourd\'hui');
     }
 
@@ -90,7 +92,12 @@ final class DistillFillCommand extends Command
                 $until === null ? null : (string) $until,
                 $max === null ? null : (int) $max,
                 $date === null ? null : (string) $date,
+                array_map(static fn ($path): string => (string) $path, (array) $input->getOption('input')),
             );
+        } catch (\InvalidArgumentException $e) {
+            $io->error('Tâche écrite à la main refusée : '.$e->getMessage());
+
+            return Command::INVALID;
         } catch (DistillTeacherException $e) {
             $io->error('Arrêt fail-closed : '.$e->reason.($e->retryAfterSeconds !== null ? ' (Retry-After '.$e->retryAfterSeconds.' s)' : ''));
 
@@ -102,6 +109,7 @@ final class DistillFillCommand extends Command
             ['Mode', $summary['live'] ? 'réel (tâches synthétiques)' : 'simulation'],
             ['Motif d\'arrêt', (string) $summary['stop_reason']],
             ['Tâches planifiées', (string) $summary['counters']['planned']],
+            ['Tâches écrites à la main', (string) $summary['counters']['imported']],
             ['Appels enseignants', (string) $summary['counters']['requested']],
             ['Tâches abouties', (string) $summary['counters']['succeeded']],
             ['Déjà traitées', (string) $summary['counters']['already_done']],

@@ -29,13 +29,17 @@ class FillRunner
         private readonly TeacherQuotaGuard $guard,
         private readonly CheckpointStore $store,
         private readonly DistillExporter $exporter,
+        private readonly ImportedTaskLoader $imports,
     ) {
     }
 
     /**
+     * @param array<int, string> $inputPaths fichiers JSONL de tâches écrites à la main,
+     *                                    exécutées avant les tâches synthétiques
+     *
      * @return array<string, mixed> résumé du run (compteurs, motif d'arrêt, chemins)
      */
-    public function run(bool $live, ?string $until = null, ?int $max = null, ?string $targetDate = null): array
+    public function run(bool $live, ?string $until = null, ?int $max = null, ?string $targetDate = null, array $inputPaths = []): array
     {
         $timezone = new \DateTimeZone($this->settings->timezone());
         $startedAt = new \DateTimeImmutable('now', $timezone);
@@ -55,8 +59,12 @@ class FillRunner
             );
         }
 
+        // Tâches écrites à la main : validées avant tout état, journal ou appel,
+        // pour qu'un fichier fautif n'écrive rien et ne consomme aucun quota.
+        $imported = $inputPaths === [] ? [] : $this->imports->load($inputPaths);
+
         $state = $this->store->load($targetDate);
-        $counters = ['planned' => 0, 'requested' => 0, 'succeeded' => 0, 'already_done' => 0, 'dry_run' => 0, 'failed' => 0, 'exported' => 0];
+        $counters = ['planned' => 0, 'imported' => count($imported), 'requested' => 0, 'succeeded' => 0, 'already_done' => 0, 'dry_run' => 0, 'failed' => 0, 'exported' => 0];
         $stopReason = 'tasks_exhausted';
         $quota = new QuotaState();
 
@@ -67,12 +75,15 @@ class FillRunner
                 'deadline_local' => $deadline->format('Y-m-d H:i'),
                 'timezone' => $this->settings->timezone(),
                 'max' => $max,
+                'imported' => count($imported),
             ],
         ]));
 
         $planned = min($max ?? $this->settings->fillMaxPerDay(), $this->settings->fillMaxPerDay());
-        $counters['planned'] = $planned;
-        $tasks = $this->generator->tasks($planned);
+        // Les tâches importées passent en premier : une tâche écrite à la main
+        // ne doit pas être perdue si le quota ou l'échéance coupe le run.
+        $tasks = array_merge($imported, $this->generator->tasks($planned));
+        $counters['planned'] = count($tasks);
         $lastExternalCallAt = null;
         // Tâches synthétiques déjà abouties aujourd'hui (runs précédents) : le
         // plafond journalier les comptabilise en plus des appels du run courant.

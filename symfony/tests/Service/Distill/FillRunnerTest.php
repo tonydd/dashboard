@@ -7,6 +7,7 @@ use App\Service\Distill\DistillExporter;
 use App\Service\Distill\DistillRecordValidator;
 use App\Service\Distill\DistillSettings;
 use App\Service\Distill\FillRunner;
+use App\Service\Distill\ImportedTaskLoader;
 use App\Service\Distill\TeacherQuotaGuard;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -86,7 +87,29 @@ final class FillRunnerTest extends TestCase
         $exporter = new DistillExporter($store, new DistillRecordValidator(), $settings);
         $guard = new TeacherQuotaGuard($settings, $teacher, $exporter);
 
-        return new FillRunner($settings, new \App\Service\Distill\SyntheticTaskGenerator(), $teacher, $guard, $store, $exporter);
+        return new FillRunner($settings, new \App\Service\Distill\SyntheticTaskGenerator(), $teacher, $guard, $store, $exporter, new ImportedTaskLoader());
+    }
+
+    /** Écrit un fichier JSONL de tâches manuelles et renvoie son chemin. */
+    private function writeInputFile(string $name, string $content): string
+    {
+        $path = $this->root.'/'.$name;
+        file_put_contents($path, $content);
+
+        return $path;
+    }
+
+    /** Une tâche manuelle valide, sous forme de ligne JSONL. */
+    private function manualLine(?string $topic = 'manuel_test', ?int $seed = 12): string
+    {
+        return json_encode([
+            'topic' => $topic,
+            'seed' => $seed,
+            'messages' => [
+                ['role' => 'system', 'content' => 'Tu es un assistant écrit à la main pour le test.'],
+                ['role' => 'user', 'content' => 'Question manuelle de test ?'],
+            ],
+        ], JSON_UNESCAPED_UNICODE)."\n";
     }
 
     public function testDryRunPerformsNoNetworkCallAndLeavesNothingFinal(): void
@@ -187,5 +210,88 @@ final class FillRunnerTest extends TestCase
 
         $this->expectException(\App\Exception\DistillTeacherException::class);
         $runner->run(true, null, 3);
+    }
+
+    public function testDryRunWithImportedTasksPlansThemFirstAndCallsNothing(): void
+    {
+        $this->httpCalls = 0;
+        $input = $this->writeInputFile('manuel.jsonl', $this->manualLine('manuel_dry_run', 7));
+        $runner = $this->runner(function (): never {
+            self::fail('Aucun appel réseau en simulation, même avec des tâches importées.');
+        }, ['fill_max_per_day' => 4]);
+
+        $summary = $runner->run(false, null, 2, null, [$input]);
+
+        self::assertSame(0, $this->httpCalls, 'La simulation n\'appelle jamais le réseau.');
+        self::assertSame(1, $summary['counters']['imported']);
+        // 1 tâche importée + 2 tâches générées (max = 2) = 3 tâches planifiées.
+        self::assertSame(3, $summary['counters']['planned'], 'Les tâches importées comptent dans le plan avec les générées.');
+        self::assertSame(3, $summary['counters']['dry_run']);
+        self::assertSame(0, $summary['counters']['requested']);
+        self::assertSame(0, $summary['counters']['exported']);
+    }
+
+    public function testLiveRunPaysAndExportsImportedTaskFirst(): void
+    {
+        $this->httpCalls = 0;
+        $completions = [];
+        $input = $this->writeInputFile('manuel.jsonl', $this->manualLine('manuel_recherche_premier', 33));
+        $handler = function (string $method, string $url, array $options = []) use (&$completions): MockResponse {
+            ++$this->httpCalls;
+            if (str_ends_with($url, '/key')) {
+                return new MockResponse(json_encode([
+                    'data' => ['free_model_daily_requests' => ['used' => 0, 'limit' => 50, 'remaining' => 40]],
+                ]));
+            }
+            if (str_ends_with($url, '/chat/completions')) {
+                $payload = $options['json'] ?? json_decode((string) ($options['body'] ?? ''), true);
+                $completions[] = $payload;
+            }
+
+            return new MockResponse(json_encode([
+                'id' => 'gen-x',
+                'model' => 'nvidia/test:free',
+                'provider' => 'Nvidia',
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Réponse du modèle enseignant.']]],
+                'usage' => ['prompt_tokens' => 50, 'completion_tokens' => 20],
+            ]));
+        };
+        $runner = $this->runner($handler, ['fill_max_per_day' => 3]);
+
+        $summary = $runner->run(true, null, null, null, [$input]);
+
+        // La tâche importée passe avant les générées : c'est elle qui est payée
+        // en premier et qui consomme le premier appel du plafond journalier.
+        self::assertNotSame([], $completions, 'Au moins un appel de complétion doit avoir eu lieu.');
+        $first = $completions[0];
+        self::assertSame('system', $first['messages'][0]['role']);
+        self::assertSame('Tu es un assistant écrit à la main pour le test.', $first['messages'][0]['content'], 'La première complétion embarque le system de la tâche importée.');
+        self::assertSame('Question manuelle de test ?', $first['messages'][1]['content']);
+
+        $lines = explode("\n", trim((string) file_get_contents($this->root.'/output/'.date('Y-m-d').'.training.jsonl')));
+        $firstRecord = json_decode($lines[0], true);
+        self::assertSame('manuel_recherche_premier', $firstRecord['topic'], 'Le premier enregistrement exporté porte le topic de la tâche importée.');
+        self::assertSame('synthetic', $firstRecord['origin']);
+        self::assertSame(1, $summary['counters']['imported']);
+        self::assertSame(4, $summary['counters']['planned'], '1 importée + 3 générées (plafond journalier = 3).');
+        self::assertSame(3, $summary['counters']['requested'], 'La tâche importée consomme le même quota que les synthétiques.');
+    }
+
+    public function testInvalidImportedFileFailsClosedBeforeAnyHttpCall(): void
+    {
+        $this->httpCalls = 0;
+        $input = $this->writeInputFile('casse.jsonl', '{pas du json}'."\n");
+        $runner = $this->runner(function (): never {
+            self::fail('Aucun appel réseau avec un fichier de tâches invalide.');
+        });
+
+        try {
+            $runner->run(true, null, null, null, [$input]);
+            self::fail('Un fichier importé invalide doit lever \InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('JSON invalide', $e->getMessage());
+        }
+
+        self::assertSame(0, $this->httpCalls, 'Aucun appel HTTP : le fichier est validé avant tout appel externe.');
     }
 }

@@ -125,6 +125,9 @@ bin/console app:distill:fill --live --until 04:00
 # Brouillon de contexte : filtrage puis condensation par le teacher
 bin/console app:distill:context:build --input=var/distill/output/2026-12-10.training.jsonl --output=var/distill/context
 bin/console app:distill:context:build --input=... --output=... --live
+
+# Fill avec tâches écrites à la main (voir §5.2 ; en production, même invocation que §5.1)
+bin/console app:distill:fill --live --input=taches-manuelles.jsonl
 ```
 
 Sans `--date`, la journée ciblée est la plus ancienne journée incomplète, sinon
@@ -195,6 +198,47 @@ Gouvernance du quota (`FillRunner` + `TeacherQuotaGuard`) :
 
 Les enregistrements sortent dans le même JSONL que les tours « chat », avec
 `origin: "synthetic"`, `topic` et `seed`.
+
+#### Tâches écrites à la main (`--input`)
+
+L'option `--input=FILE` (répétable) importe des tâches rédigées par
+l'exploitant, une par ligne au format JSONL (lignes vides ignorées) :
+
+```json
+{"topic": "manuel_recherche_web", "seed": 12, "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}]}
+```
+
+- `topic` : étiquette non vide, reprise telle quelle dans l'enregistrement
+  exporté ;
+- `seed` : entier positif facultatif ; à défaut il est dérivé du sujet
+  (1 + crc32(topic) % 97) ; la clé de reprise dépend de (date, sujet, graine,
+  messages) ;
+- `messages` : rôles `system|user|assistant`, devant commencer par un message
+  `system` et se terminer par un message `user` (contrat
+  `DistillRecordValidator`), contenu non vide.
+
+Comportement :
+
+- les tâches importées sont exécutées **avant** les tâches synthétiques
+  générées : elles ne sont pas perdues si le quota ou l'échéance coupe le run ;
+  `--max` ne borne que les tâches générées ;
+- elles consomment le même quota et passent par les mêmes garde-fous
+  (`TeacherQuotaGuard`, gouvernance ci-dessus) ; aucun rejeu local
+  (`local_replay.pipeline = synthetic_no_replay`) ;
+- les enregistrements sortent avec `origin: "synthetic"` et le `topic` du
+  fichier : ils restent **exclus du brouillon de contexte** (filtre `--origin`,
+  voir §5.3) ;
+- un fichier invalide (JSON cassé, `topic` vide, mauvais rôle, premier message
+  non `system`, dernier non `user`, graine non entière) est **refusé
+  entièrement** avant tout appel : aucun état écrit, aucun quota consommé, code
+  de retour 2 (`INVALID`) avec le message `<fichier>:<ligne> : <motif>`.
+- rien n'est lu en base et aucun caviardage n'est appliqué : le contenu vient
+  de l'exploitant, qui en répond.
+
+En production, cela s'exécute hors de la nuit, par `docker exec` dans le
+conteneur php démarré (même invocation que §5.1), avec
+`DISTILL_FILL_ENABLED=true` pour `--live` ; par défaut la commande reste une
+simulation.
 
 ### 5.3 Brouillon de contexte (`app:distill:context:build`)
 
@@ -401,7 +445,11 @@ run s'arrête (fail-closed) plutôt que de sortir du périmètre.
   (`2026-12-12.training.jsonl`), puis s'est arrêté sur
   `rate_limited_429` avec la marge à 0 : le 429 d'épuisement joue bien son rôle
   de plafond réel, la tâche rejetée reste retentable.
-- L'unité `lfm3-distill.service` n'exécute que `app:distill:run` puis
-  `app:distill:fill` : `app:distill:context:build` reste une commande manuelle
-  (dernier brouillon : `context-draft-v1-087fbe2e1ea1.md`, 2026-12-11).
+- **Unité `lfm3-distill.service` vérifiée le 2026-12-13 par `systemctl cat`** :
+  l'ExecStart enchaîne, en une seule unité, `app:distill:run --live --until
+  04:00`, puis `app:distill:context:build` sur les `*.training.jsonl` du
+  volume, puis `/home/deploy/lfm3-context-push.sh` (si `context:build`
+  réussit), puis `app:distill:fill` avec `DISTILL_FILL_ENABLED=true` et
+  `DISTILL_FILL_QUOTA_MARGIN=0`. Une étape en échec marque le code de retour
+  à 1 sans empêcher les suivantes quand c'est le cas dans l'unité.
 - Non exécuté : reprise automatique des tours `failed` (décision d'exploitant en attente).
