@@ -33,6 +33,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - Registry : `~/Workspace/architecture/registry/components.yaml` (entrée `dashboard`).
 
 ## Routing table (tâche → lire)
+- Conventions historiques de l'équipe (stack, précautions, tests) : `.github/copilot-instructions.md`.
 - API REST/SSE chat → `docs/API_BACKEND.md` + `symfony/src/Controller/ChatController.php`.
 - Caméra/WebRTC → `docs/CAMERA_WEBSERVICE.md` + `docs/CAMERA_APP_ROLLOUT.md`.
 - Déploiement prod → `docs/PRODUCTION_DEPLOYMENT.md` + runbook `dashboard-prod.md`.

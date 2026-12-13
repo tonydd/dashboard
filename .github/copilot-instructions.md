@@ -12,7 +12,9 @@ Ce dépôt contient un dashboard domestique rendu côté serveur, une API Symfon
 
 ## Carte du dépôt
 
-- `symfony/src/Controller/` : pages Twig et endpoints API. Contrôleurs principaux : `DashboardController`, `AuthenticationController`, `CameraController`, `StatusController`; intégrations et données : `SolarController`, `ThermorController`, `WaterQualityController`, `FuelController`; API recettes : `RecipeController`, `IngredientsController`, `TagController`, `UnitController`; fonds d’écran : `BackgroundController`.
+- `symfony/src/Controller/` : pages Twig et endpoints API. Contrôleurs principaux : `DashboardController`, `AuthenticationController`, `CameraController`, `StatusController`; intégrations et données : `SolarController`, `ThermorController`, `WaterHeaterController` (écran
+admin `/water-heater` : état, historique et bouton barre d'actions),
+`WaterQualityController`, `FuelController`; API recettes : `RecipeController`, `IngredientsController`, `TagController`, `UnitController`; fonds d’écran : `BackgroundController`.
 - `symfony/src/Service/` : logique métier et accès aux fournisseurs externes. Garder les contrôleurs minces; y déléguer calculs, règles métier, appels externes et gestion d’état réutilisable.
 - `symfony/src/Entity/`, `Repository/`, `Enum/` : modèle Doctrine, accès aux données et types partagés. Les entités Doctrine sont exclues de l’autodéclaration de services.
 - `symfony/src/Model/` : objets de transport (par exemple `RecipeDto`).
@@ -75,10 +77,53 @@ Voir `docs/PROMPT_CACHE.md`. Le system prompt d'un mode reste constant ; tout co
 - Diagnostic utile : `cd symfony && php bin/console debug:router`, `php bin/console about`. Vérifier une route, pas seulement son action, quand l’API change.
 - La suite existante couvre les contrôleurs Dashboard, Authentication, Camera, Status et Thermor, plusieurs services et `KeyValueRepository`. Il n’y a pas de test frontend dédié ni de test de contrôleur recette actuellement; ajouter une couverture ciblée lorsqu’on modifie ces surfaces.
 
+## Intégration Thermor / Overkiz (chauffe-eau) — limites d’appels
+
+Le chauffe-eau passe par trois nuages en chaîne (Atlantic → Magellan →
+Overkiz) et leurs quotas ne sont pas documentés ; un dépassement peut
+entraîner un blocage de plusieurs heures du compte. Toutes les règles
+ci-dessous sont implémentées dans `symfony/src/Service/ThermorApiRateLimiter.php`
+et `ThermorService.php` :
+
+- **Tout appel HTTP sortant** vers Atlantic/Magellan/Overkiz doit passer par
+  `ThermorApiRateLimiter::acquire()` (bucket de jetons persisté dans la table
+  `key_value`, clé `ThermorApiRateLimit`) : régime soutenu max **2 appels/min**
+  (1 jeton/30 s), rafale max **10 appels**, partagé entre tous les consommateurs
+  (scheduler, requêtes web, sondes manuelles).
+- Un 429 ou `errorCode: QUOTA_EXCEEDED` déclenche `penalize()` : backoff
+  exponentiel **60 s → 30 min** bloquant tous les sites d’appel ; il est levé
+  par le prochain succès (`recordSuccess()`).
+- Le polling planifié (`ThermorMessage`, `ScheduleProvider`) s’appuie sur le
+  cache du setup (`SETUP_CACHE_TTL` ≈ 55 s) : plusieurs consommateurs sur une
+  même minute partagent un seul appel `/setup`. Ne jamais rafraîchir plus vite
+  que ce TTL et ne jamais désactiver ce cache.
+- La session Overkiz (JSESSIONID) coûte 3 appels (token Atlantic, token
+  Magellan, login Overkiz) et vit 30 min : la réutiliser via le cache plutôt
+  que se reconnecter. En cas d’erreur de session, une seule reconnexion puis
+  un seul retry (voir `fetchSetup()`).
+- Les commandes vers le chauffe-eau passent par `exec/apply` ; chaque appel
+  peut porter **plusieurs commandes** (batch) : regrouper les `refresh*` au
+  lieu d’émettre un appel par commande. Les commandes `refresh*` demandent à
+  la gateway de relire l’appareil en Modbus et de pousser les états vers le
+  cloud (utile car l’appareil ne pousse pas de lui-même plus souvent que
+  ~10 min) ; les résultats sont asynchrones (laisser ~20-30 s avant de relire
+  `/setup`).
+- Pour du débogage ou de l’exploration manuelle de l’API : écrire un script
+  temporaire réutilisant `ThermorApiRateLimiter` (session/identifiants dans
+  `symfony/.env`, jamais committés), **sauvegarder chaque réponse dans un
+  fichier temporaire** sous `symfony/var/` (non versionné) et réanalyser les
+  fichiers locaux au lieu de refaire des appels. Ne jamais relancer un script
+  de sonde sans revoir d’abord les réponses déjà enregistrées.
+
 ## Configuration et précautions opérationnelles
 
 - Le setup local est documenté dans `docs/LOCAL_SETUP.md`. Avec Docker, `DATABASE_URL` Symfony doit utiliser l’hôte `db`; depuis l’hôte, MySQL est publié sur `127.0.0.1:33061`.
 - Ne jamais committer `.env`, `symfony/.env.local`, secrets, dumps de base ou données personnelles. `BACKGROUND_TOKEN` est une exception de visibilité à traiter avec soin : puisqu’il est ajouté à une URL d’image demandée par le navigateur, il devient visible côté client.
 - Les variables de configuration sont principalement passées par Compose puis liées dans `config/services.yaml`; lors de l’ajout d’une variable, vérifier le passage jusqu’au conteneur local et au déploiement de production, pas uniquement le code PHP.
+- **Gestion des variables d'environnement en production** : les secrets et variables d'environnement de production sont stockés dans une archive chiffrée GPG. Si une modification ou l'ajout d'une variable d'environnement en production est nécessaire, l'agent ne doit pas modifier l'archive directement mais **fournir explicitement à l'opérateur les commandes et scripts à exécuter** :
+  - `scripts/add-prod-env.sh NOM VALEUR FICHIER` (pour ajouter ou remplacer une variable dans un fichier cible, ex. `.env` ou `.env.compose.prod`).
+  - `scripts/update-prod-env.sh NOM VALEUR` (pour mettre à jour une variable existante dans tous les fichiers `.env*`).
+  - `scripts/copy-prod-env.sh SRC CIBLE VAR[=CIBLE_VAR]…` et `scripts/read-prod-env.sh NOM FICHIER` pour inspection/copie.
+  Voir `docs/PRODUCTION_DEPLOYMENT.md` pour le détail de l'archive et le déploiement via `scripts/deploy-prod.sh`.
 - Les routes API et interfaces de production doivent rester derrière HTTPS afin de protéger le cookie de session. Les ports de conteneurs de production sont en loopback et l’accès externe passe par le proxy; le chemin WebSocket caméra doit préserver l’upgrade.
 - Après une évolution, mettre à jour les tests et la documentation locale/déploiement si le démarrage, une variable d’environnement, une migration, un worker ou le proxy change.
