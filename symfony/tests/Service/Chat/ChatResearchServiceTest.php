@@ -871,14 +871,7 @@ final class ChatResearchServiceTest extends TestCase
         $http = $this->httpMock($requests, [
             // 1. planification : requête web + requête shopping
             new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["mini pc amd ryzen ai avis"], "shopping": ["mini PC AMD Ryzen AI"]}']]]])),
-            // 2. recherche web (question originale préfixée + variante LLM)
-            new MockResponse(json_encode(['results' => [
-                ['title' => 'Comparatif mini PC', 'url' => 'https://tech.example/comparatif', 'content' => 'Les meilleurs mini PC…', 'engine' => 'duckduckgo'],
-            ]])),
-            new MockResponse(json_encode(['results' => [
-                ['title' => 'Avis Ryzen AI', 'url' => 'https://tech.example/avis', 'content' => 'Le NPU…', 'engine' => 'duckduckgo'],
-            ]])),
-            // 3. métamoteur shopping (première requête produit)
+            // 2. métamoteur shopping (première requête produit)
             new MockResponse(json_encode([
                 'results' => [
                     ['site' => 'amazon.fr', 'title' => 'Mini PC Ryzen AI 9 HX 370', 'price' => 799.0, 'priceText' => '799,00 €', 'url' => 'https://www.amazon.fr/dp/B1'],
@@ -888,9 +881,16 @@ final class ChatResearchServiceTest extends TestCase
                     ['site' => 'cdiscount.com', 'ok' => false, 'count' => 0, 'error' => 'bloqué'],
                 ],
             ])),
-            // 4. catégorie SearXNG « shopping »
+            // 3. catégorie SearXNG « shopping »
             new MockResponse(json_encode(['results' => [
                 ['title' => 'Mini PC AliExpress', 'url' => 'https://fr.aliexpress.com/item/1.html', 'content' => '742,45€'],
+            ]])),
+            // 4. recherche web (question originale préfixée + variante LLM)
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Comparatif mini PC', 'url' => 'https://tech.example/comparatif', 'content' => 'Les meilleurs mini PC…', 'engine' => 'duckduckgo'],
+            ]])),
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Avis Ryzen AI', 'url' => 'https://tech.example/avis', 'content' => 'Le NPU…', 'engine' => 'duckduckgo'],
             ]])),
             // 5. extraction plein texte (sources web uniquement)
             new MockResponse(json_encode(['extracts' => []])),
@@ -1064,14 +1064,15 @@ final class ChatResearchServiceTest extends TestCase
             $generalSearches = $registry === null || !$withMeta ? 2 : 1;
         }
         // Planification : question originale (toujours en 1re) + une variante ;
-        // le LLM choisit lui-même les méta-moteurs et leur requête dédiée — sans
-        // clé "meta" dans sa réponse, aucun moteur n'est interrogé.
+        // le LLM choisit lui-même les outils et leur part des 5 slots — sans clé
+        // "meta" dans sa réponse, aucun moteur n'est interrogé.
         $plan = ['queries' => ['variante isolants']];
         if ($withMeta) {
             $plan['meta'] = [
-                'wiki' => 'isolants biosourcés',
-                'govfr' => 'réglementation combles France',
-                'reddit' => 'retours utilisateurs isolants',
+                'wiki' => ['query' => 'isolants biosourcés', 'slots' => 2],
+                'govfr' => ['query' => 'réglementation combles France', 'slots' => 1],
+                'reddit' => ['query' => 'retours utilisateurs isolants', 'slots' => 1],
+                'searxng' => ['slots' => 1],
             ];
         }
         $responses = [
@@ -1108,10 +1109,107 @@ final class ChatResearchServiceTest extends TestCase
         return $service->run($assistantMessage);
     }
 
+    /**
+     * Service seul (sans conversation) : pour les méthodes publiques qui
+     * travaillent sur une planification déjà obtenue (searchWeb, metaSelection).
+     */
+    private function researchService(MockHttpClient $http, ?ChatMetaEngineRegistry $registry = null): ChatResearchService
+    {
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $keyValues = $this->keyValues();
+
+        return new ChatResearchService(
+            new ChatMiddlewareClient($http, 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
+            $registry,
+        );
+    }
+
+    /** Mode local : cinq sources au maximum, quels que soient les résultats du moteur. */
+    public function testLocalModeCapsSourcesAtFive(): void
+    {
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            new MockResponse(json_encode(['results' => $this->sourcesFictives('web', 12)])),
+        ]);
+
+        $sources = $this->researchService($http)->searchWeb(['mini PC AMD'], ChatMessageLevel::Local);
+
+        self::assertCount(5, $sources, '12 résultats pour une requête : le quota local en retient 5.');
+        self::assertSame(range(1, 5), array_column($sources, 'id'), 'Les identifiants restent 1..5.');
+    }
+
+    /**
+     * Répartition des slots : la part attribuée à « searxng » borne la recherche
+     * générale, celle des moteurs borne leurs propres sources.
+     */
+    public function testMetaSelectionSlotsBoundEveryTool(): void
+    {
+        $wiki = $this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 3));
+        $reddit = $this->fauxMoteur('reddit', $this->sourcesFictives('reddit', 3));
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            new MockResponse(json_encode(['results' => $this->sourcesFictives('web', 6)])),
+        ]);
+        $service = $this->researchService($http, $this->metaRegistry([$wiki, $reddit]));
+
+        // Forme demandée par les prompts : {outil: {query, slots}}.
+        $selection = $service->metaSelection([
+            'wiki' => ['query' => 'isolants biosourcés', 'slots' => 2],
+            'reddit' => ['query' => 'retours isolants', 'slots' => 2],
+            'searxng' => ['slots' => 1],
+        ], ChatMessageLevel::Local, ['isolants combles']);
+
+        self::assertSame(['wiki' => 2, 'reddit' => 2, 'searxng' => 1], array_map(
+            static fn (array $tool): int => $tool['slots'],
+            $selection,
+        ));
+
+        $sources = $service->searchWeb(['isolants combles'], ChatMessageLevel::Local, [], $selection);
+
+        // 2 + 2 sources spécialisées + 1 slot resté à la recherche générale.
+        self::assertCount(5, $sources);
+        self::assertSame(
+            ['https://wiki1.example/page', 'https://reddit1.example/page', 'https://wiki2.example/page', 'https://reddit2.example/page'],
+            array_column(array_slice($sources, 0, 4), 'url'),
+            'Un tour par moteur, chacun borné à son nombre de slots.',
+        );
+        self::assertStringContainsString('web', $sources[4]['url'], 'Dernier slot : recherche web générale.');
+        self::assertSame(
+            1,
+            count(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/search'))),
+            'Un seul slot web : une seule requête générale.',
+        );
+    }
+
+    /** Un outil peut demander plusieurs slots à lui seul (les autres n'ont plus rien). */
+    public function testASingleToolCanTakeAllButOneSlot(): void
+    {
+        $wiki = $this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 5));
+        $requests = [];
+        $http = $this->httpMock($requests, [
+            new MockResponse(json_encode(['results' => $this->sourcesFictives('web', 2)])),
+        ]);
+        $service = $this->researchService($http, $this->metaRegistry([$wiki]));
+
+        // Sans part explicite pour la recherche générale, un slot lui reste
+        // réservé : le moteur est plafonné à 4 des 5 sources du mode local.
+        $selection = $service->metaSelection(['wiki' => ['query' => 'isolants', 'slots' => 9]], ChatMessageLevel::Local, ['isolants']);
+
+        $sources = $service->searchWeb(['isolants'], ChatMessageLevel::Local, [], $selection);
+
+        self::assertCount(5, $sources);
+        self::assertCount(4, array_filter($sources, static fn (array $s): bool => str_contains($s['url'], 'wiki')));
+    }
+
     public function testMetaEnginesTakeSlotsFromTheLevelQuota(): void
     {
-        // Trois moteurs qui répondent (2 sources chacun) : budget standard
-        // max(1, 5-1) = 4 slots, répartis équitablement entre les moteurs.
+        // Trois outils qui répondent et un slot réservé à la recherche
+        // générale : 2 + 1 + 1 sources spécialisées, puis 1 source web.
         $engines = [
             $this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 2)),
             $this->fauxMoteur('govfr', $this->sourcesFictives('govfr', 2)),

@@ -445,8 +445,8 @@ final class ChatLocalPipelineServiceTest extends TestCase
 
     /**
      * Le plafond par tour empêche le tour 1 de consommer tout le budget de
-     * sources ; atteindre le plafond cumulé (15) arrête la boucle sans
-     * évaluation supplémentaire.
+     * sources ; atteindre le plafond cumulé (5, le quota du mode) arrête la
+     * boucle sans évaluation supplémentaire.
      */
     public function testPerTurnSourceCapKeepsBudgetForRecoupment(): void
     {
@@ -478,13 +478,13 @@ final class ChatLocalPipelineServiceTest extends TestCase
 
         $result = $service->runWithEvents($assistantMessage, static function (): void {});
 
-        // 12 résultats au tour 1 : plafonnés à 8 ; 8 de plus au tour 2 → 16
-        // sources cumulées : le plafond total (15) est atteint, la boucle passe
-        // directement à la synthèse (pas d'évaluation après le tour 2).
-        self::assertCount(16, $result['sources']);
-        self::assertSame(range(1, 16), array_column($result['sources'], 'id'));
+        // 12 résultats au tour 1 : 3 retenus (plafond par tour) ; 2 au tour 2
+        // (les slots restants) → 5 sources cumulées, le quota du mode. La boucle
+        // passe alors directement à la synthèse (pas d'évaluation après le tour 2).
+        self::assertCount(5, $result['sources']);
+        self::assertSame(range(1, 5), array_column($result['sources'], 'id'));
         self::assertSame('https://n1.example', $result['sources'][0]['url']);
-        self::assertSame('https://n20.example', $result['sources'][15]['url']);
+        self::assertSame('https://n14.example', $result['sources'][4]['url']);
         // Planification + évaluation du tour 1 + synthèse : pas de 2e évaluation.
         self::assertCount(3, array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')));
     }
@@ -567,6 +567,8 @@ final class ChatLocalPipelineServiceTest extends TestCase
         self::assertStringStartsWith('Tu évalues si des extraits de recherche web suffisent', $assessment);
         self::assertStringContainsString('en français', $assessment, '{language} substitué.');
         self::assertStringContainsString('entre 1 et 5 requêtes', $assessment, '{max_next_queries} substitué.');
+        self::assertStringContainsString('répartition des 5 sources', $assessment, '{meta_slots} substitué : le quota du mode.');
+        self::assertStringNotContainsString('{meta_slots}', $assessment);
         self::assertStringNotContainsString('{max_next_queries}', $assessment);
         // Le tour et le minimum imposé ne sont que dans le message utilisateur :
         // le system reste identique d'un tour à l'autre (cache de prompt llama.cpp).
@@ -694,5 +696,16 @@ final class ChatLocalPipelineServiceTest extends TestCase
         self::assertSame(1, $wiki->nbAppels, 'Le moteur sélectionné est interrogé une fois (tour 2).');
         self::assertSame('requête dédiée wiki', $wiki->derniereRequete, 'Le moteur reçoit la requête dédiée de l’évaluation.');
         self::assertContains('https://wiki.example/page', array_column($result['sources'], 'url'), 'La source méta du tour 2 figure dans les sources cumulées.');
+
+        // Le prompt d'évaluation présente les moteurs autorisés ET la recherche
+        // web générale comme des outils du même quota de 5 sources.
+        $assessment = json_decode(
+            (string) array_values(array_filter($requests, static fn (array $r): bool => str_contains($r['url'], '/v1/chat/completions')))[1]['options']['body'],
+            true,
+        );
+        $system = $assessment['messages'][0]['content'];
+        self::assertStringContainsString('"wiki" (Faux moteur wiki)', $system, 'Le moteur autorisé est présenté au modèle.');
+        self::assertStringContainsString('"searxng" (Recherche web générale)', $system, 'La recherche web générale est un outil à part entière.');
+        self::assertStringContainsString('Budget : 5 sources', $system, 'Le quota du mode local est annoncé au modèle.');
     }
 }

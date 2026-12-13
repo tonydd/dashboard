@@ -1,11 +1,12 @@
 # Méta-moteurs de recherche du Minichat
 
-Sources de résultats spécialisées disponibles pour le pipeline de recherche des modes
-mode local fusionné — ex-niveaux Recherche / Réflexion / Investigation (`ChatResearchService::searchWeb()`), **sans aucun
+Sources de résultats spécialisées disponibles pour le pipeline de recherche du mode
+local fusionné — ex-niveaux Recherche / Réflexion / Investigation (`ChatResearchService::searchWeb()`), **sans aucun
 appel LLM** : elles ne coûtent pas de jetons, seulement de la latence. **Rien n'est
 lancé automatiquement** : c'est le LLM local qui choisit, tour par tour, lesquels
-interroger et avec quelle requête dédiée. Un tour sans moteur choisi ne fait aucun
-appel de domaine — le comportement par défaut est « rien d'automatique ».
+interroger, avec quelle requête dédiée et pour combien des **cinq sources** du message
+(voir « Slots » ci-dessous). Un tour sans moteur choisi ne fait aucun appel de domaine —
+le comportement par défaut est « rien d'automatique ».
 
 Code : `symfony/src/Service/Chat/MetaEngine/`.
 
@@ -50,43 +51,57 @@ Deux décisions successives, avec la même liste d'outils :
 
 1. **Planification** (`ChatResearchService::planQueries()`, profil interne « fast ») :
    l'objet JSON demandé est désormais
-   `{"queries": [...], "shopping": [...], "meta": {"<identifiant d'outil>": "<requête dédiée>"}}`.
-   Le bloc `{meta_tools}` du prompt système liste les moteurs autorisés pour le mode
-   (libellé + description), construit par `ChatResearchService::metaToolsPrompt()` à
-   partir de `ChatMetaEngineRegistry::available()`. Le prompt impose : outil absent de
-   l'objet = non interrogé, requête courte et autonome (pas la question recopiée),
-   trois outils au maximum.
+   `{"queries": [...], "shopping": [...], "meta": {"<identifiant d'outil>": {"query": "<requête dédiée>", "slots": 2}}}`.
+   Le bloc `{meta_tools}` du prompt système liste les outils autorisés pour le mode
+   (libellé + description) — moteurs de `ChatMetaEngineRegistry::available()` **plus
+   l'outil `searxng`**, la recherche web générale — et le quota `{meta_slots}` du niveau.
+   Le prompt impose : outil absent de l'objet = non interrogé, requête courte et
+   autonome (pas la question recopiée), somme des `slots` ≤ `{meta_slots}`, slots non
+   attribués rendus à la recherche web générale.
 2. **Évaluation des tours suivants** (`ChatLocalPipelineService::assess()`, prompt
    `DEFAULT_ASSESSMENT_PROMPT`) : la clé `"meta"` est acceptée avec la décision
    `"research_more"` uniquement — sans tour suivant, aucune source spécialisée ne
    servirait.
 
-**Parsing** (`ChatResearchService::metaSelection()`) : accepte l'objet `{id: requête}`
-(forme demandée) ou une liste d'identifiants (repli d'un petit modèle — la requête
-dédiée est alors la première requête web planifiée du tour). Un identifiant inconnu,
-un moteur non autorisé pour le mode ou une requête vide sont ignorés ; plafond
-`MAX_META_ENGINES = 3` moteurs par tour (`ChatResearchService`).
+**Parsing** (`ChatResearchService::metaSelection()`) : accepte l'objet
+`{id: {"query": …, "slots": n}}` (forme demandée) et ses replis de petit modèle — une
+chaîne (requête dédiée, un slot), un entier (n slots, la requête dédiée étant alors la
+première requête web planifiée du tour), ou une liste d'identifiants. Un identifiant
+inconnu, un moteur non autorisé pour le mode, une requête vide ou un nombre de slots nul
+sont ignorés ; les `slots` sont bornés au quota du niveau. Aucun plafond de nombre
+d'outils : c'est `ChatResearchService::allocateSlots()` qui répartit le quota
+(cf. ci-dessous).
 
 **Repli** : aucune clé `"meta"`, registre vide pour le mode, ou planification en échec
 (repli sur la question brute) ⇒ aucun appel de méta-moteur. Le contrat de code est
-`ChatMetaEngineRegistry::harvest(array $selection /* id => requête */, ChatMessageLevel, array $priorityEngines, int $slotBudget)` ;
+`ChatMetaEngineRegistry::harvest(array $selection /* id => requête */, ChatMessageLevel, array $priorityEngines, array $slots /* id => slots */)` ;
 côté moteur, `ChatMetaEngineInterface::harvest(string $query, ChatMessageLevel, array $priorityEngines)`
-reçoit la requête dédiée choisie par le LLM.
+reçoit la requête dédiée choisie par le LLM, et la registry ne retient que le nombre de
+sources attribué par `allocateSlots()`.
 
-## Slots : les méta-moteurs ne noient pas le modèle
+## Slots : cinq sources, réparties par le LLM
 
-Les sources méta **prennent des places dans le quota du niveau**, elles ne s'y ajoutent
-pas. Le quota est de 15 sources en mode local (fusion des anciens niveaux Recherche et Réflexion/Investigation) ; le
-budget laissé aux méta-moteurs est `max(1, quota - 1)`, donc **un slot reste toujours
-réservé à la recherche web générale** — ce budget ne s'applique qu'aux moteurs
-effectivement choisis par le LLM :
+Le mode local rend **cinq sources au maximum** (`ChatResearchService::MAX_SOURCES_LOCAL`),
+et toutes les couches y prennent des places : offres shopping, sources des moteurs
+spécialisés et recherche web générale. C'est le LLM qui répartit ce quota, outil par
+outil, dans la clé `"meta"` de sa planification (voir `allocateSlots()`) :
 
-> Recherche (5 sources) : Reddit, Wikipédia et un site public répondent → 3 sources méta,
-> la recherche générale complète avec 2 sources.
+- `{"wikipedia": {"query": "…", "slots": 2}, "reddit": {"query": "…", "slots": 1}, "searxng": {"slots": 2}}`
+  → 2 sources Wikipédia, 1 Reddit, 2 pages web générales ; la registry ne rend jamais plus
+  de sources qu'un moteur n'a de slots.
+- `searxng` n'est pas un méta-moteur : c'est la recherche web générale, qui concourt aux
+  mêmes slots (elle n'a pas besoin de requête, ses `queries` sont celles de la
+  planification).
+- Sans part explicite pour `searxng`, **un slot lui reste réservé** et les slots qu'un
+  outil n'a pas consommés (échec, peu de résultats) lui reviennent : le quota sert.
+- Les niveaux de recherche historiques (`standard`, `deep`, `research`, rejoués par la
+  distillation) gardent 5 et 15 sources ; `{meta_slots}` le leur indique.
 
 Conséquences : le bloc « sources » envoyé au modèle reste borné par
-`SOURCES_BLOCK_MAX_CHARS` (12 000 en Recherche, 24 000 en Réflexion), et `cache_prompt`
-n'est pas invalidé (aucun prompt système n'est modifié).
+`SOURCES_BLOCK_MAX_CHARS` (12 000 en Recherche, 24 000 en mode local), le pipeline local
+plafonne en plus les nouvelles sources par tour (`MAX_SOURCES_PER_TURN = 3`) pour garder
+de la place à un tour de recoupement, et `cache_prompt` n'est pas invalidé (aucun prompt
+système n'est modifié : `{meta_slots}` est constant par mode).
 
 ## Coût et latence
 
@@ -126,8 +141,8 @@ Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans
    (parallélisme, cache et filtrage d'hôte déjà en place).
 3. Déclarer l'instance dans la liste ordonnée de
    `App\Service\Chat\MetaEngine\ChatMetaEngineRegistry` (`config/services.yaml`).
-   L'ordre de la liste décide qui remplit le quota en premier, et l'ordre de présentation
-   au modèle dans `{meta_tools}`.
+   L'ordre de la liste décide de l'ordre de présentation au modèle dans `{meta_tools}` et
+   de l'alternance quand plusieurs moteurs ont des slots (un tour par moteur).
 4. Ajouter un cas dans `tests/Service/Chat/MetaEngine/ChatMetaEngineRegistryTest.php`.
 
 ## Limites connues
@@ -149,9 +164,11 @@ Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans
 - Les moteurs ne sont pas utilisés en mode Assistant (`ChatToolLoopService`) ni en mode
   pro (Mistral, qui a sa propre recherche).
 - Le choix des outils reste une décision de modèle : un petit modèle peut omettre un
-  outil pertinent (rien n'est lancé) ou en demander un inutile ; `metaSelection()`
-  n'interprète pas l'intention, il filtre identifiants et requêtes vides. Un moteur
-  autorisé mais jamais choisi par le modèle ne produira donc jamais de source.
+  outil pertinent (rien n'est lancé), en demander un inutile, ou répartir ses slots de
+  façon déséquilibrée ; `metaSelection()` n'interprète pas l'intention, il filtre
+  identifiants, requêtes vides et slots nuls. Un moteur autorisé mais jamais choisi par
+  le modèle ne produira donc jamais de source, et une part mal placée réduit le nombre de
+  sources du message (le quota ne peut pas être dépassé).
 - Reddit passe par une route dédiée du middleware (`GET /reddit`) qui ne demande
   **aucune authentification Reddit** : SearXNG y cherche `site:reddit.com <q>` (il ne sert
   que d'index, seuls les chemins `/r/<sub>/comments/<id>` sont retenus), puis Arctic Shift

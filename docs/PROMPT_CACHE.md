@@ -23,8 +23,9 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
    IMPÉRATIVE : … », « CONTEXTE MÉMOIRE (rappels fiables …) : … »).
 3. **Ce qui change rarement peut rester dans le `system`**, en le sachant : liste d'outils
    (`{tools}`), sources prioritaires (`{preferred_sources}`), méta-moteurs de recherche
-   autorisés (`{meta_tools}`, prompts de planification et d'évaluation), langue. Un changement de
-   configuration admin invalide le cache **une fois** : acceptable.
+   autorisés (`{meta_tools}`) et quota de sources du niveau (`{meta_slots}`, prompts de
+   planification et d'évaluation — 5 en local, 15 pour les niveaux historiques), langue. Un
+   changement de configuration admin invalide le cache **une fois** : acceptable.
    Le profil utilisateur est dans le `system` de **tous** les modes, derrière la constante du mode
    (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`). C'est un cas d'application de
    cette règle 3 : depuis la consolidation nocturne (`ChatDailyProfileService`, 04:30 Europe/Paris) il

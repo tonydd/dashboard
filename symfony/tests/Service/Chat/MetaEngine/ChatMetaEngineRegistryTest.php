@@ -91,10 +91,10 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurC = new MoteurFactice('c', self::sources('c', 2));
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB, $moteurC], $this->keyValues());
 
-        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?', 'c' => 'question ?'], ChatMessageLevel::Standard, [], 4);
+        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?', 'c' => 'question ?'], ChatMessageLevel::Standard, [], ['a' => 2, 'b' => 1, 'c' => 1]);
 
-        // 3 moteurs × 2 sources = 6 : le budget de 4 slots tranche, en
-        // répartition équitable (un tour par moteur, dans l'ordre de la liste).
+        // Répartition demandée par le LLM : 2 slots pour « a », 1 pour « b » et
+        // « c » — chacun est borné à sa part, l'ordre reste un tour par moteur.
         self::assertCount(4, $sources);
         self::assertSame(
             [
@@ -110,6 +110,17 @@ final class ChatMetaEngineRegistryTest extends TestCase
         self::assertSame(1, $moteurC->nbAppels);
     }
 
+    /** Un moteur ne rend jamais plus de sources que le nombre de slots attribué. */
+    public function testUnMoteurEstBorneASesSlots(): void
+    {
+        $moteurA = new MoteurFactice('a', self::sources('a', 3));
+        $registry = new ChatMetaEngineRegistry([$moteurA], $this->keyValues());
+
+        $sources = $registry->harvest(['a' => 'question ?'], ChatMessageLevel::Local, [], ['a' => 1]);
+
+        self::assertSame(['https://a.example/source-1'], array_column($sources, 'url'), 'Un seul slot attribué : une seule source.');
+    }
+
     public function testDeduplicationParUrlEntreMoteurs(): void
     {
         $commun = ['title' => 'Doublon', 'url' => 'https://commun.example/page', 'content' => 'extrait'];
@@ -117,7 +128,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurB = new MoteurFactice('b', [$commun, ['title' => 'Unique B', 'url' => 'https://b.example/page', 'content' => 'extrait']]);
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
 
-        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?'], ChatMessageLevel::Standard, [], 10);
+        $sources = $registry->harvest(['a' => 'question ?', 'b' => 'question ?'], ChatMessageLevel::Standard, [], ['a' => 2, 'b' => 2]);
 
         self::assertCount(3, $sources, 'L’URL dupliquée entre les deux moteurs n’apparaît qu’une fois.');
         self::assertSame(
@@ -132,7 +143,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurOk = new MoteurFactice('ok', self::sources('ok', 2));
         $registry = new ChatMetaEngineRegistry([$moteurKo, $moteurOk], $this->keyValues());
 
-        $sources = $registry->harvest(['ko' => 'question ?', 'ok' => 'question ?'], ChatMessageLevel::Deep, [], 5);
+        $sources = $registry->harvest(['ko' => 'question ?', 'ok' => 'question ?'], ChatMessageLevel::Deep, [], ['ko' => 1, 'ok' => 2]);
 
         self::assertSame(1, $moteurKo->nbAppels, 'Le moteur en échec a bien été interroge.');
         self::assertSame(1, $moteurOk->nbAppels, 'Le moteur suivant est quand même interrogé.');
@@ -145,9 +156,9 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteur = new MoteurFactice('actif', self::sources('x', 3));
         $registry = new ChatMetaEngineRegistry([$moteur], $this->keyValues());
 
-        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Assistant, [], 4), 'Assistant : aucun appel de méta-moteur.');
-        self::assertSame([], $registry->harvest([], ChatMessageLevel::Standard, [], 4), 'Sélection vide : aucun appel.');
-        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Standard, [], 0), 'Budget de slots nul : aucun appel.');
+        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Assistant, [], ['actif' => 4]), 'Assistant : aucun appel de méta-moteur.');
+        self::assertSame([], $registry->harvest([], ChatMessageLevel::Standard, [], ['actif' => 4]), 'Sélection vide : aucun appel.');
+        self::assertSame([], $registry->harvest(['actif' => 'question ?'], ChatMessageLevel::Standard, [], []), 'Budget de slots nul : aucun appel.');
         self::assertSame(0, $moteur->nbAppels);
     }
 
@@ -232,9 +243,9 @@ final class ChatMetaEngineRegistryTest extends TestCase
 
         $registry->saveSettings(['wikipedia' => ['local' => false, 'assistant' => false]]);
 
-        self::assertSame([], $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Local, [], 4), 'Moteur désactivé sur local : 0 source.');
+        self::assertSame([], $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Local, [], ['wikipedia' => 2]), 'Moteur désactivé sur local : 0 source.');
         self::assertSame(0, $moteur->nbAppels, 'Le moteur désactivé n’est même pas interrogé.');
-        self::assertCount(2, $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur un niveau historique rejoué.');
+        self::assertCount(2, $registry->harvest(['wikipedia' => 'question ?'], ChatMessageLevel::Deep, [], ['wikipedia' => 2]), 'Moteur toujours actif sur un niveau historique rejoué.');
     }
 
     public function testEnginesRenvoieIdentifiantsEtLibellesDansLOrdre(): void
@@ -280,7 +291,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurB = new MoteurFactice('b', self::sources('b', 2));
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
 
-        $sources = $registry->harvest(['a' => 'question ?'], ChatMessageLevel::Standard, [], 10);
+        $sources = $registry->harvest(['a' => 'question ?'], ChatMessageLevel::Standard, [], ['a' => 2, 'b' => 2]);
 
         self::assertSame(1, $moteurA->nbAppels, 'Le moteur sélectionné est interrogé.');
         self::assertSame(0, $moteurB->nbAppels, 'Le moteur absent de la sélection n’est pas interrogé.');
@@ -293,7 +304,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurA = new MoteurFactice('a', self::sources('a', 2));
         $registry = new ChatMetaEngineRegistry([$moteurA], $this->keyValues());
 
-        $sources = $registry->harvest(['inconnu' => 'question ?', 'a' => 'question ?'], ChatMessageLevel::Standard, [], 10);
+        $sources = $registry->harvest(['inconnu' => 'question ?', 'a' => 'question ?'], ChatMessageLevel::Standard, [], ['inconnu' => 1, 'a' => 2]);
 
         self::assertSame(1, $moteurA->nbAppels, 'Le moteur connu est quand même lancé.');
         self::assertSame(['https://a.example/source-1', 'https://a.example/source-2'], array_column($sources, 'url'), 'Aucune source pour l’identifiant inconnu.');
@@ -306,7 +317,7 @@ final class ChatMetaEngineRegistryTest extends TestCase
         $moteurB = new MoteurFactice('b', self::sources('b', 1));
         $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
 
-        $registry->harvest(['a' => '  isolants biosourcés France  ', 'b' => '   '], ChatMessageLevel::Standard, [], 10);
+        $registry->harvest(['a' => '  isolants biosourcés France  ', 'b' => '   '], ChatMessageLevel::Standard, [], ['a' => 1, 'b' => 1]);
 
         self::assertSame('isolants biosourcés France', $moteurA->derniereRequete, 'La requête dédiée du moteur est transmise, trimmée.');
         self::assertSame(0, $moteurB->nbAppels, 'Une requête vide (trim) dans la sélection : le moteur n’est pas interrogé.');

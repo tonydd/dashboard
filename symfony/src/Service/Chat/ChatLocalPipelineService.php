@@ -22,9 +22,11 @@ use App\Enum\ChatMessageLevel;
  *      « fast ») ; une relance peut décider qu'aucune recherche n'est
  *      nécessaire — la réponse est alors directe, à partir de la conversation
  *      (comportement de l'ancien mode Recherche) ;
- *   2. recherche web (proxy SearXNG du middleware) + extraction plein texte
- *      (trafilatura), sources dédupliquées par URL entre les tours, plafonnées
- *      par tour (MAX_SOURCES_PER_TURN) et au total par MAX_TOTAL_SOURCES ;
+ *   2. recherche des sources choisies par le LLM (outils spécialisés et proxy
+ *      SearXNG du middleware, slots répartis par ChatResearchService) +
+ *      extraction plein texte (trafilatura), sources dédupliquées par URL entre
+ *      les tours, plafonnées par tour (MAX_SOURCES_PER_TURN) et au total par
+ *      MAX_TOTAL_SOURCES — cinq sources, le quota du mode ;
  *   3. évaluation (profil « local », raisonnement élevé) : le LLM juge si les
  *      éléments suffisent — JSON strict à trois décisions :
  *        - « answer »        : synthèse finale streamée avec les sources cumulées ;
@@ -56,14 +58,17 @@ final readonly class ChatLocalPipelineService
     private const MAX_TURNS = 4;
 
     /**
-     * Nouvelles sources retenues par tour : sans ce plafond, un tour 1 à 15
-     * sources consommerait presque tout le budget cumulé et le tour suivant
-     * n'apporterait plus rien à recouper.
+     * Nouvelles sources retenues par tour : un tour 1 qui prendrait tout le
+     * budget cumulé laisserait le tour suivant sans rien à recouper.
      */
-    private const MAX_SOURCES_PER_TURN = 8;
+    private const MAX_SOURCES_PER_TURN = 3;
 
-    /** Sources cumulées plafonnées : 15 × ~1200 caractères (+ extractions) tiennent dans le contexte 32k. */
-    private const MAX_TOTAL_SOURCES = 15;
+    /**
+     * Sources cumulées plafonnées : le quota du mode local, cinq sources (voir
+     * ChatResearchService::MAX_SOURCES_LOCAL) — une seule valeur fait foi pour
+     * la recherche et pour le pipeline.
+     */
+    private const MAX_TOTAL_SOURCES = ChatResearchService::MAX_SOURCES_LOCAL;
 
     /** Évaluation : JSON court, mais les tokens de raisonnement comptent dans le budget. */
     private const ASSESSMENT_MAX_TOKENS = 800;
@@ -82,12 +87,12 @@ final readonly class ChatLocalPipelineService
 Tu évalues si des extraits de recherche web suffisent à répondre avec fiabilité à une question.
 Réponds UNIQUEMENT avec un objet JSON, sans texte autour, de l'une de ces formes :
 - {"decision": "answer", "reason": "…"}
-- {"decision": "research_more", "reason": "…", "next_queries": ["requête 1", "requête 2"], "meta": {"outil": "requête"}}
+- {"decision": "research_more", "reason": "…", "next_queries": ["requête 1", "requête 2"], "meta": {"outil": {"query": "requête dédiée", "slots": 2}}}
 - {"decision": "ask_user", "reason": "…", "missing": ["information manquante 1", "information manquante 2"]}
 Règles de décision :
 - "answer" : les extraits couvrent la question (faits, chiffres, dates, procédures) même s'il reste des points mineurs. N'exige jamais une certitude impossible : si des sources fiables s'accordent, réponds "answer".
 - "research_more" : une information vérifiable essentielle manque, ou les sources se contredisent. Produis entre 1 et {max_next_queries} requêtes web courtes, précises et indépendantes, compréhensibles seules, qui ciblent précisément ce qui manque. Réserve ce choix aux manques réels : un tour de recherche supplémentaire coûte plusieurs minutes.
-- "meta" (uniquement avec "research_more") : outils de recherche spécialisés à lancer en plus des requêtes, sous la forme {"identifiant d'outil": "requête dédiée"}, objet vide {} si la recherche web générale suffit. Rien n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé, et un outil déjà inutile au tour précédent ne doit pas être réessayé à l'identique.
+- "meta" (uniquement avec "research_more") : répartition des {meta_slots} sources du message entre les outils de recherche, sous la forme {"identifiant d'outil": {"query": "requête dédiée", "slots": 2}} ; objet vide {} si la recherche web générale suffit. Rien n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé, et un outil déjà inutile au tour précédent ne doit pas être réessayé à l'identique. Les slots non attribués reviennent à la recherche web générale.
 - "ask_user" : la réponse dépend d'éléments qu'aucune recherche web ne peut fournir (situation, matériel, préférences de l'utilisateur, ambiguïté de la question). Liste les informations manquantes de façon précise et exploitable.
 {meta_tools}
 Règles impératives :
@@ -169,7 +174,9 @@ PROMPT;
                 'progress' => 5 + ($turn - 1) * 7,
             ]);
             $new = $this->filterNewSources($this->research->searchWeb($queries, $level, $shoppingQueries, $metaSelection), $seenUrls);
-            $new = array_slice($new, 0, self::MAX_SOURCES_PER_TURN);
+            // Le quota du mode est un total : la part du tour ne peut pas le
+            // dépasser, même en fin de boucle.
+            $new = array_slice($new, 0, max(0, min(self::MAX_SOURCES_PER_TURN, self::MAX_TOTAL_SOURCES - count($sources))));
 
             if ($new !== []) {
                 $emit('stage', [
@@ -316,6 +323,7 @@ PROMPT;
         $system = strtr(self::DEFAULT_ASSESSMENT_PROMPT, [
             '{language}' => ChatResearchService::LANGUAGE_NAME,
             '{max_next_queries}' => (string) self::MAX_NEXT_QUERIES,
+            '{meta_slots}' => (string) $this->research->sourceBudget(ChatMessageLevel::Local),
             '{meta_tools}' => $this->research->metaToolsPrompt(ChatMessageLevel::Local),
         ]);
         $user = "LANGUE DE DÉCISION IMPÉRATIVE : ".mb_strtoupper(ChatResearchService::LANGUAGE_NAME)."\n\n"

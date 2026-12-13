@@ -32,6 +32,9 @@ use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
  *      l'admin « Chat IA »).
  *
  * Règles par niveau :
+ *   - local (mode « local ») : ≤ 5 requêtes, 5 sources au maximum, réparties
+ *                              par le LLM entre les outils de recherche
+ *                              (cf. searchWeb()) ;
  *   - standard (Recherche) : ≤ 3 requêtes, 3 à 5 sources, réponse concise ;
  *   - deep (Réflexion)     : ≤ 5 requêtes, sources non limitées (borne
  *                            technique de contexte), raisonnement activé.
@@ -52,6 +55,25 @@ final readonly class ChatResearchService
 {
     /** Borne technique en mode avancé : 15 sources × ~1200 caractères tiennent dans le contexte (32k). */
     private const MAX_SOURCES_DEEP = 15;
+
+    /**
+     * Sources d'un message du mode « local » : cinq au maximum, réparties par le
+     * LLM entre les outils de recherche (méta-moteurs et recherche web
+     * générale). Un petit modèle local lit mal un bloc plus long, et le quota
+     * force la répartition à être un choix explicite plutôt qu'une accumulation.
+     * Publique : le pipeline local en dérive ses propres plafonds.
+     */
+    public const MAX_SOURCES_LOCAL = 5;
+
+    /**
+     * Identifiant de l'outil « recherche web générale » (SearXNG) dans la
+     * sélection de la planification : ce n'est pas un méta-moteur, mais il
+     * concourt aux mêmes slots, donc le LLM peut lui en attribuer.
+     */
+    public const WEB_SEARCH_TOOL_ID = 'searxng';
+
+    /** Description de l'outil « recherche web générale » présentée au LLM (cf. metaToolsPrompt()). */
+    public const WEB_SEARCH_TOOL_DESCRIPTION = 'recherche web générale (SearXNG) : actualité, comparatifs, tout sujet sans source spécialisée évidente ; à conserver pour les informations générales de la question';
     /**
      * Résultats demandés à SearXNG par requête : pool élargi par rapport au cap
      * du niveau, pour que les moteurs prioritaires classés plus bas dans le
@@ -69,7 +91,7 @@ final readonly class ChatResearchService
      * et extraite (trafilatura côté middleware) au lieu du simple extrait de
      * moteur de recherche. Les autres gardent l'extrait SearXNG.
      */
-    private const EXTRACT_URLS_PER_LEVEL = ['local' => 6, 'standard' => 3, 'deep' => 6, 'research' => 6];
+    private const EXTRACT_URLS_PER_LEVEL = ['local' => 5, 'standard' => 3, 'deep' => 6, 'research' => 6];
     private const EXTRACT_MAX_CHARS = 2000;
     /**
      * Budget de caractères du bloc « sources » de la synthèse, par niveau :
@@ -115,11 +137,12 @@ final readonly class ChatResearchService
     private const SHOPPING_SEARXNG_CATEGORY = 'shopping';
 
     /**
-     * Méta-moteurs lancés au maximum par tour : au-delà, le quota de sources
-     * du niveau serait entièrement consommé par les sources spécialisées et la
-     * recherche web générale n'aurait plus de place.
+     * Nombre de slots attribués à un outil quand le LLM ne précise pas de
+     * répartition (sélection réduite à un identifiant ou à une requête) : la
+     * source spécialisée compte pour un slot, le reste va à la recherche
+     * générale.
      */
-    private const MAX_META_ENGINES = 3;
+    private const DEFAULT_SLOTS_PER_TOOL = 1;
 
     /**
      * max_tokens appliqués par le middleware selon le niveau (profils du
@@ -145,18 +168,19 @@ final readonly class ChatResearchService
 
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
-de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"], "meta": {"outil": "requête"}},
+de la forme {"queries": ["requête 1", "requête 2"], "shopping": ["produit 1"], "meta": {"outil": {"query": "requête dédiée", "slots": 2}}},
 sans texte autour, sans explication.
 - "queries" : entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons) pour
   les informations générales de la question.
 - "shopping" : requêtes de recherche de PRODUITS à acheter (prix, comparaison, achat d'un article
   précis) — liste vide [] si la question ne porte pas sur un achat.
-- "meta" : outils de recherche spécialisés que TU choisis de lancer, en plus de la recherche
-  générale, sous la forme {"identifiant d'outil": "requête dédiée"}. Objet vide {} si aucun outil
-  n'est utile. Rien n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé.
-  Chaque outil interroge une source précise et lente : ne le demande que si son domaine sert
-  vraiment la question, avec une requête courte et autonome (pas la question recopiée). Un seul
-  outil par domaine, trois outils au maximum.
+- "meta" : répartition des {meta_slots} sources entre les outils de recherche que TU choisis de
+  lancer, sous la forme {"identifiant d'outil": {"query": "requête dédiée", "slots": 2}}. Rien
+  n'est lancé automatiquement : un outil absent de cet objet n'est pas interrogé. Chaque outil
+  interroge une source précise et lente : ne lui donne des slots que si elle sert vraiment la
+  question, avec une requête courte et autonome (pas la question recopiée). La somme des "slots"
+  ne dépasse pas {meta_slots}, et les slots non attribués reviennent à la recherche web générale.
+  Exemple : {"reddit": {"query": "retour d'expérience poêle à granulés", "slots": 2}, "wikipedia": {"query": "poêle à granulés", "slots": 1}}
 {meta_tools}
 Règles impératives :
 - Rédige chaque requête en {language}.
@@ -171,7 +195,7 @@ PROMPT;
     private const DEFAULT_PLAN_PROMPT_FOLLOWUP = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à la dernière question d'une conversation déjà entamée.
 Réponds UNIQUEMENT avec un objet JSON de la forme
-{"queries": ["requête 1"], "shopping": ["produit 1"], "meta": {"outil": "requête"}},
+{"queries": ["requête 1"], "shopping": ["produit 1"], "meta": {"outil": {"query": "requête dédiée", "slots": 2}}},
 sans texte autour, sans explication.
 - Si la conversation précédente suffit à répondre (relance, précision, reformulation, opinion,
   calcul simple, question générale), réponds {"queries": [], "shopping": [], "meta": {}} : aucune recherche web ne sera faite.
@@ -179,10 +203,11 @@ sans texte autour, sans explication.
   procédures), produis entre 1 et 5 requêtes web courtes, précises et indépendantes (pas de doublons).
 - Si la question porte sur un produit à acheter (prix, comparaison, achat), ajoute-le dans
   "shopping" (requête produit autonome) ; liste vide sinon.
-- "meta" : outils de recherche spécialisés que TU choisis de lancer, en plus de la recherche
-  générale, sous la forme {"identifiant d'outil": "requête dédiée"} ; objet vide {} si aucun outil
-  n'est utile. Rien n'est lancé automatiquement. Ne le renseigne que si la question exige une
-  information nouvelle que ces sources couvrent mieux que la recherche générale.
+- "meta" : répartition des {meta_slots} sources entre les outils de recherche que TU choisis de
+  lancer, sous la forme {"identifiant d'outil": {"query": "requête dédiée", "slots": 2}} ; objet
+  vide {} si aucun outil n'est utile. Rien n'est lancé automatiquement, et les slots non attribués
+  reviennent à la recherche web générale. Ne le renseigne que si la question exige une information
+  nouvelle que ces sources couvrent mieux que la recherche générale.
 - Dans le doute, produis des requêtes plutôt qu'une liste vide.
 {meta_tools}
 Règles impératives :
@@ -290,77 +315,124 @@ PROMPT;
             [
                 '{language}' => self::LANGUAGE_NAME,
                 '{meta_tools}' => $this->metaToolsPrompt($level),
+                '{meta_slots}' => (string) $this->sourceBudget($level),
             ],
         );
     }
 
     /**
-     * Bloc « outils spécialisés » des prompts qui font choisir les méta-moteurs
-     * (planification et évaluation du mode local) : identifiant, libellé et
-     * domaine de chaque moteur autorisé pour le niveau. Publique : le pipeline
-     * du mode local l'insère dans son prompt d'évaluation, pour que les deux
-     * décisions — requêtes et outils — soient prises avec la même liste.
+     * Sources qu'un message du niveau peut citer : local et standard 5, niveaux
+     * de recherche historiques 15 (borne de contexte). Publique : le pipeline
+     * local et son prompt d'évaluation en dérivent leurs propres plafonds, pour
+     * qu'un seul chiffre fasse foi.
+     */
+    public function sourceBudget(ChatMessageLevel $level): int
+    {
+        return match ($level) {
+            ChatMessageLevel::Local, ChatMessageLevel::Standard => self::MAX_SOURCES_LOCAL,
+            ChatMessageLevel::Deep, ChatMessageLevel::Investigation => self::MAX_SOURCES_DEEP,
+        };
+    }
+
+    /**
+     * Bloc « outils de recherche » des prompts qui font choisir et répartir les
+     * sources (planification et évaluation du mode local) : identifiant, libellé
+     * et domaine de chaque moteur autorisé pour le niveau, puis la recherche web
+     * générale — elle concourt aux mêmes slots, le modèle doit donc lui en
+     * laisser explicitement. Publique : le pipeline du mode local l'insère dans
+     * son prompt d'évaluation, pour que les deux décisions — requêtes et outils —
+     * soient prises avec la même liste.
      */
     public function metaToolsPrompt(ChatMessageLevel $level): string
     {
+        $budget = $this->sourceBudget($level);
         $available = $this->metaEngines?->available($level) ?? [];
         if ($available === []) {
-            return "Aucun outil spécialisé n'est autorisé pour ce mode : renvoie toujours \"meta\": {}.";
+            return sprintf(
+                "Aucun outil spécialisé n'est autorisé pour ce mode : {\"%s\": {\"slots\": %d}} suffit, ou renvoie \"meta\": {}.",
+                self::WEB_SEARCH_TOOL_ID,
+                $budget,
+            );
         }
         $lines = [];
         foreach ($available as $engine) {
             $lines[] = sprintf('- "%s" (%s) : %s', $engine['id'], $engine['label'], $engine['description']);
         }
+        $lines[] = sprintf('- "%s" (Recherche web générale) : %s', self::WEB_SEARCH_TOOL_ID, self::WEB_SEARCH_TOOL_DESCRIPTION);
 
-        return "Outils spécialisés disponibles (facultatifs, identifiants à recopier exactement) :\n"
-            .implode("\n", $lines);
+        return sprintf(
+            "Outils de recherche disponibles (facultatifs, identifiants à recopier exactement) :\n%s\n"
+            .'Budget : %d sources pour ce message, réparties par toi entre ces outils (« slots » de chaque outil, '
+            .'somme ≤ %d). « %s » n\'a pas besoin de requête : {"%s": {"slots": 2}}.',
+            implode("\n", $lines),
+            $budget,
+            $budget,
+            self::WEB_SEARCH_TOOL_ID,
+            self::WEB_SEARCH_TOOL_ID,
+        );
     }
 
     /**
-     * Sélection de méta-moteurs proposée par le LLM : objet {identifiant:
-     * requête} — la forme demandée par les prompts — ou liste d'identifiants,
-     * repli toléré d'un petit modèle, la requête retenue étant alors la
-     * première requête web planifiée. Un identifiant inconnu, non autorisé pour
-     * le niveau ou associé à une requête vide est ignoré : c'est le registry
+     * Sélection d'outils proposée par le LLM et répartition des slots : objet
+     * {identifiant: {"query": …, "slots": n}} — la forme demandée par les
+     * prompts — ou ses replis tolérés de petit modèle : une chaîne (requête
+     * dédiée, un slot), un entier (n slots, la requête dédiée étant alors la
+     * première requête web planifiée) ou une liste d'identifiants. Un
+     * identifiant inconnu, non autorisé pour le niveau, un nombre de slots nul
+     * ou une requête vide sont ignorés : c'est la répartition (allocateSlots())
      * qui décide de ce qui est lançable. Publique : réutilisée par le pipeline
      * du mode local (évaluation d'un tour).
      *
      * @param array<int, string> $queries requêtes web planifiées du tour
      *
-     * @return array<string, string> identifiant de moteur => requête dédiée
+     * @return array<string, array{query: string, slots: int}> identifiant d'outil => requête dédiée et slots demandés
      */
     public function metaSelection(mixed $value, ChatMessageLevel $level, array $queries): array
     {
         if (!is_array($value)) {
             return [];
         }
-        $allowed = [];
+        $allowed = [self::WEB_SEARCH_TOOL_ID => true];
         foreach ($this->metaEngines?->available($level) ?? [] as $engine) {
             $allowed[$engine['id']] = true;
         }
-        if ($allowed === []) {
-            return [];
-        }
+        $budget = $this->sourceBudget($level);
         $fallback = trim((string) ($queries[0] ?? ''));
         $selection = [];
         foreach ($value as $key => $item) {
-            if (is_string($key)) {
-                $id = trim($key);
-                $query = is_string($item) ? trim($item) : $fallback;
+            $isMap = is_string($key);
+            $id = $isMap ? trim($key) : (is_string($item) ? trim($item) : '');
+            if ($id === '' || !isset($allowed[$id]) || isset($selection[$id])) {
+                continue;
+            }
+            $query = $fallback;
+            $slots = self::DEFAULT_SLOTS_PER_TOOL;
+            if (is_array($item)) {
+                $rawQuery = $item['query'] ?? $item['requete'] ?? null;
+                $query = is_string($rawQuery) ? trim($rawQuery) : $fallback;
+                $rawSlots = $item['slots'] ?? $item['parts'] ?? null;
+                $slots = is_numeric($rawSlots) ? (int) $rawSlots : self::DEFAULT_SLOTS_PER_TOOL;
             } elseif (is_string($item)) {
-                // Liste d'identifiants : la requête dédiée n'a pas été fournie.
-                $id = trim($item);
-                $query = $fallback;
-            } else {
+                // Chaîne : requête dédiée (forme historique) — un seul slot.
+                $query = trim($item);
+            } elseif (is_numeric($item)) {
+                // Entier : nombre de slots, sans requête dédiée.
+                $slots = (int) $item;
+            } elseif ($isMap) {
                 continue;
             }
-            if (!isset($allowed[$id]) || $query === '' || isset($selection[$id])) {
+            // Une source spécialisée sans requête dédiée n'a pas de sens, sauf
+            // pour la recherche web générale qui réutilise les requêtes web.
+            if ($id !== self::WEB_SEARCH_TOOL_ID && $query === '') {
                 continue;
             }
-            $selection[$id] = $query;
-            if (count($selection) >= self::MAX_META_ENGINES) {
-                break;
+            if ($slots < 1) {
+                continue;
             }
+            $selection[$id] = [
+                'query' => $id === self::WEB_SEARCH_TOOL_ID ? '' : $query,
+                'slots' => min($slots, $budget),
+            ];
         }
 
         return $selection;
@@ -722,7 +794,7 @@ PROMPT;
      * ignorée, aucune source spécialisée n'a de sens sans question.
      * Public : le mode Investigation planifie son premier tour via ce mécanisme.
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, string>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>}
      */
     public function planQueries(string $question, ChatMessageLevel $level, ChatConversation $conversation): array
     {
@@ -741,7 +813,7 @@ PROMPT;
      *
      * @param string $recentContext derniers échanges déjà mis en forme ('' si aucun)
      *
-     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, string>}
+     * @return array{web: array<int, string>, shopping: array<int, string>, meta: array<string, array{query: string, slots: int}>}
      */
     private function planQueriesWithContext(string $question, ChatMessageLevel $level, bool $followup, string $recentContext): array
     {
@@ -892,19 +964,26 @@ PROMPT;
      *                                           + catégorie SearXNG « shopping »)
      *                                           si le niveau a la recherche
      *                                           shopping activée
-     * @param array<string, string> $metaSelection méta-moteurs choisis par le LLM
-     *                                             pour ce tour (identifiant =>
-     *                                             requête dédiée) ; vide = aucun
-     *                                             moteur spécialisé interrogé
+     * @param array<string, array{query: string, slots: int}> $metaSelection outils de
+     *                                             recherche choisis par le LLM pour ce
+     *                                             tour avec leur part du quota (cf.
+     *                                             metaSelection()) ; vide = seule la
+     *                                             recherche web générale est interrogée
      * @return array<int, array{id: int, title: string, url: string, content: string}>
      */
     public function searchWeb(array $queries, ChatMessageLevel $level, array $shoppingQueries = [], array $metaSelection = []): array
     {
-        // Recherche : 5 sources max (3 à 5 selon les résultats) ; mode local : borne technique.
-        $maxSources = match ($level) {
-            ChatMessageLevel::Local, ChatMessageLevel::Deep, ChatMessageLevel::Investigation => self::MAX_SOURCES_DEEP,
-            ChatMessageLevel::Standard => 5,
-        };
+        // Quota du niveau : 5 sources en local et en Recherche hérité, borne de
+        // contexte (15) pour les niveaux de recherche historiques.
+        $maxSources = $this->sourceBudget($level);
+        // Le shopping passe en premier : ses offres occupent des slots du quota
+        // comme les autres sources, et une question d'achat n'a pas à rendre
+        // 5 pages web en plus des produits trouvés.
+        $shoppingSources = array_slice($this->searchShoppingSources($shoppingQueries, $level), 0, $maxSources);
+        $budget = $maxSources - count($shoppingSources);
+        // Répartition des slots restants : le LLM décide combien de sources il
+        // attend de chaque outil, « searxng » désignant la recherche web générale.
+        [$engineSelection, $engineSlots, $webSlots] = $this->allocateSlots($metaSelection, $budget);
         // Préférences = noms de moteurs SearXNG et/ou domaines (ex. "qwant",
         // "service-public.fr"). Le paramètre `engines` de SearXNG ne restreint
         // que les moteurs qu'il connaît (les inconnus sont ignorés), donc on
@@ -935,52 +1014,61 @@ PROMPT;
 
             return false;
         };
-        $pool = [];
+        $webPool = [];
         $seenUrls = [];
-        $collect = static function (array $results) use (&$pool, &$seenUrls): void {
+        $collect = static function (array $results) use (&$webPool, &$seenUrls): void {
             foreach ($results as $result) {
                 $url = is_string($result['url'] ?? null) ? $result['url'] : '';
                 if ($url === '' || isset($seenUrls[$url])) {
                     continue;
                 }
                 $seenUrls[$url] = true;
-                $pool[] = $result;
+                $webPool[] = $result;
             }
         };
+        // Méta-moteurs (domaines prioritaires en « site: », sites publics,
+        // Wikipédia, Reddit) : HTTP pur, aucun appel LLM. Le LLM les a choisis
+        // dans sa planification et leur a attribué des slots — un moteur non
+        // sélectionné n'est pas interrogé, et aucun ne rend plus de sources que
+        // sa part. Leurs URL sont réservées pour que la recherche générale ne les
+        // redonne pas.
+        $metaSources = $this->metaEngines?->harvest($engineSelection, $level, $preferred, $engineSlots) ?? [];
+        $metaSources = array_slice($metaSources, 0, max(0, $budget));
+        foreach ($metaSources as $source) {
+            $seenUrls[$source['url']] = true;
+        }
+        // Les slots qu'un outil n'a pas consommés (échec, peu de résultats)
+        // reviennent à la recherche générale : le quota doit servir.
+        $webSlots = max($webSlots, $budget - count($metaSources));
         // 1er passage : moteurs prioritaires via le paramètre `engines` (si des
         // noms de moteurs sont configurés).
-        if ($enginesParam !== null) {
+        if ($enginesParam !== null && $webSlots > 0) {
             foreach ($queries as $query) {
                 $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, $enginesParam, self::SEARXNG_LANGUAGE));
             }
         }
-        // Méta-moteurs (domaines prioritaires en « site: », sites publics,
-        // Wikipédia, Reddit) : HTTP pur, aucun appel LLM. Le LLM les a choisis
-        // dans sa planification — un moteur non sélectionné n'est pas
-        // interrogé. Ils prennent des slots du quota du niveau — trois moteurs
-        // qui répondent en mode Recherche laissent deux places à la recherche
-        // générale — d'où le slot toujours réservé au passage général ci-dessous.
-        if ($this->metaEngines !== null) {
-            $collect($this->metaEngines->harvest($metaSelection, $level, $preferred, max(1, $maxSources - 1)));
-        }
-        // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
-        foreach ($queries as $query) {
-            if (count($pool) >= $maxSources) {
-                break;
+        // 2e passage : recherche générale pour compléter jusqu'à la part qui lui
+        // est attribuée (par défaut, les slots que les outils n'ont pas pris).
+        if ($webSlots > 0) {
+            foreach ($queries as $query) {
+                if (count($webPool) >= $webSlots) {
+                    break;
+                }
+                $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, null, self::SEARXNG_LANGUAGE));
             }
-            $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, null, self::SEARXNG_LANGUAGE));
         }
         // Tri stable : résultats des moteurs prioritaires d'abord, dans leur
         // ordre d'arrivée, puis le reste. Les identifiants [n] sont attribués
         // après ce classement pour que [1] soit la source la plus prioritaire.
-        usort($pool, static fn (array $a, array $b): int => ($isPreferred($b) ? 1 : 0) <=> ($isPreferred($a) ? 1 : 0));
+        usort($webPool, static fn (array $a, array $b): int => ($isPreferred($b) ? 1 : 0) <=> ($isPreferred($a) ? 1 : 0));
         $webSources = [];
         $perDomain = [];
-        foreach ($pool as $result) {
-            if (count($webSources) >= $maxSources) {
+        foreach ($webPool as $result) {
+            if (count($webSources) >= $webSlots) {
                 break;
             }
-            // Diversité : au plus MAX_SOURCES_PER_DOMAIN résultats d'un même hôte.
+            // Diversité : au plus MAX_SOURCES_PER_DOMAIN résultats d'un même hôte
+            // (les outils spécialisés, eux, sont déjà bornés par leurs slots).
             $host = parse_url((string) $result['url'], PHP_URL_HOST) ?: '';
             if ($host !== '' && ($perDomain[$host] ?? 0) >= self::MAX_SOURCES_PER_DOMAIN) {
                 continue;
@@ -997,14 +1085,66 @@ PROMPT;
         }
 
         // Sources shopping en tête (les plus pertinentes pour une question
-        // d'achat), puis renumérotation : les citations [n] suivent ce classement.
+        // d'achat), puis les outils spécialisés, puis la recherche générale :
+        // renumérotation dans cet ordre (les citations [n] le suivent), le total
+        // ne dépassant jamais le quota du niveau.
         $sources = [];
-        foreach (array_merge($this->searchShoppingSources($shoppingQueries, $level), $webSources) as $source) {
+        foreach (array_merge($shoppingSources, $metaSources, $webSources) as $source) {
+            if (count($sources) >= $maxSources) {
+                break;
+            }
             $source['id'] = count($sources) + 1;
             $sources[] = $source;
         }
 
         return $sources;
+    }
+
+    /**
+     * Répartition des slots d'un tour entre les outils choisis par le LLM : la
+     * somme des parts ne dépasse pas le quota restant, et la recherche web
+     * générale garde toujours au moins un slot quand le modèle ne lui en a pas
+     * attribué explicitement — une réponse reste alors adossée à des pages
+     * générales, pas seulement à un domaine spécialisé.
+     *
+     * @param array<string, array{query: string, slots: int}> $selection
+     *
+     * @return array{0: array<string, string>, 1: array<string, int>, 2: int} sélection
+     *                                                                       (moteur => requête), slots par moteur, slots de la recherche web
+     */
+    private function allocateSlots(array $selection, int $budget): array
+    {
+        $budget = max(0, $budget);
+        $webRequested = 0;
+        foreach ($selection as $id => $item) {
+            if ($id === self::WEB_SEARCH_TOOL_ID) {
+                $webRequested = max($webRequested, (int) ($item['slots'] ?? 0));
+            }
+        }
+        // Sans part explicite pour la recherche générale, un slot lui reste
+        // réservé (comportement historique) ; avec, les outils peuvent prendre
+        // tout le quota restant. Un quota déjà consommé (shopping) ne lance rien.
+        $engineBudget = $budget === 0 ? 0 : ($webRequested > 0 ? $budget : max(1, $budget - 1));
+        $engineSelection = [];
+        $engineSlots = [];
+        $used = 0;
+        foreach ($selection as $id => $item) {
+            if ($id === self::WEB_SEARCH_TOOL_ID || $used >= $engineBudget) {
+                continue;
+            }
+            $slots = min((int) ($item['slots'] ?? 0), $engineBudget - $used);
+            if ($slots < 1) {
+                continue;
+            }
+            $engineSelection[$id] = (string) ($item['query'] ?? '');
+            $engineSlots[$id] = $slots;
+            $used += $slots;
+        }
+        $webSlots = $webRequested > 0
+            ? min($webRequested, $budget - $used)
+            : $budget - $used;
+
+        return [$engineSelection, $engineSlots, max(0, $webSlots)];
     }
 
     /**

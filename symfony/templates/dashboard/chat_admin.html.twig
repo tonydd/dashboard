@@ -601,15 +601,16 @@
               Wikipédia et Reddit. Rien n’est lancé automatiquement : ces moteurs sont présentés au modèle comme des
               <strong>outils facultatifs</strong> dans sa planification (et dans l’évaluation de chaque tour) — il ne
               les lance, avec une requête dédiée, que s’il juge la source utile à la question. Cette page autorise ou
-              non chaque moteur par mode ; un moteur désactivé n’est même pas proposé au modèle. Chaque moteur lancé
-              <strong>prend des places du quota de sources du mode</strong> : trois moteurs qui répondent en mode Local
-              laissent une place à la recherche générale.
+              non chaque moteur par mode ; un moteur désactivé n’est même pas proposé au modèle. Le mode Local rend
+              <strong>cinq sources au maximum</strong>, réparties par le modèle entre les moteurs autorisés et la
+              recherche générale (SearXNG) : c’est lui qui décide, question par question, quelle part chaque outil
+              reçoit — un moteur qui n’a pas de place n’est pas interrogé.
             </p>
             {# Marqueur : sans case cochée, le navigateur n'envoie rien — le formulaire
                doit pouvoir tout désactiver sans être confondu avec un envoi partiel. #}
             <input type="hidden" name="meta_engines_present" value="1">
             <table class="chat-admin-table">
-              <caption>Un moteur coché peut être choisi par le modèle pour ce mode. Décoché, il ne lui est pas proposé et sa place revient à la recherche générale.</caption>
+              <caption>Un moteur coché peut être choisi par le modèle pour ce mode. Décoché, il ne lui est pas proposé et ses slots reviennent à la recherche générale.</caption>
               <thead>
                 <tr>
                   <th scope="col">Moteur</th>

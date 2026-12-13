@@ -11,10 +11,11 @@ use Psr\Log\NullLogger;
 /**
  * Factory des méta-moteurs : exécute les moteurs explicitement sélectionnés par
  * la planification LLM (id => requête dédiée), dans l'ordre de la liste
- * injectée, et rend au plus `$slotBudget` sources. Aucune sélection = aucun
- * appel réseau. Les sources méta occupent des slots du quota du niveau (elles
- * ne s'ajoutent pas aux sources de la recherche générale) et un moteur en
- * échec est simplement omis : la recherche web reste la matière par défaut.
+ * injectée, et rend à chaque moteur le nombre de sources que le LLM lui a
+ * attribué. Aucune sélection = aucun appel réseau. Les sources méta occupent des
+ * slots du quota du niveau (elles ne s'ajoutent pas aux sources de la recherche
+ * générale) et un moteur en échec est simplement omis : la recherche web reste la
+ * matière par défaut.
  */
 final readonly class ChatMetaEngineRegistry
 {
@@ -26,13 +27,6 @@ final readonly class ChatMetaEngineRegistry
      * des messages anciens, qui font une recherche web.
      */
     private const LEGACY_WEB_LEVELS = ['standard', 'deep', 'research'];
-
-    /**
-     * Sources retenues par moteur avant répartition : deux suffisent pour que
-     * chaque moteur soit représenté sans qu'un domaine bavard remplisse le
-     * quota à lui seul.
-     */
-    private const MAX_PER_ENGINE = 2;
 
     /**
      * @param list<ChatMetaEngineInterface> $engines ordre d'exécution : les
@@ -50,14 +44,18 @@ final readonly class ChatMetaEngineRegistry
      * entrée de `$selection` associe l'identifiant du moteur à sa requête
      * dédiée. Un moteur absent de la sélection n'est pas appelé.
      *
-     * @param array<string, string> $selection id de moteur => requête dédiée choisie par le LLM
+     * @param array<string, string> $selection      id de moteur => requête dédiée choisie par le LLM
      * @param array<int, string>    $priorityEngines moteurs et domaines prioritaires
+     * @param array<string, int>    $slots          id de moteur => sources attribuées par le LLM
+     *                                              (cf. ChatResearchService::allocateSlots()) ;
+     *                                              un moteur sans slot n'est pas interrogé
      *
      * @return array<int, array{title: string, url: string, content: string}>
      */
-    public function harvest(array $selection, ChatMessageLevel $level, array $priorityEngines, int $slotBudget): array
+    public function harvest(array $selection, ChatMessageLevel $level, array $priorityEngines, array $slots): array
     {
-        if ($selection === [] || $slotBudget <= 0
+        $budget = array_sum($slots);
+        if ($selection === [] || $budget <= 0
             || (!in_array($level->value, self::WEB_LEVELS, true)
                 && !in_array($level->value, self::LEGACY_WEB_LEVELS, true))) {
             return [];
@@ -67,7 +65,9 @@ final readonly class ChatMetaEngineRegistry
         $rowsByEngine = [];
         foreach ($this->engines as $engine) {
             $query = trim((string) ($selection[$engine->id()] ?? ''));
-            if ($query === '') {
+            // Le LLM a attribué à ce moteur une part du quota de sources.
+            $engineSlots = max(0, (int) ($slots[$engine->id()] ?? 0));
+            if ($query === '' || $engineSlots === 0) {
                 continue;
             }
             if (($settings[$engine->id()][$level->value] ?? true) !== true) {
@@ -94,7 +94,7 @@ final readonly class ChatMetaEngineRegistry
                     'url' => $url,
                     'content' => (string) ($row['content'] ?? ''),
                 ];
-                if (count($kept) >= self::MAX_PER_ENGINE) {
+                if (count($kept) >= $engineSlots) {
                     break;
                 }
             }
@@ -103,13 +103,13 @@ final readonly class ChatMetaEngineRegistry
             }
         }
 
-        // Répartition équitable, un tour par moteur dans l'ordre de la liste :
-        // trois moteurs qui répondent occupent trois slots, la recherche
-        // générale garde les places restantes du quota.
+        // Répartition équitable, un tour par moteur dans l'ordre de la liste : un
+        // moteur qui répond occupe immédiatement son premier slot, le reste de sa
+        // part n'est servi que si les autres moteurs ont pris les leurs.
         $sources = [];
         $seenUrls = [];
         $rank = 0;
-        while (count($sources) < $slotBudget) {
+        while (count($sources) < $budget) {
             $progress = false;
             foreach ($rowsByEngine as $rows) {
                 if (!isset($rows[$rank])) {
@@ -122,7 +122,7 @@ final readonly class ChatMetaEngineRegistry
                 $seenUrls[$url] = true;
                 $sources[] = $rows[$rank];
                 $progress = true;
-                if (count($sources) >= $slotBudget) {
+                if (count($sources) >= $budget) {
                     break;
                 }
             }
