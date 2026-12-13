@@ -19,6 +19,7 @@ use App\Service\Chat\ChatHomeToolsService;
 use App\Service\Chat\ChatInvestigationService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
+use App\Service\Chat\ChatMiddlewarePayloadLog;
 use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatReplyTokensStats;
@@ -70,6 +71,18 @@ final class GenerateChatReplyHandlerTest extends TestCase
         self::assertNotNull($assistantMessage->getStartedAt());
         self::assertNotNull($assistantMessage->getFinishedAt());
         self::assertNull($assistantMessage->getError());
+
+        // Payloads middleware : ce que le modèle a réellement reçu est conservé
+        // sur le message (planification puis synthèse streamée).
+        $payloads = $assistantMessage->getMiddlewarePayload();
+        self::assertIsArray($payloads, 'Les payloads envoyés au middleware sont conservés.');
+        self::assertNotEmpty($payloads);
+        $lastCall = end($payloads);
+        self::assertSame('local', $lastCall['model']);
+        self::assertTrue($lastCall['stream'], 'La synthèse interroge le middleware en streaming.');
+        $lastMessage = end($lastCall['messages']);
+        self::assertSame('user', $lastMessage['role']);
+        self::assertStringContainsString('Bonjour', $lastMessage['content'], 'La question de l\'utilisateur est dans le payload.');
     }
 
     public function testMiddlewareUnavailableBecomesWaitingAndRedispatchesWithDelay(): void
@@ -364,13 +377,17 @@ final class GenerateChatReplyHandlerTest extends TestCase
             new NullLogger(),
         ));
 
+        // Journal partagé des payloads middleware : ChatStreamService y lit ce
+        // que les clients ont réellement envoyé pendant la génération.
+        $payloadLog = new ChatMiddlewarePayloadLog();
+
         return new GenerateChatReplyHandler(
             $em,
             new ChatStreamService(
                 $em,
                 $contextBuilder,
                 new ChatResearchService(
-                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token', new NullLogger(), $payloadLog),
                     $repository,
                     $researchKeyValues,
                     $contextBuilder,
@@ -378,9 +395,9 @@ final class GenerateChatReplyHandlerTest extends TestCase
                     new ChatProgressStats($researchKeyValues),
                 ),
                 new ChatInvestigationService(
-                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                    new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token', new NullLogger(), $payloadLog),
                     new ChatResearchService(
-                        new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token'),
+                        new ChatMiddlewareClient($middlewareHttp, 'http://127.0.0.1:8090', 'token', new NullLogger(), $payloadLog),
                         $repository,
                         $researchKeyValues,
                         $contextBuilder,
@@ -398,6 +415,7 @@ final class GenerateChatReplyHandlerTest extends TestCase
                 $proUsage ?? new ChatProUsageService($this->createMock(KeyValueRepository::class)),
                 new ChatReplyTokensStats($this->createMock(KeyValueRepository::class)),
                 new ChatProgressStats($this->createMock(KeyValueRepository::class)),
+                $payloadLog,
             ),
             new InMemoryChatEventBus(),
             $bus ?? $this->createMock(MessageBusInterface::class),

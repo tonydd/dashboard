@@ -16,6 +16,7 @@ use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use App\Repository\PushDeviceRepository;
 use App\Service\Chat\ChatConversationService;
+use App\Service\Chat\ChatDefaultModeService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatProUsageService;
 use App\Service\Chat\ChatStreamRelay;
@@ -44,6 +45,7 @@ class ChatController extends AbstractController
         private readonly ChatStreamRelay $streamRelay,
         private readonly PushDeviceRepository $pushDevices,
         private readonly ChatMemoryService $memoryService,
+        private readonly ChatDefaultModeService $defaultModes,
     ) {
     }
 
@@ -94,6 +96,24 @@ class ChatController extends AbstractController
         }
 
         return $this->json(['mode' => 'pro', ...$this->proUsage->get()]);
+    }
+
+    // Mode Minichat par défaut : exposé en JSON pour les clients natifs
+    // (minichat-cli, Android) qui n'ont pas accès au rendu Twig du chat.
+    #[Route('/preferences', name: 'api_chat_preferences', methods: ['GET'])]
+    public function preferences(): JsonResponse
+    {
+        $user = $this->currentUser();
+        if ($user === null) {
+            return $this->json(['error' => 'Authentification requise.'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        return $this->json([
+            'defaultMode' => $this->defaultModes->selectionFor($user),
+            'configured' => $this->defaultModes->configuredFor($user) !== null,
+            'modes' => ChatDefaultModeService::SELECTIONS,
+            'labels' => ChatDefaultModeService::LABELS,
+        ]);
     }
 
     #[Route('/conversations', name: 'api_chat_conversation_create', methods: ['POST'])]
@@ -604,6 +624,7 @@ class ChatController extends AbstractController
             'mode' => $message->getMode(),
             'level' => $message->getLevel()->value,
             'sources' => $message->getSources(),
+            'payload' => $message->getMiddlewarePayload(),
             'status' => $message->getStatus()->value,
             'error' => $message->getError(),
             'createdAt' => $message->getCreatedAt()->format(\DateTimeInterface::ATOM),

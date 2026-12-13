@@ -43,6 +43,7 @@ final readonly class ChatMiddlewareClient
         private string $researchMiddlewareUrl,
         private string $researchMiddlewareToken,
         private LoggerInterface $logger = new NullLogger(),
+        private ?ChatMiddlewarePayloadLog $payloadLog = null,
     ) {
     }
 
@@ -69,6 +70,7 @@ final readonly class ChatMiddlewareClient
         if ($level !== null) {
             $payload['level'] = $level;
         }
+        $this->payloadLog?->record($payload);
         try {
             $response = $this->httpClient->request('POST', $url, [
                 'headers' => [
@@ -133,6 +135,7 @@ final readonly class ChatMiddlewareClient
         if ($level !== null) {
             $payload['level'] = $level;
         }
+        $this->payloadLog?->record($payload);
         try {
             $response = $this->httpClient->request('POST', $url, [
                 'headers' => [

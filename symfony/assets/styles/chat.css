@@ -711,10 +711,75 @@
 .chat-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.5rem;
   font-size: 0.72rem;
   color: var(--muted);
 }
+
+/* Bouton discret de copie du texte brut d'une bulle (utilisateur + assistant). */
+.chat-copy {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.chat-copy:hover {
+  color: var(--accent-cool);
+}
+
+/* Libellé cliquable « payload » sous une réponse assistant. */
+.chat-payload-toggle {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.chat-payload-toggle:hover {
+  color: var(--accent-cool);
+}
+
+/* Corps JSON indenté déplié : lisible et sans débordement sur mobile. */
+.chat-payload-body {
+  margin: 0.35rem 0 0;
+  padding: 0.6rem;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: var(--chat-accent-soft);
+  color: var(--chat-accent);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.chat-payload-body code {
+  white-space: pre;
+  font-size: inherit;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 
 .chat-mode-badge {
   padding: 0.1rem 0.45rem;
@@ -748,6 +813,34 @@
 
 .chat-retry:hover {
   background: var(--accent-cool-soft);
+}
+
+/* Libellé cliquable « Sources (n) » repliant/dépliant la liste des sources. */
+.chat-sources-toggle {
+  margin-top: 0.35rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.chat-sources-toggle:hover {
+  color: var(--accent-cool);
+}
+
+.chat-sources-toggle .chat-sources-chevron {
+  display: inline-block;
+  margin-left: 0.25rem;
+  font-size: 0.6rem;
+}
+
+/* Liste des sources, construite une fois puis révélée par le bouton. */
+.chat-sources-block .chat-sources {
+  margin-top: 0.35rem;
 }
 
 .chat-sources {

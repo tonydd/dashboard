@@ -452,3 +452,42 @@ test('initialModeSelection : défaut par utilisateur, puis mémoire du navigateu
   assert.equal(logic.initialModeSelection('local:bogus', 'local:unknown'), 'local:standard');
   assert.equal(logic.initialModeSelection('local:bogus', 'local:assistant'), 'local:assistant');
 });
+
+test('buildCopyText : message simple, markdown conservé tel quel, cas limites', () => {
+  assert.equal(logic.buildCopyText({ text: 'Bonjour, comment allez-vous ?' }), 'Bonjour, comment allez-vous ?');
+  // Le markdown d'une réponse assistant est copié brut (pas de rendu).
+  assert.equal(logic.buildCopyText({ text: '**gras** et `code`' }), '**gras** et `code`');
+  // Espaces de bord supprimés.
+  assert.equal(logic.buildCopyText({ text: '  du texte  \n' }), 'du texte');
+  // Cas limites : message vide, absence de texte, argument nul.
+  assert.equal(logic.buildCopyText({ text: '' }), '');
+  assert.equal(logic.buildCopyText({}), '');
+  assert.equal(logic.buildCopyText(null), '');
+});
+
+test('formatPayloadLabel et formatPayloadText : libellé et JSON indenté du payload', () => {
+  // Pas de payload : pas de libellé.
+  assert.equal(logic.formatPayloadLabel(null), null);
+  assert.equal(logic.formatPayloadLabel([]), null);
+  assert.equal(logic.formatPayloadLabel({}), null);
+  // Un appel : libellé simple.
+  const one = [{ model: 'local', messages: [{ role: 'system', content: '…' }], max_tokens: 2000 }];
+  assert.equal(logic.formatPayloadLabel(one), 'payload');
+  assert.equal(logic.formatPayloadText(one), JSON.stringify(one, null, 2));
+  // Plusieurs appels : nombre indiqué.
+  assert.equal(logic.formatPayloadLabel(one.concat(one)), 'payload (2 appels)');
+  // Indentation stable (JSON.stringify 2 espaces) et chaîne toujours définie.
+  assert.ok(logic.formatPayloadText(one).includes('"max_tokens"'));
+  assert.ok(logic.formatPayloadText(one).split('\n').length > 1);
+});
+
+test('sourcesLabel : libellé du dépliant des sources', () => {
+  // Aucune source : pas de bloc affiché.
+  assert.equal(logic.sourcesLabel(0), null);
+  assert.equal(logic.sourcesLabel(-2), null);
+  assert.equal(logic.sourcesLabel('trois'), null);
+  assert.equal(logic.sourcesLabel(undefined), null);
+  // Une ou plusieurs sources : libellé avec le compteur.
+  assert.equal(logic.sourcesLabel(1), 'Sources (1)');
+  assert.equal(logic.sourcesLabel(5), 'Sources (5)');
+});

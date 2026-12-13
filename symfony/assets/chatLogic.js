@@ -169,8 +169,42 @@
       error: typeof msg.error === 'string' ? msg.error : '',
       statusLabel: labels[msg.status] || '',
       sources: Array.isArray(msg.sources) ? msg.sources : [],
+      // Corps JSON envoyés au middleware LLM pendant la génération (null si absent).
+      payload: Array.isArray(msg.payload) ? msg.payload : null,
       createdAt: msg.createdAt || '',
     };
+  }
+
+  /** Texte brut à copier depuis une bulle : le markdown est conservé tel quel. */
+  function buildCopyText(message) {
+    const text = message && typeof message.text === 'string' ? message.text : '';
+    return text.trim();
+  }
+
+  /**
+   * Libellé du lien « payload » sous une réponse assistant : null si le
+   * message ne porte pas de payload, sinon « payload » (1 appel) ou
+   * « payload (n appels) ».
+   */
+  function formatPayloadLabel(payload) {
+    if (!Array.isArray(payload) || payload.length === 0) return null;
+    return payload.length > 1 ? `payload (${payload.length} appels)` : 'payload';
+  }
+
+  /**
+   * Libellé du bouton dépliant des sources sous une réponse assistant :
+   * « Sources (n) », ou null quand il n'y a rien à replier.
+   */
+  function sourcesLabel(count) {
+    const n = Number(count);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return `Sources (${n})`;
+  }
+
+  /** JSON indenté du payload (rendu en textContent, jamais en HTML), null si vide. */
+  function formatPayloadText(payload) {
+    if (!Array.isArray(payload) || payload.length === 0) return null;
+    return JSON.stringify(payload, null, 2);
   }
 
   /**
@@ -582,6 +616,10 @@
     isNearBottom,
     followTarget,
     formatMessage,
+    buildCopyText,
+    formatPayloadLabel,
+    formatPayloadText,
+    sourcesLabel,
     initialModeSelection,
     parseModeSelection,
     formatRelativeDate,

@@ -12,6 +12,7 @@ use App\Message\GenerateChatReply;
 use App\Repository\ChatConversationRepository;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
+use App\Service\Chat\ChatDefaultModeService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Messenger\Envelope;
@@ -27,6 +28,8 @@ final class ChatControllerTest extends WebTestCase
         $client->request('POST', '/api/chat/conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{}');
         self::assertResponseStatusCodeSame(401);
         $client->request('GET', '/api/chat/quota');
+        self::assertResponseStatusCodeSame(401);
+        $client->request('GET', '/api/chat/preferences');
         self::assertResponseStatusCodeSame(401);
         $client->request('PATCH', '/api/chat/conversations/1/archive', server: ['CONTENT_TYPE' => 'application/json'], content: '{"archived":true}');
         self::assertResponseStatusCodeSame(401);
@@ -59,6 +62,46 @@ final class ChatControllerTest extends WebTestCase
             $client->request('POST', '/api/chat/conversations', server: ['CONTENT_TYPE' => 'application/json'], content: '{}');
             self::assertResponseStatusCodeSame(201);
             self::assertSame('Nouvelle conversation', json_decode($client->getResponse()->getContent(), true)['title']);
+        } finally {
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPreferencesReturnsConfiguredDefault(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-pref-');
+        $keyValues = static::getContainer()->get(KeyValueRepository::class);
+        try {
+            $keyValues->setValue(KeyValueKey::ChatDefaultModes, [$user->getId() => 'local:deep']);
+
+            $client->loginUser($user);
+            $client->request('GET', '/api/chat/preferences');
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('local:deep', $body['defaultMode']);
+            self::assertTrue($body['configured']);
+            self::assertSame(ChatDefaultModeService::SELECTIONS, $body['modes']);
+            self::assertSame(ChatDefaultModeService::LABELS, $body['labels']);
+        } finally {
+            $keyValues->removeByKey(KeyValueKey::ChatDefaultModes);
+            $this->removeUser($user);
+        }
+    }
+
+    public function testPreferencesFallsBackToCodeDefault(): void
+    {
+        $client = static::createClient();
+        $user = $this->createUser('chat-pref-fallback-');
+        try {
+            $client->loginUser($user);
+            $client->request('GET', '/api/chat/preferences');
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true);
+            self::assertSame('local:standard', $body['defaultMode']);
+            self::assertFalse($body['configured']);
+            self::assertSame(ChatDefaultModeService::SELECTIONS, $body['modes']);
+            self::assertSame(ChatDefaultModeService::LABELS, $body['labels']);
         } finally {
             $this->removeUser($user);
         }

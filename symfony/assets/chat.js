@@ -102,6 +102,11 @@ if (chatPage) {
   // séquence pour ne rendre que la réponse la plus récente.
   let similarTimer = null;
   let similarSeq = 0;
+  // Blocs de sources dépliés par l'utilisateur, par clé de message (`id-<id>`
+  // ou l'objet message temporaire du flux). Le fil est reconstruit à chaque
+  // rendu : sans cette mémoire, un dépliage pendant le live flux serait refermé
+  // au token suivant.
+  const expandedSources = new Set();
   // Carte de jeu de l'attente : le nœud est construit une fois, puis réinséré
   // dans le fil après chaque rendu. La fin de génération ne la referme pas,
   // seule la croix (ou le bouton d'en-tête) la ferme.
@@ -526,10 +531,29 @@ if (chatPage) {
     }
   }
 
-  function appendSourceLinks(wrap, sources) {
+  /**
+   * Bouton dépliant des sources d'une réponse assistant : replié par défaut,
+   * la liste n'est construite qu'une fois (liens ouverts dans un nouvel onglet,
+   * attributs de sécurité inchangés).
+   */
+  function appendSourceLinks(wrap, sources, key) {
     if (!sources || sources.length === 0) return;
+    const container = document.createElement('div');
+    container.className = 'chat-sources-block';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'chat-sources-toggle';
+    toggle.textContent = logic.sourcesLabel(sources.length);
+    const expanded = expandedSources.has(key);
+    toggle.setAttribute('aria-expanded', String(expanded));
+    const chevron = document.createElement('span');
+    chevron.className = 'chat-sources-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.textContent = expanded ? '▾' : '▸';
+    toggle.append(chevron);
     const list = document.createElement('div');
     list.className = 'chat-sources';
+    list.hidden = !expanded;
     for (const source of sources) {
       const link = document.createElement('a');
       link.href = source.url;
@@ -539,7 +563,17 @@ if (chatPage) {
       link.textContent = `[${source.id}] ${source.title}`;
       list.append(link);
     }
-    wrap.append(list);
+    toggle.addEventListener('click', () => {
+      const open = !list.hidden;
+      list.hidden = open;
+      toggle.setAttribute('aria-expanded', String(!list.hidden));
+      chevron.textContent = list.hidden ? '▸' : '▾';
+      // L'état survit aux re-rendus (flux live) : mémorisé par clé de message.
+      if (list.hidden) expandedSources.delete(key);
+      else expandedSources.add(key);
+    });
+    container.append(toggle, list);
+    wrap.append(container);
   }
 
   /**
@@ -595,6 +629,107 @@ if (chatPage) {
     return list;
   }
 
+  /**
+   * Rattache le payload d'une trame done/stopped au message assistant de la
+   * conversation affichée (dernier message assistant) : le libellé « payload »
+   * apparaît dès la fin du flux, avant même le rechargement éventuel.
+   */
+  function attachFramePayload(frame) {
+    const payload = Array.isArray(frame.payload) ? frame.payload : null;
+    if (payload === null || !activeConversation || !Array.isArray(activeConversation.messages)) return;
+    for (let i = activeConversation.messages.length - 1; i >= 0; i -= 1) {
+      const message = activeConversation.messages[i];
+      if (message.role === 'assistant') {
+        message.payload = payload;
+        break;
+      }
+    }
+  }
+
+  /**
+   * Bouton de copie du texte brut d'un message (utilisateur ou assistant,
+   * y compris pendant le flux). Clipboard API avec repli execCommand ;
+   * retour visuel bref et zone aria-live pour les lecteurs d'écran.
+   */
+  function buildCopyButton(message) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chat-copy';
+    button.textContent = 'Copier';
+    button.setAttribute('aria-label', message.role === 'user' ? "Copier le message de l'utilisateur" : 'Copier la réponse de l’assistant');
+    const live = document.createElement('span');
+    live.className = 'visually-hidden';
+    live.setAttribute('aria-live', 'polite');
+    button.append(live);
+    let resetTimer = null;
+    button.addEventListener('click', async () => {
+      const text = logic.buildCopyText(message);
+      let ok = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {
+          ok = false;
+        }
+      }
+      if (!ok) {
+        // Repli : un textarea éphémère sélectionné + execCommand('copy').
+        const fallback = document.createElement('textarea');
+        fallback.value = text;
+        fallback.setAttribute('readonly', '');
+        fallback.style.position = 'fixed';
+        fallback.style.opacity = '0';
+        document.body.append(fallback);
+        fallback.select();
+        try {
+          ok = document.execCommand('copy');
+        } catch {
+          ok = false;
+        }
+        fallback.remove();
+      }
+      button.textContent = ok ? 'Copie' : 'Échec';
+      live.textContent = ok ? 'Texte copié dans le presse-papiers' : 'Copie impossible';
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        button.textContent = 'Copier';
+        live.textContent = '';
+      }, 1500);
+    });
+    return button;
+  }
+
+  /**
+   * Lien « payload » dépliable sous une réponse assistant : affiche les corps
+   * JSON envoyés au middleware, en textContent uniquement (aucune injection).
+   */
+  function buildPayloadBlock(message) {
+    const label = logic.formatPayloadLabel(message.payload);
+    if (label === null) return null;
+    const container = document.createElement('div');
+    container.className = 'chat-payload';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'chat-payload-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.textContent = label;
+    const details = document.createElement('pre');
+    details.className = 'chat-payload-body';
+    details.hidden = true;
+    const code = document.createElement('code');
+    // Rendu sûr : textContent, jamais innerHTML.
+    code.textContent = logic.formatPayloadText(message.payload);
+    details.append(code);
+    toggle.addEventListener('click', () => {
+      const open = details.hidden;
+      details.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+    container.append(toggle, details);
+    return container;
+  }
+
   function renderMessages() {
     // Le suivi n'est rétabli qu'en fin de rendu et seulement si l'utilisateur
     // suivait déjà : un rendu ne doit pas lui reprendre la main pendant qu'il
@@ -629,7 +764,22 @@ if (chatPage) {
         && liveStream !== null
         && liveStream.conversationId === activeId
         && liveStream.messageId === message.id;
-      if (isLive) message.text = liveStream.text;
+      if (isLive) {
+        message.text = liveStream.text;
+        // Sources reçues pendant le flux (trames « links », rattachées aux
+        // étapes) : dédoublonnées par URL pour le bloc repliable, l'étape
+        // affichant déjà ses propres liens.
+        const live = [];
+        const seenUrls = new Set();
+        for (const step of liveStream.steps) {
+          for (const link of Array.isArray(step.links) ? step.links : []) {
+            if (seenUrls.has(link.url)) continue;
+            seenUrls.add(link.url);
+            live.push(link);
+          }
+        }
+        if (live.length > 0) message.sources = live;
+      }
       const row = document.createElement('div');
       row.className = `chat-message chat-message-${message.role}${enterClassFor(raw)}`;
       const avatar = document.createElement('span');
@@ -706,7 +856,11 @@ if (chatPage) {
           wrap.append(retry);
         }
       }
-      appendSourceLinks(wrap, message.role === 'assistant' ? message.sources : []);
+      appendSourceLinks(
+        wrap,
+        message.role === 'assistant' ? message.sources : [],
+        raw.id !== null && raw.id !== undefined ? `id-${raw.id}` : raw,
+      );
       const meta = document.createElement('div');
       meta.className = 'chat-meta';
       if (message.role === 'assistant') {
@@ -714,10 +868,15 @@ if (chatPage) {
         badge.className = 'chat-mode-badge';
         badge.textContent = message.modeLabel;
         meta.append(badge);
+        const payloadBlock = buildPayloadBlock(message);
+        if (payloadBlock !== null) meta.append(payloadBlock);
       }
       const time = document.createElement('span');
       time.textContent = logic.formatTime(message.createdAt);
       meta.append(time);
+      // Copie du texte brut disponible sur les deux rôles, y compris pendant
+      // le flux (le texte affiché vient de liveStream).
+      meta.append(buildCopyButton(message));
       wrap.append(meta);
       row.append(avatar, wrap);
       messagesEl.append(row);
@@ -1149,6 +1308,12 @@ if (chatPage) {
           target.id = frame.data.messageId;
           // Le message temporaire reçoit son id : pas de seconde animation.
           animatedMessageKeys.add(`id-${frame.data.messageId}`);
+          // Migration de l'état des sources dépliées : la clé de rendu passe de
+          // l'objet temporaire à « id-<id> » au moment où l'id arrive.
+          if (expandedSources.has(target)) {
+            expandedSources.delete(target);
+            expandedSources.add(`id-${frame.data.messageId}`);
+          }
         }
       } else if (frame.event === 'stage') {
         // Nouvelle étape : la précédente reste affichée et passe « terminé ».
@@ -1183,6 +1348,9 @@ if (chatPage) {
         liveStream.etaSeconds = null;
         renderActive();
       } else if (frame.event === 'stopped') {
+        // Payload joint à la trame : rattaché au message assistant affiché pour
+        // que le libellé apparaisse immédiatement, sans rechargement.
+        attachFramePayload(frame);
         // Génération annulée (bouton Stop) : le worker conserve le texte
         // partiel, le rechargement affiche l'état réel du message.
         liveStream = null;
@@ -1191,6 +1359,7 @@ if (chatPage) {
         if (activeId === guardedConversationId) await selectConversation(activeId);
         setStatus('Génération arrêtée.');
       } else if (frame.event === 'done') {
+        attachFramePayload(frame);
         liveStream = null;
         streamingConversationId = null;
         clearGeneration();

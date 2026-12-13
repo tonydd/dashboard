@@ -288,6 +288,7 @@ caméra (`POST /api/camera/token`) est documenté dans
 | `GET /api/chat/priority-engines` | session | Chat IA |
 | `PUT /api/chat/priority-engines` | session | Chat IA |
 | `GET /api/chat/quota` | session | Chat IA |
+| `GET /api/chat/preferences` | session | Chat IA |
 | `POST /api/chat/conversations` | session | Chat IA |
 | `GET /api/chat/conversations` | session | Chat IA |
 | `GET /api/chat/conversations/{id}` | session | Chat IA |
@@ -3691,8 +3692,8 @@ data: {"text":"L'entretien","progress":36,"tokens_estimated":5,"eta_seconds":44}
 | `links` | `{"links":[{"id":1,"title":"…","url":"…"}]}` | recherche web des niveaux `standard`/`deep`/`research` ; jamais en `assistant` ni en `pro` |
 | `token` | `{"text":"…","progress":41,"tokens_estimated":17,"eta_seconds":38}` | par fragment de texte généré (`eta_seconds` peut être `null`) |
 | `waiting` | `{"messageId":42,"message":"Modèle indisponible, requête en attente, traitement automatique","retry_seconds":30}` | modèle local occupé ou injoignable ; jamais en mode `pro` |
-| `done` | `{"messageId":42,"status":"done","content":"…","sources":[{"id":1,"title":"…","url":"…"}]}` | terminal |
-| `stopped` | `{"messageId":42,"status":"stopped","message":"Génération arrêtée.","content":"texte partiel"}` | terminal |
+| `done` | `{"messageId":42,"status":"done","content":"…","sources":[{"id":1,"title":"…","url":"…"}],"payload":[{"model":"local","messages":[…]}]}` — `payload` vaut `null` en mode `pro` ou sans appel local | terminal |
+| `stopped` | `{"messageId":42,"status":"stopped","message":"Génération arrêtée.","content":"texte partiel","payload":[…]\|null}` | terminal |
 | `error` | `{"messageId":42,"message":"…"}` | terminal |
 
 Étapes (`stage`) réellement émises, avec leur `progress` figé :
@@ -3725,7 +3726,7 @@ Le worker ajoute (ou remplace) systématiquement `eta_seconds` sur chaque trame 
 
 **Reprise du flux (rejouer le texte partiel)** : le bus est une **liste** (pas du pub/sub), lue à partir du curseur 0 à chaque connexion. Toute nouvelle connexion à `GET .../{messageId}/stream` rejoue donc *tous* les événements encore présents du message — `created`, `stage`, `links`, puis chaque `token` — avant de suivre la suite en direct. Le texte déjà généré se reconstruit en concaténant `data.text` de chaque trame `token` reçue. Aucune trame « snapshot » ni champ de texte cumulé n'existe.
 
-**Repli base** : si la liste Valkey a expiré (> 10 min) ou a été perdue, le relais lit `chat_message` toutes les 2 s et **synthétise** une trame terminale : `done` (`{"messageId","status":"done","content","sources"}`), `error` (`{"messageId","message"}` avec la colonne `error`, ou `Erreur lors de la génération.` si vide), ou `stopped` (`{"messageId","status":"stopped","message":"Génération arrêtée.","content"}` seulement si `finished_at` est renseigné). Conséquence : après une reprise, un client peut recevoir les `token` du début, puis un `done` complet — sans garantie que `content` soit égal à la concaténation reçue.
+**Repli base** : si la liste Valkey a expiré (> 10 min) ou a été perdue, le relais lit `chat_message` toutes les 2 s et **synthétise** une trame terminale : `done` (`{"messageId","status":"done","content","sources","payload"}`), `error` (`{"messageId","message"}` avec la colonne `error`, ou `Erreur lors de la génération.` si vide), or `stopped` (`{"messageId","status":"stopped","message":"Génération arrêtée.","content","payload"}` seulement si `finished_at` est renseigné). Conséquence : après une reprise, un client peut recevoir les `token` du début, puis un `done` complet — sans garantie que `content` soit égal à la concaténation reçue.
 
 ### `GET /api/chat/priority-engines` — moteurs de recherche prioritaires
 
@@ -3828,6 +3829,44 @@ Renvoie le cumul d'usage enregistré pour les générations en mode `pro` (API M
 | `403` | session valide sans `ROLE_VIEWER` | page d'erreur Symfony (HTML) |
 
 **Notes Android** : ce n'est **pas** un quota bloquant : aucune limite n'est appliquée côté serveur en fonction de ces valeurs, c'est un simple compteur d'affichage. `requests`, `inputTokens` et `outputTokens` peuvent dépasser `Int` : désérialiser en `Long`.
+
+### `GET /api/chat/preferences` — mode Minichat par défaut de l'utilisateur
+
+Renvoie le mode Minichat par défaut configuré pour l'utilisateur connecté, tel qu'affiché par la page web via Twig. Destiné aux clients natifs (minichat-cli, Android) qui n'ont pas accès au rendu HTML.
+
+**Auth** : session seule.
+
+**Paramètres** : aucun.
+
+**Réponse** (`200`) :
+
+```json
+{
+  "defaultMode": "local:deep",
+  "configured": true,
+  "modes": ["local:standard", "local:deep", "local:research", "local:assistant", "pro"],
+  "labels": {
+    "local:standard": "Recherche",
+    "local:deep": "Réflexion",
+    "local:research": "Investigation",
+    "local:assistant": "Assistant",
+    "pro": "Pro (Mistral, payant)"
+  }
+}
+```
+
+| Champ | Type | Description |
+|---|---|---|
+| `defaultMode` | string | Sélection applicable à l'ouverture du Minichat : défaut configuré par l'admin, sinon `local:standard`. Toujours exploitable. |
+| `configured` | bool | `true` si un défaut a été configuré pour cet utilisateur, `false` sinon (le client natif peut alors garder son dernier mode mémorisé). |
+| `modes` | string[] | Sélections acceptées (`ChatDefaultModeService::SELECTIONS`). |
+| `labels` | object | Libellés affichés, indexés par sélection (`ChatDefaultModeService::LABELS`). |
+
+**Erreurs** :
+
+| Code | Condition | Corps |
+|---|---|---|
+| `401` | session absente | `{"error":"Authentification requise."}` |
 
 ### `POST /api/chat/conversations` — créer une conversation
 
@@ -3957,6 +3996,7 @@ Renvoie une conversation complète avec tous ses messages, du plus ancien au plu
       "mode": "local",
       "level": "standard",
       "sources": null,
+      "payload": null,
       "status": "done",
       "error": null,
       "createdAt": "2026-12-08T15:01:58+01:00"
@@ -3972,6 +4012,19 @@ Renvoie une conversation complète avec tous ses messages, du plus ancien au plu
           "id": 1,
           "title": "Pompe à chaleur — entretien",
           "url": "https://www.service-public.fr/particuliers/vosdroits/F31656"
+        }
+      ],
+      "payload": [
+        {
+          "model": "local",
+          "messages": [
+            {"role": "system", "content": "…profil et consignes…"},
+            {"role": "user", "content": "Tous les combien faut-il entretenir une pompe à chaleur ?"}
+          ],
+          "max_tokens": 700,
+          "temperature": 0.3,
+          "stream": true,
+          "cache_prompt": true
         }
       ],
       "status": "done",
@@ -3992,11 +4045,12 @@ Renvoie une conversation complète avec tous ses messages, du plus ancien au plu
 | `messages[].mode` | string | `local` ou `pro`. |
 | `messages[].level` | string | `standard`, `deep`, `research` ou `assistant`. |
 | `messages[].sources` | array\|null | Sources web : `[{"id":int,"title":string,"url":string}]`. `null` pour un message `user`, pour un niveau `assistant`, ou tant qu'aucune source n'a été enregistrée. |
+| `messages[].payload` | array\|null | Corps **exactement** envoyés au middleware LLM pendant la génération, dans l'ordre des appels : `[{"model":"local","messages":[{"role":"system","content":"…"},{"role":"user","content":"…"}],"max_tokens":int,"temperature":float,"stream":bool,"stream_options":{"include_usage":true},"cache_prompt":true,"level":"…"}]`. `null` pour un message `user`, en mode `pro`, pour une génération sans appel local, ou pour un message antérieur au champ. Une génération multi-tours (recherche, investigation, assistant) en contient plusieurs. |
 | `messages[].status` | string | `pending`, `running`, `waiting`, `done`, `error`, `stopped`. |
 | `messages[].error` | string\|null | Message d'erreur, ou le texte d'attente `Modèle indisponible, requête en attente, traitement automatique` quand le statut est `waiting`. `null` sinon. |
 | `messages[].createdAt` | string | Création du message (`DATE_ATOM`). |
 
-Champs présents en base mais **jamais sérialisés** : `summary`, `keywords` (réservés à la mémoire interne), `startedAt`, `finishedAt`, ainsi que le tableau de bord des étapes et la progression.
+Champs présents en base mais **jamais sérialisés** : `summary`, `keywords` (réservés à la mémoire interne), `startedAt`, `finishedAt`, ainsi que le tableau de bord des étapes et la progression. `middleware_payload` (colonne JSON, ajoutée par `Version20261213150000`) est sérialisé sous le nom `payload`.
 
 **Erreurs** :
 

@@ -24,9 +24,13 @@ use Doctrine\ORM\EntityManagerInterface;
  *   - ('links', ['links' => array<int, array{id: int, title: string, url: string}>])
  *   - ('token', ['text' => string, 'progress' => int, 'tokens_estimated' => int, 'eta_seconds' => int|null])
  *   - ('waiting', ['messageId' => int, 'message' => string])
- *   - ('done', ['messageId' => int, 'status' => 'done', 'content' => string, 'sources' => array])
+ *   - ('done', ['messageId' => int, 'status' => 'done', 'content' => string, 'sources' => array, 'payload' => ?array])
  *   - ('error', ['messageId' => int, 'message' => string])
- *   - ('stopped', ['messageId' => int, 'status' => 'stopped', 'message' => string, 'content' => string])
+ *   - ('stopped', ['messageId' => int, 'status' => 'stopped', 'message' => string, 'content' => string, 'payload' => ?array])
+ *
+ * `payload` (done/stopped, null en mode pro ou si aucun appel local) contient
+ * les corps exactement envoyés au middleware LLM, dans l'ordre des appels :
+ * les clients affichent ce que le modèle a reçu.
  *
  * Chaque étape porte un ETA du temps restant de la génération entière
  * (ChatProgressStats : durées réelles des étapes du profil + génération
@@ -75,6 +79,7 @@ final readonly class ChatStreamService
         private ChatProUsageService $proUsage,
         private ChatReplyTokensStats $replyTokens,
         private ChatProgressStats $progressStats,
+        private ChatMiddlewarePayloadLog $payloadLog,
     ) {
     }
 
@@ -89,6 +94,9 @@ final readonly class ChatStreamService
         $assistantMessage->setStatus(ChatMessageStatus::Running);
         $assistantMessage->setStartedAt(new \DateTimeImmutable());
         $this->em->flush();
+        // Le worker est un processus longue durée : sans remise à zéro, les
+        // payloads du message précédent seraient attribués à celui-ci.
+        $this->payloadLog->reset();
 
         // Wrapper du canal d'événements : accumule le texte partiel (pour
         // l'annulation), détecte le statut Stopped posé par l'endpoint de stop
@@ -175,12 +183,15 @@ final readonly class ChatStreamService
             $assistantMessage->setContent($content);
             $assistantMessage->setStatus(ChatMessageStatus::Done);
             $assistantMessage->setError(null);
+            $payloads = $this->collectMiddlewarePayloads();
+            $assistantMessage->setMiddlewarePayload($payloads);
             $this->em->flush();
             $emit('done', [
                 'messageId' => $assistantMessage->getId(),
                 'status' => ChatMessageStatus::Done->value,
                 'content' => $content,
                 'sources' => $assistantMessage->getSources() ?? [],
+                'payload' => $payloads,
             ]);
 
             return ChatMessageStatus::Done;
@@ -192,12 +203,15 @@ final readonly class ChatStreamService
             $assistantMessage->setContent($partial);
             $assistantMessage->setStatus(ChatMessageStatus::Stopped);
             $assistantMessage->setError(null);
+            $payloads = $this->collectMiddlewarePayloads();
+            $assistantMessage->setMiddlewarePayload($payloads);
             $this->em->flush();
             $emit('stopped', [
                 'messageId' => $assistantMessage->getId(),
                 'status' => ChatMessageStatus::Stopped->value,
                 'message' => 'Génération arrêtée.',
                 'content' => $partial,
+                'payload' => $payloads,
             ]);
 
             return ChatMessageStatus::Stopped;
@@ -250,8 +264,24 @@ final readonly class ChatStreamService
     {
         $assistantMessage->setStatus(ChatMessageStatus::Error);
         $assistantMessage->setError($error);
+        // Un échec du middleware reste à diagnostiquer : on garde ce qui a été
+        // envoyé avant l'erreur.
+        $assistantMessage->setMiddlewarePayload($this->collectMiddlewarePayloads());
         $this->em->flush();
         $emit('error', ['messageId' => $assistantMessage->getId(), 'message' => $error]);
+    }
+
+    /**
+     * Payloads du middleware accumulés pendant cette génération, ou null s'il
+     * n'y en a aucun (mode pro, réponse servie sans appel local).
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    private function collectMiddlewarePayloads(): ?array
+    {
+        $payloads = $this->payloadLog->all();
+
+        return $payloads === [] ? null : $payloads;
     }
 
     /**

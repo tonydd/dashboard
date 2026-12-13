@@ -68,7 +68,7 @@ final class ChatStreamRelay
     private function emitTerminalState(int $messageId, callable $emit): bool
     {
         $row = $this->em->getConnection()->fetchAssociative(
-            'SELECT status, content, error, sources, finished_at FROM chat_message WHERE id = ?',
+            'SELECT status, content, error, sources, middleware_payload, finished_at FROM chat_message WHERE id = ?',
             [$messageId],
         );
         if ($row === false) {
@@ -80,6 +80,7 @@ final class ChatStreamRelay
                 'status' => 'done',
                 'content' => (string) $row['content'],
                 'sources' => json_decode((string) ($row['sources'] ?? '[]'), true) ?? [],
+                'payload' => json_decode((string) ($row['middleware_payload'] ?? 'null'), true),
             ]);
 
             return true;
@@ -101,6 +102,7 @@ final class ChatStreamRelay
                 'status' => 'stopped',
                 'message' => 'Génération arrêtée.',
                 'content' => (string) $row['content'],
+                'payload' => json_decode((string) ($row['middleware_payload'] ?? 'null'), true),
             ]);
 
             return true;

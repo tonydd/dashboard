@@ -52,6 +52,15 @@ class ChatMessage
     #[ORM\Column(type: Types::JSON, nullable: true)]
     private ?array $sources = null;
 
+    /**
+     * Payloads réellement envoyés au middleware LLM pendant la génération de
+     * ce message, dans l'ordre des appels : les clients (web et natifs)
+     * affichent ce que le modèle a reçu. Null hors génération locale (mode pro,
+     * message utilisateur) ou pour les messages antérieurs à ce champ.
+     */
+    #[ORM\Column(type: Types::JSON, nullable: true)]
+    private ?array $middlewarePayload = null;
+
     #[ORM\Column(type: 'datetime_immutable')]
     private \DateTimeImmutable $createdAt;
 
@@ -189,6 +198,20 @@ class ChatMessage
     public function setSources(?array $sources): static
     {
         $this->sources = $sources;
+
+        return $this;
+    }
+
+    /** @return list<array<string, mixed>>|null */
+    public function getMiddlewarePayload(): ?array
+    {
+        return $this->middlewarePayload;
+    }
+
+    /** @param list<array<string, mixed>>|null $middlewarePayload */
+    public function setMiddlewarePayload(?array $middlewarePayload): static
+    {
+        $this->middlewarePayload = $middlewarePayload;
 
         return $this;
     }
