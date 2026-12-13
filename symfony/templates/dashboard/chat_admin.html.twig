@@ -277,6 +277,24 @@
       </div>
     </div>
 
+    <div class="chat-admin-grid">
+      <div class="chat-admin-field chat-admin-field-wide">
+        <label>Méta-moteurs de recherche par mode</label>
+        <p class="chat-admin-help">Sources spécialisées interrogées en HTTP pur, sans appel LLM (donc sans jeton) : les domaines prioritaires de l’onglet « Sources » sont forcés par une requête restreinte au domaine, plus les sites publics français et Wikipédia. Chaque moteur <strong>prend des places du quota de sources du mode</strong> : trois moteurs qui répondent en mode Recherche laissent deux places à la recherche générale. Effet au prochain échange.</p>
+        {# Marqueur : sans case cochée, le navigateur n'envoie rien — le formulaire
+           doit pouvoir tout désactiver sans être confondu avec un envoi partiel. #}
+        <input type="hidden" name="meta_engines_present" value="1">
+        {% for engine in metaEngineList %}
+          <div class="chat-admin-shopping-levels">
+            <span class="chat-admin-help"><code>{{ engine.id }}</code> — {{ engine.label }}</span>
+            {% for level_key, level_label in {'standard': 'Recherche', 'deep': 'Réflexion', 'research': 'Investigation', 'assistant': 'Assistant'} %}
+              <label><input type="checkbox" name="meta_engines[{{ engine.id }}][{{ level_key }}]" value="1"{% if metaEngineLevels[engine.id][level_key] %} checked{% endif %}> {{ level_label }}</label>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
     <div class="chat-admin-actions">
       <button type="submit">Enregistrer</button>
       <span class="status-detail">Stockés côté dashboard (KeyValue) — aucun redémarrage LLM.</span>

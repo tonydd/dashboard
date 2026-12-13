@@ -260,6 +260,24 @@ services:
 
     App\Service\Chat\ChatEventBus: '@App\Service\Chat\ValkeyChatEventBus'
 
+    # Méta-moteurs de recherche du Minichat : liste ordonnée, les premiers
+    # remplissent le quota de sources du niveau. Ajouter un moteur = créer la
+    # classe (ChatMetaEngineInterface) et l'ajouter ici — ce projet n'utilise
+    # pas de tag de service.
+    App\Service\Chat\MetaEngine\ChatMetaEngineRegistry:
+        arguments:
+            $engines:
+                - '@App\Service\Chat\MetaEngine\PriorityDomainsMetaEngine'
+                - '@App\Service\Chat\MetaEngine\GovFrMetaEngine'
+                - '@App\Service\Chat\MetaEngine\WikipediaMetaEngine'
+
+    # Moteurs SearXNG connus pour honorer « site: » (liste séparée par des
+    # virgules). Vide = tous les moteurs activés du serveur : à renseigner si la
+    # liste des moteurs de l'instance SearXNG du home-server le justifie.
+    App\Service\Chat\MetaEngine\SiteScopedSearch:
+        arguments:
+            $siteEngines: ''
+
     App\Service\Chat\ValkeyChatEventBus:
         arguments:
             $redis: '@app.valkey'

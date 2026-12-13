@@ -1,0 +1,237 @@
+<?php
+
+namespace App\Tests\Service\Chat\MetaEngine;
+
+use App\Enum\ChatMessageLevel;
+use App\Enum\KeyValueKey;
+use App\Repository\KeyValueRepository;
+use App\Service\Chat\MetaEngine\ChatMetaEngineInterface;
+use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Moteur double : rend les sources configurées, ou lève l'exception fournie.
+ * Compte ses appels pour vérifier qu'un niveau/exclusion évite le moteur.
+ */
+final class MoteurFactice implements ChatMetaEngineInterface
+{
+    public int $nbAppels = 0;
+
+    /**
+     * @param array<int, array{title: string, url: string, content: string}> $sources
+     */
+    public function __construct(
+        private readonly string $identifiant,
+        private readonly array $sources = [],
+        private readonly ?\Throwable $exception = null,
+    ) {
+    }
+
+    public function id(): string
+    {
+        return $this->identifiant;
+    }
+
+    public function label(): string
+    {
+        return 'Moteur de test '.$this->identifiant;
+    }
+
+    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        ++$this->nbAppels;
+        if ($this->exception !== null) {
+            throw $this->exception;
+        }
+
+        return $this->sources;
+    }
+}
+
+final class ChatMetaEngineRegistryTest extends TestCase
+{
+    /** Sources de test : des URL uniques par moteur. */
+    private static function sources(string $prefixe, int $n): array
+    {
+        $sources = [];
+        for ($i = 1; $i <= $n; ++$i) {
+            $sources[] = [
+                'title' => $prefixe.' — source '.$i,
+                'url' => sprintf('https://%s.example/source-%d', $prefixe, $i),
+                'content' => 'Extrait '.$prefixe.' '.$i,
+            ];
+        }
+
+        return $sources;
+    }
+
+    private function keyValues(array $values = []): KeyValueRepository
+    {
+        $keyValues = $this->createMock(KeyValueRepository::class);
+        $keyValues->method('getValue')->willReturnCallback(
+            static fn (KeyValueKey $key): mixed => $values[$key->name] ?? null,
+        );
+
+        return $keyValues;
+    }
+
+    public function testLeBudgetDeSlotsEstRespecteDansLOrdreDesMoteurs(): void
+    {
+        $moteurA = new MoteurFactice('a', self::sources('a', 2));
+        $moteurB = new MoteurFactice('b', self::sources('b', 2));
+        $moteurC = new MoteurFactice('c', self::sources('c', 2));
+        $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB, $moteurC], $this->keyValues());
+
+        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 4);
+
+        // 3 moteurs × 2 sources = 6 : le budget de 4 slots tranche, en
+        // répartition équitable (un tour par moteur, dans l'ordre de la liste).
+        self::assertCount(4, $sources);
+        self::assertSame(
+            [
+                'https://a.example/source-1',
+                'https://b.example/source-1',
+                'https://c.example/source-1',
+                'https://a.example/source-2',
+            ],
+            array_column($sources, 'url'),
+        );
+        // Chaque moteur est interrogé une fois : les trois premiers slots sont
+        // occupés par les trois moteurs, le quatrième revient au premier.
+        self::assertSame(1, $moteurC->nbAppels);
+    }
+
+    public function testDeduplicationParUrlEntreMoteurs(): void
+    {
+        $commun = ['title' => 'Doublon', 'url' => 'https://commun.example/page', 'content' => 'extrait'];
+        $moteurA = new MoteurFactice('a', [$commun, self::sources('a', 1)[0]]);
+        $moteurB = new MoteurFactice('b', [$commun, ['title' => 'Unique B', 'url' => 'https://b.example/page', 'content' => 'extrait']]);
+        $registry = new ChatMetaEngineRegistry([$moteurA, $moteurB], $this->keyValues());
+
+        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 10);
+
+        self::assertCount(3, $sources, 'L’URL dupliquée entre les deux moteurs n’apparaît qu’une fois.');
+        self::assertSame(
+            ['https://commun.example/page', 'https://a.example/source-1', 'https://b.example/page'],
+            array_column($sources, 'url'),
+        );
+    }
+
+    public function testUnMoteurEnEchecEstIgnoreEtLesSuivantsPassent(): void
+    {
+        $moteurKo = new MoteurFactice('ko', [], new \RuntimeException('moteur indisponible'));
+        $moteurOk = new MoteurFactice('ok', self::sources('ok', 2));
+        $registry = new ChatMetaEngineRegistry([$moteurKo, $moteurOk], $this->keyValues());
+
+        $sources = $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 5);
+
+        self::assertSame(1, $moteurKo->nbAppels, 'Le moteur en échec a bien été interroge.');
+        self::assertSame(1, $moteurOk->nbAppels, 'Le moteur suivant est quand même interrogé.');
+        self::assertCount(2, $sources);
+        self::assertSame(['https://ok.example/source-1', 'https://ok.example/source-2'], array_column($sources, 'url'));
+    }
+
+    public function testNiveauAssistantEtRequetesVidesNAppellentAucunMoteur(): void
+    {
+        $moteur = new MoteurFactice('actif', self::sources('x', 3));
+        $registry = new ChatMetaEngineRegistry([$moteur], $this->keyValues());
+
+        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Assistant, [], 4), 'Assistant : aucun appel de méta-moteur.');
+        self::assertSame([], $registry->harvest([], ChatMessageLevel::Standard, [], 4), 'Aucune requête planifiée : aucun appel.');
+        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 0), 'Budget de slots nul : aucun appel.');
+        self::assertSame(0, $moteur->nbAppels);
+    }
+
+    public function testSettingsParDefautActifSurLesNiveauxWebEtInactifSurAssistant(): void
+    {
+        $registry = new ChatMetaEngineRegistry(
+            [new MoteurFactice('wikipedia'), new MoteurFactice('service-public')],
+            $this->keyValues(),
+        );
+
+        $settings = $registry->settings();
+
+        foreach (['wikipedia', 'service-public'] as $id) {
+            self::assertTrue($settings[$id]['standard']);
+            self::assertTrue($settings[$id]['deep']);
+            self::assertTrue($settings[$id]['research']);
+            self::assertFalse($settings[$id]['assistant'], 'Assistant : boucle d’outils, pas de méta-moteur.');
+        }
+    }
+
+    public function testSaveSettingsDesactiveUnMoteurPourUnNiveauEtLeRoundTripSeVoit(): void
+    {
+        $store = [];
+        $keyValues = $this->createMock(KeyValueRepository::class);
+        $keyValues->method('getValue')->willReturnCallback(
+            static function (KeyValueKey $key) use (&$store): mixed {
+                return $store[$key->name] ?? null;
+            },
+        );
+        $keyValues->expects($this->once())->method('setValue')->with(
+            $this->equalTo(KeyValueKey::ChatMetaEngines),
+            $this->callback(static function (array $matrix): bool {
+                // La matrice écrite désactive « wikipedia » sur standard uniquement,
+                // et couvre explicitement les quatre niveaux de chaque moteur.
+                return $matrix['wikipedia'] === ['standard' => false, 'deep' => true, 'research' => true, 'assistant' => false]
+                    && $matrix['service-public'] === ['standard' => true, 'deep' => true, 'research' => true, 'assistant' => false];
+            }),
+        );
+
+        $registry = new ChatMetaEngineRegistry(
+            [new MoteurFactice('wikipedia'), new MoteurFactice('service-public')],
+            $keyValues,
+        );
+
+        $registry->saveSettings([
+            'wikipedia' => ['standard' => false, 'deep' => true, 'research' => true],
+            'service-public' => ['standard' => true, 'deep' => true, 'research' => true],
+        ]);
+
+        // Le round-trip se voit dans settings() : simule la persistance KeyValue
+        // (ce que setValue vient d'écrire est relu par getValue).
+        $store[KeyValueKey::ChatMetaEngines->name] = ['wikipedia' => ['standard' => false]];
+        $settings = $registry->settings();
+        self::assertFalse($settings['wikipedia']['standard']);
+        self::assertTrue($settings['wikipedia']['deep'], 'Niveau non désactivé : reste actif.');
+        self::assertTrue($settings['service-public']['standard'], 'L’autre moteur n’est pas touché.');
+    }
+
+    public function testSaveSettingsPuisHarvestExclutLeMoteurDesactive(): void
+    {
+        $store = [];
+        $keyValues = $this->createMock(KeyValueRepository::class);
+        $keyValues->method('getValue')->willReturnCallback(
+            static function (KeyValueKey $key) use (&$store): mixed {
+                return $store[$key->name] ?? null;
+            },
+        );
+        $keyValues->method('setValue')->willReturnCallback(
+            static function (KeyValueKey $key, mixed $value) use (&$store): void {
+                $store[$key->name] = $value;
+            },
+        );
+
+        $moteur = new MoteurFactice('wikipedia', self::sources('wikipedia', 2));
+        $registry = new ChatMetaEngineRegistry([$moteur], $keyValues);
+
+        $registry->saveSettings(['wikipedia' => ['standard' => false, 'deep' => true, 'research' => true]]);
+
+        self::assertSame([], $registry->harvest(['question ?'], ChatMessageLevel::Standard, [], 4), 'Moteur désactivé sur standard : 0 source.');
+        self::assertSame(0, $moteur->nbAppels, 'Le moteur désactivé n’est même pas interrogé.');
+        self::assertCount(2, $registry->harvest(['question ?'], ChatMessageLevel::Deep, [], 4), 'Moteur toujours actif sur deep.');
+    }
+
+    public function testEnginesRenvoieIdentifiantsEtLibellesDansLOrdre(): void
+    {
+        $registry = new ChatMetaEngineRegistry(
+            [new MoteurFactice('wikipedia'), new MoteurFactice('service-public')],
+            $this->keyValues(),
+        );
+
+        self::assertSame([
+            ['id' => 'wikipedia', 'label' => 'Moteur de test wikipedia'],
+            ['id' => 'service-public', 'label' => 'Moteur de test service-public'],
+        ], $registry->engines());
+    }
+}

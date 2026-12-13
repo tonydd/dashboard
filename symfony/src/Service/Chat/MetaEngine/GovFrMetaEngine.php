@@ -1,0 +1,46 @@
+<?php
+
+namespace App\Service\Chat\MetaEngine;
+
+use App\Enum\ChatMessageLevel;
+
+/**
+ * Sites publics français : ces sources ne remontent presque jamais d'une
+ * recherche générale, alors qu'elles sont les seules à faire autorité sur une
+ * question administrative, fiscale ou juridique. La liste est ordonnée : les
+ * premières servent d'abord, le budget d'appels du tour tranche la fin.
+ */
+final readonly class GovFrMetaEngine implements ChatMetaEngineInterface
+{
+    public const ID = 'govfr';
+
+    /** Domaines dans l'ordre d'utilité (le premier couvre le plus de demandes). */
+    private const DOMAINS = [
+        'service-public.fr',
+        'legifrance.gouv.fr',
+        'urssaf.fr',
+        'impots.gouv.fr',
+        'ameli.fr',
+        'data.gouv.fr',
+    ];
+    private const MAX_DOMAINS = 3;
+
+    public function __construct(private SiteScopedSearch $siteScopedSearch)
+    {
+    }
+
+    public function id(): string
+    {
+        return self::ID;
+    }
+
+    public function label(): string
+    {
+        return 'Sites publics français (service-public.fr, Légifrance…)';
+    }
+
+    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        return $this->siteScopedSearch->search(self::DOMAINS, (string) ($queries[0] ?? ''), self::MAX_DOMAINS);
+    }
+}

@@ -13,7 +13,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 
 ## Directory map
 - `symfony/` — code backend (src/Controller, src/Entity, …), `symfony/bin/console`, tests PHPUnit.
-- `docs/` — procédures et contrats (`API_BACKEND.md`, `CAMERA_WEBSERVICE.md`, `PRODUCTION_DEPLOYMENT.md`, `LOCAL_SETUP.md`, `DISTILLATION.md`, `TESTING.md`, `HA_LOCAL_COLLECTOR.md`, `SOLAR_LOCAL_COLLECTOR.md`, `CAMERA_APP_ROLLOUT.md`, `BACKLOG.md`, `ARCHITECTURE.md`).
+- `docs/` — procédures et contrats (`API_BACKEND.md`, `META_ENGINES.md`, `CAMERA_WEBSERVICE.md`, `PRODUCTION_DEPLOYMENT.md`, `LOCAL_SETUP.md`, `DISTILLATION.md`, `TESTING.md`, `HA_LOCAL_COLLECTOR.md`, `SOLAR_LOCAL_COLLECTOR.md`, `CAMERA_APP_ROLLOUT.md`, `BACKLOG.md`, `ARCHITECTURE.md`).
 - `ha-collector/` — collecteur Home Assistant (déployé sur home-server, `~/docker/ha-collector`).
 - `scripts/` — `deploy-prod.sh` (à lancer SUR le serveur public), `fetch-llm-model.sh`, utilitaires prod-env.
 - `e2e/` — tests Playwright. `.vibe/plans/` — plans de session. `.ignored/` — code parké (ex. vieille copie monolithique de solar-collector). `.github/skills/plan-for-qwen/` — skill interne qwen.
@@ -40,6 +40,7 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - Collecteurs (solaire/HA) → `docs/SOLAR_LOCAL_COLLECTOR.md`, `docs/HA_LOCAL_COLLECTOR.md` + `ha-collector/`.
 - Distillation LFM3 → `docs/DISTILLATION.md`. Tests → `docs/TESTING.md`. Setup local → `docs/LOCAL_SETUP.md`.
 - Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` + `symfony/tests/Service/Chat/PromptCacheStabilityTest.php`.
+- Méta-moteurs de recherche du chat (domaines prioritaires, sites publics, Wikipédia) → `docs/META_ENGINES.md` + `symfony/src/Service/Chat/MetaEngine/`.
 - Environnements/serveurs/vue d'ensemble → `~/Workspace/architecture/` (lire `registry/INDEX.md` d'abord).
 
 ## Règles critiques

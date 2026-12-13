@@ -307,6 +307,60 @@ final readonly class ChatMiddlewareClient
     }
 
     /**
+     * Recherche web en lot : toutes les requêtes partent avant la première
+     * lecture de réponse (HttpClient est asynchrone), ce qui permet aux
+     * méta-moteurs d'interroger plusieurs domaines dans le temps d'un seul.
+     *
+     * @param array<int, array{query: string, max?: int, engines?: string|null, language?: string|null, categories?: string|null}> $specs
+     *
+     * @return array<int, array<int, array<string, mixed>>> résultats par entrée du lot ; une entrée en échec est vide
+     */
+    public function searchBatch(array $specs, int $timeout = 60): array
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/search';
+        $responses = [];
+        foreach ($specs as $index => $spec) {
+            $queryParams = ['q' => (string) ($spec['query'] ?? ''), 'format' => 'json'];
+            foreach (['engines', 'language', 'categories'] as $name) {
+                $value = $spec[$name] ?? null;
+                if (is_string($value) && $value !== '') {
+                    $queryParams[$name] = $value;
+                }
+            }
+            try {
+                $responses[$index] = $this->httpClient->request('GET', $url, [
+                    'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                    'query' => $queryParams,
+                    'timeout' => $timeout,
+                ]);
+            } catch (TransportExceptionInterface $e) {
+                $this->logger->warning('Recherche web en lot indisponible.', ['exception' => $e]);
+            }
+        }
+
+        $results = [];
+        foreach ($responses as $index => $response) {
+            $results[$index] = [];
+            try {
+                if ($response->getStatusCode() >= 400) {
+                    continue;
+                }
+                $data = $response->toArray(false);
+            } catch (ExceptionInterface $e) {
+                $this->logger->warning('Réponse de recherche web en lot invalide.', ['exception' => $e]);
+
+                continue;
+            }
+            $rows = $data['results'] ?? [];
+            $results[$index] = is_array($rows)
+                ? array_slice($rows, 0, (int) ($specs[$index]['max'] ?? 10))
+                : [];
+        }
+
+        return $results;
+    }
+
+    /**
      * Recherche produits via le métamoteur shopping du middleware (GET /shopping,
      * proxy du service Node + Chromium headless du serveur home). Timeout large :
      * le rendu séquentiel de plusieurs sites peut prendre plusieurs dizaines de

@@ -13,6 +13,7 @@ use App\Service\Chat\ChatDefaultModeService;
 use App\Service\Chat\ChatOfficeCompletionsService;
 use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\MistralApiClient;
+use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -81,6 +82,7 @@ class ChatAdminController extends AbstractController
         private readonly DashboardUserRepository $users,
         private readonly ChatDefaultModeService $defaultModes,
         private readonly EntityManagerInterface $em,
+        private readonly ChatMetaEngineRegistry $metaEngines,
     ) {
     }
 
@@ -98,6 +100,8 @@ class ChatAdminController extends AbstractController
             'profileLabels' => self::PROFILE_LABELS,
             'replyLengths' => $this->researchService->replyLengthProfileSettings(),
             'shoppingLevels' => $this->researchService->shoppingLevels(),
+            'metaEngineList' => $this->metaEngines->engines(),
+            'metaEngineLevels' => $this->metaEngines->settings(),
             'middlewareUnreachable' => $middlewareUnreachable,
             'health' => $this->adminService->fetchHealth(),
             'injectedContext' => $this->adminService->fetchContext(),
@@ -245,8 +249,13 @@ class ChatAdminController extends AbstractController
             $request->request->getBoolean('shopping_research'),
             $request->request->getBoolean('shopping_assistant'),
         );
+        // Le marqueur distingue « tout décoché » (aucune case envoyée) d'un
+        // envoi qui ne concerne pas les méta-moteurs.
+        if ($request->request->getBoolean('meta_engines_present')) {
+            $this->metaEngines->saveSettings($request->request->all('meta_engines'));
+        }
 
-        return $this->redirectToIndex(message: 'Longueurs de réponse et recherche shopping enregistrées (effet au prochain échange).');
+        return $this->redirectToIndex(message: 'Longueurs de réponse, recherche shopping et méta-moteurs enregistrés (effet au prochain échange).');
     }
 
     /**

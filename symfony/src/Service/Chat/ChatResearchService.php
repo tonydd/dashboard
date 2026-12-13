@@ -10,6 +10,7 @@ use App\Enum\KeyValueKey;
 use App\Exception\ChatMiddlewareException;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
+use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
 
 /**
  * Pipeline local de Minichat (tous les modes « local », pilotés par le niveau
@@ -131,8 +132,8 @@ final readonly class ChatResearchService
     /** Le Minichat est exclusivement francophone : réponse et recherche toujours en français. */
     public const LANGUAGE_NAME = 'français';
 
-    /** Code de langue SearXNG pour biaiser les résultats de recherche. */
-    private const SEARXNG_LANGUAGE = 'fr-FR';
+    /** Code de langue SearXNG pour biaiser les résultats de recherche. Public : réutilisé par les méta-moteurs. */
+    public const SEARXNG_LANGUAGE = 'fr-FR';
 
     private const DEFAULT_PLAN_PROMPT = <<<'PROMPT'
 Tu prépares des recherches web pour répondre à une question. Réponds UNIQUEMENT avec un objet JSON
@@ -371,6 +372,9 @@ PROMPT;
         private ChatContextBuilder $contextBuilder,
         private ChatReplyTokensStats $replyTokens,
         private ChatProgressStats $progressStats,
+        // Optionnel : les tests unitaires construisent le service sans factory de
+        // méta-moteurs, et un déploiement sans moteur activé reste valide.
+        private ?ChatMetaEngineRegistry $metaEngines = null,
     ) {
     }
 
@@ -789,6 +793,14 @@ PROMPT;
             foreach ($queries as $query) {
                 $collect($this->middlewareClient->search($query, self::SEARCH_POOL_PER_QUERY, $enginesParam, self::SEARXNG_LANGUAGE));
             }
+        }
+        // Méta-moteurs (domaines prioritaires en « site: », sites publics,
+        // Wikipédia) : HTTP pur, aucun appel LLM. Ils prennent des slots du
+        // quota du niveau — trois moteurs qui répondent en mode Recherche
+        // laissent deux places à la recherche générale — d'où le slot toujours
+        // réservé au passage général ci-dessous.
+        if ($this->metaEngines !== null) {
+            $collect($this->metaEngines->harvest($queries, $level, $preferred, max(1, $maxSources - 1)));
         }
         // 2e passage : recherche générale pour compléter jusqu'à la borne du niveau.
         foreach ($queries as $query) {

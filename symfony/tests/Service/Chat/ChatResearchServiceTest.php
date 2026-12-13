@@ -18,6 +18,8 @@ use App\Service\Chat\ChatMiddlewareClient;
 use App\Service\Chat\ChatProgressStats;
 use App\Service\Chat\ChatReplyTokensStats;
 use App\Service\Chat\ChatResearchService;
+use App\Service\Chat\MetaEngine\ChatMetaEngineInterface;
+use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -1016,5 +1018,205 @@ final class ChatResearchServiceTest extends TestCase
         self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Deep));
         self::assertFalse($service->shoppingEnabled(ChatMessageLevel::Investigation));
         self::assertTrue($service->shoppingEnabled(ChatMessageLevel::Assistant));
+    }
+
+    /* ----- Méta-moteurs : ils occupent des slots du quota du niveau ----- */
+
+    /** Registry de test : un moteur par entrée, dans l'ordre de la liste. */
+    private function metaRegistry(array $engines): ChatMetaEngineRegistry
+    {
+        return new ChatMetaEngineRegistry($engines, $this->keyValues());
+    }
+
+    /**
+     * Faux moteur : rend les sources fournies ou lève l'exception fournie.
+     *
+     * @param array<int, array{title: string, url: string, content: string}> $sources
+     */
+    private function fauxMoteur(string $id, array $sources = [], ?\Throwable $exception = null): FauxMetaMoteur
+    {
+        return new FauxMetaMoteur($id, $sources, $exception);
+    }
+
+    /**
+     * Sources d'un faux moteur, URLs distinctes par moteur.
+     *
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function sourcesFictives(string $prefixe, int $nombre): array
+    {
+        $sources = [];
+        for ($i = 1; $i <= $nombre; ++$i) {
+            $sources[] = [
+                'title' => 'Méta '.$prefixe.' '.$i,
+                'url' => sprintf('https://%s%d.example/page', $prefixe, $i),
+                'content' => 'Extrait '.$prefixe.' '.$i,
+            ];
+        }
+
+        return $sources;
+    }
+
+    /** Niveau standard, question initiale avec une variante LLM : 2 requêtes web planifiées. */
+    private function scenarioStandard(): array
+    {
+        $conversation = (new ChatConversation())->setUser(new DashboardUser('meta-user'));
+        $assistantMessage = $this->message($conversation, ChatMessageRole::Assistant, '', ChatMessageStatus::Running);
+        $messagesRepo = $this->createMock(ChatMessageRepository::class);
+        $messagesRepo->method('findByConversationOrdered')->willReturn([
+            $this->message($conversation, ChatMessageRole::User, 'Quels sont les meilleurs isolants pour des combles ?', ChatMessageStatus::Done),
+            $assistantMessage,
+        ]);
+
+        return [$assistantMessage, $messagesRepo];
+    }
+
+    private function runMetaScenario(?ChatMetaEngineRegistry $registry, array &$requests, int $generalSearches = 0): array
+    {
+        [$assistantMessage, $messagesRepo] = $this->scenarioStandard();
+        $keyValues = $this->keyValues();
+        // Nombre d'appels de recherche générale attendus : deux requêtes sont
+        // planifiées, mais des sources méta peuvent en absorber une partie en
+        // occupant des slots du quota.
+        if ($generalSearches <= 0) {
+            $generalSearches = $registry === null ? 2 : 1;
+        }
+        $responses = [
+            // Planification : question originale (toujours en 1re) + une variante.
+            new MockResponse(json_encode(['choices' => [['message' => ['content' => '{"queries": ["variante isolants"]}']]]])),
+        ];
+        $searchResponses = [
+            // Recherche générale de la question originale (domaines ni wikipedia
+            // ni reddit : les sources méta ne sont donc pas déclassées par le tri).
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Blog — isolants', 'url' => 'https://blog.example/isolants', 'content' => '…', 'engine' => 'duckduckgo'],
+                ['title' => 'Actu — combles', 'url' => 'https://actu.example/combles', 'content' => '…', 'engine' => 'duckduckgo'],
+            ]])),
+            // Recherche de la variante LLM.
+            new MockResponse(json_encode(['results' => [
+                ['title' => 'Forum — variante', 'url' => 'https://forum.example/isolants', 'content' => '…', 'engine' => 'duckduckgo'],
+            ]])),
+        ];
+        for ($i = 0; $i < $generalSearches; ++$i) {
+            $responses[] = $searchResponses[$i];
+        }
+        $responses[] = new MockResponse(json_encode(['extracts' => []]));
+        $responses[] = new MockResponse(json_encode(['choices' => [['message' => ['content' => 'Synthèse [1].']]]]));
+
+        $service = new ChatResearchService(
+            new ChatMiddlewareClient($this->httpMock($requests, $responses), 'http://127.0.0.1:8090', 'token'),
+            $messagesRepo,
+            $keyValues,
+            $this->contextBuilder($messagesRepo),
+            new ChatReplyTokensStats($keyValues),
+            new ChatProgressStats($keyValues),
+            $registry,
+        );
+
+        return $service->run($assistantMessage);
+    }
+
+    public function testMetaEnginesTakeSlotsFromTheLevelQuota(): void
+    {
+        // Trois moteurs qui répondent (2 sources chacun) : budget standard
+        // max(1, 5-1) = 4 slots, répartis équitablement entre les moteurs.
+        $engines = [
+            $this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 2)),
+            $this->fauxMoteur('govfr', $this->sourcesFictives('govfr', 2)),
+            $this->fauxMoteur('reddit', $this->sourcesFictives('reddit', 2)),
+        ];
+        $expectedUrls = [
+            'https://wiki1.example/page',
+            'https://govfr1.example/page',
+            'https://reddit1.example/page',
+            'https://wiki2.example/page',
+        ];
+
+        // Sans méta-moteurs : 2 requêtes web planifiées => 2 appels GET /search.
+        $requestsBase = [];
+        $this->runMetaScenario(null, $requestsBase);
+        $searchesBase = array_values(array_filter($requestsBase, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(2, $searchesBase, 'Référence : chaque requête planifiée déclenche une recherche générale.');
+
+        $requestsMeta = [];
+        $result = $this->runMetaScenario($this->metaRegistry($engines), $requestsMeta);
+
+        $searchesMeta = array_values(array_filter($requestsMeta, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(1, $searchesMeta, 'Les sources méta occupent des slots : la 2e requête générale n’a pas lieu.');
+
+        // Les sources méta remontent en tête, identifiants [1..n].
+        self::assertSame($expectedUrls, array_column(array_slice($result['sources'], 0, 4), 'url'));
+        self::assertSame([1, 2, 3, 4], array_column(array_slice($result['sources'], 0, 4), 'id'));
+        self::assertCount(5, $result['sources'], 'Le quota standard (5) est rempli : 4 méta + 1 générale.');
+    }
+
+    public function testMetaEnginesDoNotAddLlmCalls(): void
+    {
+        $requests = [];
+        // Une seule source méta : les deux recherches générales ont bien lieu.
+        $this->runMetaScenario(
+            $this->metaRegistry([$this->fauxMoteur('wiki', $this->sourcesFictives('wiki', 1))]),
+            $requests,
+            2,
+        );
+
+        $llmCalls = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/v1/chat/completions')));
+        self::assertCount(2, $llmCalls, 'Méta-moteurs actifs : toujours planification + synthèse, aucun appel LLM supplémentaire.');
+    }
+
+    public function testMetaEngineFailureKeepsGeneralSearch(): void
+    {
+        $requests = [];
+        $result = $this->runMetaScenario(
+            $this->metaRegistry([$this->fauxMoteur('en-panne', [], new \RuntimeException('moteur indisponible'))]),
+            $requests,
+            2,
+        );
+
+        // Aucune exception propagée : les sources générales complètes sont là.
+        $urls = array_column($result['sources'], 'url');
+        self::assertContains('https://blog.example/isolants', $urls);
+        self::assertContains('https://actu.example/combles', $urls);
+        self::assertContains('https://forum.example/isolants', $urls);
+        self::assertNotContains('https://meta.example/page', $urls);
+        self::assertSame('Synthèse [1].', $result['content']);
+        $searches = array_values(array_filter($requests, static fn ($r) => str_contains($r['url'], '/search')));
+        self::assertCount(2, $searches, 'Moteur en échec : les deux recherches générales planifiées ont lieu.');
+    }
+}
+
+/**
+ * Moteur double des tests du pipeline : rend les sources configurées ou lève
+ * l'exception fournie (ChatMetaEngineRegistry ignore un moteur en échec).
+ */
+final class FauxMetaMoteur implements ChatMetaEngineInterface
+{
+    /**
+     * @param array<int, array{title: string, url: string, content: string}> $sources
+     */
+    public function __construct(
+        private readonly string $identifiant,
+        private readonly array $sources = [],
+        private readonly ?\Throwable $exception = null,
+    ) {
+    }
+
+    public function id(): string
+    {
+        return $this->identifiant;
+    }
+
+    public function label(): string
+    {
+        return 'Faux moteur '.$this->identifiant;
+    }
+
+    public function harvest(array $queries, ChatMessageLevel $level, array $priorityEngines): array
+    {
+        if ($this->exception !== null) {
+            throw $this->exception;
+        }
+
+        return $this->sources;
     }
 }
