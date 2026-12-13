@@ -42,7 +42,8 @@ use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
  * Minichat est exclusivement francophone), {french_context} (règle « sources
  * françaises »), {preferred_sources} (moteurs/domaines prioritaires),
  * {length_rule} (limite de mots : première réponse vs échanges suivants,
- * paramètres ChatReplyLength).
+ * paramètres ChatReplyLength) — consigne de prompt uniquement : le texte produit
+ * n'est jamais recoupé après coup, le streamé et le persisté restent identiques.
  *
  * Le contenu produit est persisté sur le message, les sources (id/titre/url)
  * dans le champ JSON dédié.
@@ -453,7 +454,7 @@ PROMPT;
         $content = $this->synthesize($question, $plan['web'], $sources, $conversation, $level);
 
         return [
-            'content' => $this->finalizeContent($content, count($sources), $this->replyMaxWords($conversation, $level)),
+            'content' => $this->cleanCitations($content, count($sources)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -491,7 +492,7 @@ PROMPT;
             $content = $this->synthesizeStream($question, [], [], $conversation, $level, $emit);
 
             return [
-                'content' => $this->finalizeContent($content, 0, $this->replyMaxWords($conversation, $level)),
+                'content' => $this->cleanCitations($content, 0),
                 'sources' => [],
             ];
         }
@@ -525,7 +526,7 @@ PROMPT;
         $content = $this->synthesizeStream($question, $plan['web'], $sources, $conversation, $level, $emit);
 
         return [
-            'content' => $this->finalizeContent($content, count($sources), $this->replyMaxWords($conversation, $level)),
+            'content' => $this->cleanCitations($content, count($sources)),
             'sources' => $this->publicSources($sources),
         ];
     }
@@ -959,6 +960,8 @@ PROMPT;
      * Une liste de sources ajoutée en fin de réponse est aussi retirée quand des
      * sources sont affichées : elle double l'affichage automatique sous le
      * message et coûte des tokens de sortie.
+     * Le texte n'est pas ramené à la limite de mots du mode : celle-ci reste une
+     * consigne de prompt, sans troncature après génération.
      * Public : réutilisé par le mode Investigation.
      */
     public function cleanCitations(string $content, int $sourceCount): string
@@ -979,53 +982,6 @@ PROMPT;
         ) ?? $content;
 
         return $this->stripTrailingSourceList($content);
-    }
-
-    /**
-     * Texte final d'une réponse : hygiène des citations et de la liste de
-     * sources déjà affichée sous la réponse, puis respect de la limite de mots
-     * du mode (0 = illimité).
-     *
-     * La limite est appliquée ici et pas seulement par le prompt : le plafond
-     * de jetons du profil LLM coupe la génération au milieu d'un mot, donc une
-     * réponse trop longue est recoupée sur sa dernière phrase complète.
-     * Public : pendant de cleanCitations() pour les modes locaux qui ont une
-     * limite de mots (0 = illimité, texte inchangé).
-     */
-    public function finalizeContent(string $content, int $sourceCount, int $maxWords = 0): string
-    {
-        return $this->enforceWordLimit($this->cleanCitations($content, $sourceCount), $maxWords);
-    }
-
-    /**
-     * Ramène un texte à $maxWords mots sans jamais couper au milieu d'une
-     * phrase : le texte est gardé jusque la dernière ponctuation forte comprise
-     * dans la limite. Faute de ponctuation (liste, texte d'un seul tenant), il
-     * est coupé à la fin d'un mot et clos par une ellipsis.
-     */
-    private function enforceWordLimit(string $content, int $maxWords): string
-    {
-        if ($maxWords <= 0) {
-            return $content;
-        }
-
-        $text = trim($content);
-        preg_match_all('/\S+/u', $text, $matches, PREG_OFFSET_CAPTURE);
-        if (count($matches[0]) <= $maxWords) {
-            return $content;
-        }
-
-        [$word, $offset] = $matches[0][$maxWords - 1];
-        $kept = substr($text, 0, $offset + strlen($word));
-
-        // Ponctuation suivie d'un blanc (un point décimal ou une URL n'en est pas une).
-        if (preg_match_all('/[.!?…]["»)\]]*(?=\s|$)/u', $kept, $ends, PREG_OFFSET_CAPTURE) > 0) {
-            $last = end($ends[0]);
-
-            return trim(substr($kept, 0, $last[1] + strlen($last[0])));
-        }
-
-        return rtrim($kept).'…';
     }
 
     /**
@@ -1415,11 +1371,7 @@ PROMPT;
         $content = $this->middlewareClient->chat($prompt, $this->effectiveMaxTokens($level), 0.15, $level->value);
 
         return [
-            'content' => $this->finalizeContent(
-                $content,
-                count($snapshot['sources']),
-                $this->maxWordsForHistory($this->splitPrefix($messages)[0], $level),
-            ),
+            'content' => $this->cleanCitations($content, count($snapshot['sources'])),
             'prompt' => $prompt,
         ];
     }

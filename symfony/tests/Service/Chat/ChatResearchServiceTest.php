@@ -497,34 +497,7 @@ final class ChatResearchServiceTest extends TestCase
         }
     }
 
-    public function testFinalizeContentAppliesWordLimitOnWholeSentences(): void
-    {
-        $messagesRepo = $this->createMock(ChatMessageRepository::class);
-        $keyValues = $this->keyValues();
-        $service = new ChatResearchService(new ChatMiddlewareClient(new MockHttpClient([]), 'http://127.0.0.1:8090', 'token'), $messagesRepo, $keyValues, $this->contextBuilder($messagesRepo), new ChatReplyTokensStats($keyValues), new ChatProgressStats($keyValues));
-
-        // Limite désactivée (0) ou respectée : texte rendu tel quel.
-        $short = 'La ouate de cellulose est la moins chère [1]. Elle reste saine.';
-        self::assertSame($short, $service->finalizeContent($short, 1, 0));
-        self::assertSame($short, $service->finalizeContent($short, 1, 20));
-
-        // Réponse trop longue : recoupée sur sa dernière phrase complète.
-        $long = 'Première phrase complète sur l’isolant [1]. Deuxième phrase complète sur le prix [2]. Troisième phrase qui dépasse la limite.';
-        self::assertSame(
-            'Première phrase complète sur l’isolant [1].',
-            $service->finalizeContent($long, 2, 9),
-        );
-
-        // Génération coupée par le plafond de jetons (aucune ponctuation dans
-        // la limite) : coupée à la fin d'un mot, jamais en plein milieu.
-        $clipped = 'La réponse continue sans aucune ponctuation et la génération est interrompue brutalement au milieu du mot final inter';
-        self::assertSame(
-            'La réponse continue sans aucune ponctuation et la…',
-            $service->finalizeContent($clipped, 0, 8),
-        );
-    }
-
-    public function testRunEnforcesTheModeWordLimit(): void
+    public function testRunKeepsTheWholeAnswerBeyondTheConfiguredWordLimit(): void
     {
         $conversation = (new ChatConversation())->setUser(new DashboardUser('limited'));
         $userMessage = $this->message($conversation, ChatMessageRole::User, 'Quel isolant choisir ?', ChatMessageStatus::Done);
@@ -532,7 +505,9 @@ final class ChatResearchServiceTest extends TestCase
 
         $messagesRepo = $this->createMock(ChatMessageRepository::class);
         $messagesRepo->method('findByConversationOrdered')->willReturn([$userMessage, $assistantMessage]);
-        // Niveau « Recherche » limité à 6 mots pour la première réponse.
+        // Niveau « Recherche » limité à 6 mots pour la première réponse : la
+        // consigne part dans le prompt, mais la réponse n'est jamais recoupée
+        // après coup (le texte streamé et le texte persisté restent identiques).
         $keyValues = $this->keyValues(['ChatReplyLengthProfiles' => ['standard' => ['first' => 6, 'followup' => 300]]]);
 
         $requests = [];
@@ -550,7 +525,7 @@ final class ChatResearchServiceTest extends TestCase
 
         $result = $service->run($assistantMessage);
 
-        self::assertSame('Phrase une [1]. Phrase deux [1].', $result['content']);
+        self::assertSame('Phrase une [1]. Phrase deux [1]. Phrase trois [1].', $result['content']);
     }
 
     public function testPriorityEnginesDefaultsWhenNothingStored(): void
