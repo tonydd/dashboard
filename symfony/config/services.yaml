@@ -269,6 +269,7 @@ services:
             $engines:
                 - '@App\Service\Chat\MetaEngine\PriorityDomainsMetaEngine'
                 - '@App\Service\Chat\MetaEngine\GovFrMetaEngine'
+                - '@App\Service\Chat\MetaEngine\RedditMetaEngine'
                 - '@App\Service\Chat\MetaEngine\WikipediaMetaEngine'
 
     # Moteurs SearXNG connus pour honorer « site: » (liste séparée par des

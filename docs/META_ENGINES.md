@@ -23,6 +23,7 @@ Les méta-moteurs rendent la priorité **effective** en interrogeant le domaine 
 |---|---|---|
 | `priority` | une requête restreinte **au premier domaine prioritaire** de l'onglet « Sources » qui ne soit pas déjà couvert par un moteur dédié (ni `wikipedia.org`, ni un domaine `govfr`) | aucune : reprend `chat_priority_engines` |
 | `govfr` | sites publics français : `service-public.fr` en premier (puis `legifrance.gouv.fr`, `urssaf.fr`, `impots.gouv.fr`, `ameli.fr`, `data.gouv.fr` — un seul par tour) | code (`GovFrMetaEngine::DOMAINS`) |
+| `reddit` | API Reddit via la route `/reddit` du research-middleware (OAuth `client_credentials` côté home-server) : titre, sous-reddit, score, activité et **texte du post** | variables `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET`/`REDDIT_USER_AGENT` dans `/etc/local-research-middleware.env` (home-server) — moteur simplement ignoré en 503 tant qu'elles manquent |
 | `wikipedia` | API MediaWiki `fr.wikipedia.org` (`action=query&list=search`), 3 résultats | code |
 
 **Un seul domaine par moteur et par tour.** Mesuré le 2026-12-13 : avec trois domaines
@@ -78,23 +79,28 @@ Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans
 ## Limites connues
 
 - `site:` n'est pas une syntaxe SearXNG : elle est relayée aux moteurs activés qui la
-  supportent. **Vérifié le 2026-12-13** sur l'instance du home-server (79 moteurs
-  activés, `GET http://127.0.0.1:8888/config?format=json`) : les seuls moteurs de la
-  catégorie `general`/`web` sont `duckduckgo` et `google cse`, il n'existe **aucun** moteur
-  de liste `wikipedia` ni `reddit` — d'où l'inutilité d'une préférence par nom de moteur
-  pour ces deux sources. `site:` est bien honoré : `site:service-public.fr`,
-  `site:legifrance.gouv.fr`, `site:reddit.com` et `site:fr.wikipedia.org` renvoient tous
-  des résultats sur le domaine demandé. `SiteScopedSearch::$siteEngines` (variable
-  `siteEngines` dans `config/services.yaml`) permet de restreindre les moteurs interrogés ;
-  vide = tous, le filtrage d'hôte rendant les autres inoffensifs.
+  supportent. **Vérifié le 2026-12-13** sur l'instance du home-server
+  (`GET http://127.0.0.1:8888/config?format=json`) : il n'existe **aucun** moteur de liste
+  `wikipedia` ni `reddit` — d'où l'inutilité d'une préférence par nom de moteur pour ces
+  deux sources. Les moteurs généraux sont `duckduckgo`, `google cse`, `brave`, `mwmbl` et
+  `yahoo` (les trois derniers activés le 2026-12-13 : les deux premiers suffisaient à
+  saturer la recherche et à la rendre vide). `site:` est honoré, mais certains moteurs
+  l'ignorent et renvoient du hors-domaine : `SiteScopedSearch` filtre sur l'hôte.
+  `SiteScopedSearch::$siteEngines` (variable `siteEngines` dans `config/services.yaml`)
+  permet de restreindre les moteurs interrogés ; vide = tous.
 - Le `settings.yml` de l'instance n'est pas versionné (`local-research-searxng.config.paths`
-  pointe désormais vers `/opt/local-research-agent/searxng/config` dans le registre) :
-  toute modification d'engines y reste invisible sans un `curl /config?format=json`.
-- Reddit n'est pas encore couvert : son API exige OAuth et bloque les IP de datacenter,
-  donc l'appel doit partir du home-server (route dédiée du research-middleware, même
-  modèle que `/shopping`). Voir le plan `.vibe/plans/20261213-153700-factory-meta-moteurs-minichat-plan.md`.
+  pointe vers `/opt/local-research-agent/searxng/config` dans le registre, snapshot masqué
+  dans `infra/home-server/`) : toute modification d'engines y reste invisible sans un
+  `curl /config?format=json`, et SearXNG ne relit ses moteurs qu'au redémarrage.
 - Les moteurs ne sont pas utilisés en mode Assistant (`ChatToolLoopService`) ni en mode
   pro (Mistral, qui a sa propre recherche).
+- Reddit passe par une route dédiée du middleware (`GET /reddit`, OAuth
+  `client_credentials` = lecture publique, aucun mot de passe de compte stocké). C'est la
+  seule voie : l'API Reddit exige OAuth, le `.json` non authentifié répond **403** même
+  depuis l'IP résidentielle du home-server, et la page HTML ne donne **aucun** texte
+  exploitable à trafilatura (mesuré le 2026-12-13). Sans identifiants, la route répond 503
+  et le moteur `reddit` est ignoré — la recherche web continue, Reddit remontant alors
+  seulement comme titre + URL + extrait du moteur via le domaine prioritaire.
 - **Vérifié le 2026-12-13** : le conteneur de prod `dashboard-prod-php-1` (public-server)
   atteint bien `fr.wikipedia.org` (API MediaWiki) et `www.service-public.fr` en HTTPS — le
   moteur `wikipedia`, qui appelle l'API en direct sans passer par le middleware, est donc

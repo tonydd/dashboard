@@ -25,7 +25,7 @@ final readonly class PriorityDomainsMetaEngine implements ChatMetaEngineInterfac
      * en « site: » gaspillerait le seul appel disponible pour un domaine que
      * seule cette voie peut atteindre (reddit.com par exemple).
      */
-    private const DEJA_COUVERTS = ['wikipedia.org'];
+    private const DEJA_COUVERTS = ['wikipedia.org', 'reddit.com'];
 
     public function __construct(private SiteScopedSearch $siteScopedSearch)
     {

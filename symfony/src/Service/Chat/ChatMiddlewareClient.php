@@ -405,6 +405,46 @@ final readonly class ChatMiddlewareClient
     }
 
     /**
+     * Recherche Reddit via la route /reddit du middleware (OAuth
+     * client_credentials côté home-server, lecture publique). C'est la seule voie :
+     * l'API Reddit exige OAuth et bloque les IP de datacenter, et le `.json`
+     * non authentifié répond 403 même depuis une IP résidentielle (mesuré).
+     *
+     * @return array<int, array{id?: mixed, title: string, url: string, subreddit?: mixed, score?: mixed, comments?: mixed, content: string}>
+     *
+     * @throws ChatMiddlewareException 503 = non configuré côté middleware, sinon erreur HTTP ou réponse invalide
+     */
+    public function reddit(string $query, int $maxResults = 5): array
+    {
+        $url = rtrim($this->researchMiddlewareUrl, '/').'/reddit';
+        try {
+            $response = $this->httpClient->request('GET', $url, [
+                'headers' => ['Authorization' => 'Bearer '.$this->researchMiddlewareToken],
+                'query' => ['q' => $query, 'limit' => $maxResults],
+                'timeout' => 25,
+            ]);
+            $status = $response->getStatusCode();
+            if ($status === 503) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'La recherche Reddit n’est pas configurée sur le middleware (REDDIT_CLIENT_ID/SECRET).');
+            }
+            if ($status >= 400) {
+                throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'La recherche Reddit a échoué (HTTP '.$status.').');
+            }
+            $data = $response->toArray();
+        } catch (ChatMiddlewareException $e) {
+            throw $e;
+        } catch (TransportExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_UNAVAILABLE, 'Middleware LLM injoignable.', $e);
+        } catch (ExceptionInterface $e) {
+            throw new ChatMiddlewareException(ChatMiddlewareException::REASON_ERROR, 'Réponse Reddit invalide.', $e);
+        }
+
+        $results = $data['results'] ?? [];
+
+        return is_array($results) ? array_slice($results, 0, $maxResults) : [];
+    }
+
+    /**
      * Extraction du texte principal de pages web via le middleware (trafilatura,
      * cache côté serveur). Ne passe pas par le verrou de génération : aucune
      * contention avec le LLM. Une URL ratée est renvoyée avec ok=false —
