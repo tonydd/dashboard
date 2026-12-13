@@ -13,6 +13,11 @@ use App\Exception\DistillTeacherException;
  * condensation par le teacher en un bloc d'instructions concis (style system
  * prompt, français, 1 à 3 k jetons).
  *
+ * Quand un bloc est déjà en service (option `--base` de la commande), il est fourni
+ * au teacher qui doit le COMPLÉTER : même plan, mêmes règles conservées puis
+ * enrichies par ce qu'apprennent les exemples du jour. Une seule condensation dans
+ * ce mode, le teacher rendant le bloc complet et non un fragment.
+ *
  * Les appels teacher comptent dans le MÊME budget de quota et passent par les
  * mêmes garde-fous (TeacherQuotaGuard) : lecture GET /key avant chaque appel,
  * marge de sécurité, rythme plafonné, arrêt fail-closed sur 402/403/429 ou
@@ -54,6 +59,23 @@ class ContextDraftBuilder
         spécifique aux extraits fournis. Vise 1 à 3 mille jetons maximum.
         TXT;
 
+    /** Consigne constante quand un bloc déjà en service doit être complété. */
+    private const CONDENSATION_SYSTEM_BASE = <<<'TXT'
+        Tu complètes un bloc d'instructions permanent déjà en service, en français,
+        destiné à être injecté en tête du message system d'un assistant de recherche
+        (LLM local).
+        Le bloc existant t'est fourni : conserve son plan, son vocabulaire et toutes
+        ses règles ; tu peux les enrichir, les préciser ou les réorganiser, mais tu ne
+        supprimes aucune consigne sans raison explicite.
+        À partir des exemples fournis (questions et bonnes réponses), intègre ce
+        qu'ils apprennent : planification de requêtes, choix et pondération des
+        sources, croisement des sources avec citations [S1]..[Sn], gestion des
+        désaccords, qualité de rédaction française.
+        Réponds UNIQUEMENT par le bloc complet mis à jour, en markdown, en français,
+        sans titre de méta-commentaire, sans placeholder ni exemple numérique
+        spécifique aux extraits fournis.
+        TXT;
+
     public function __construct(
         private readonly DistillSettings $settings,
         private readonly OpenRouterTeacher $teacher,
@@ -67,8 +89,9 @@ class ContextDraftBuilder
      *
      * @return array<string, mixed> résumé (filtres, appels, fichier produit)
      */
-    public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
+    public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat'], ?string $baseBody = null): array
     {
+        $baseBody = $baseBody === null || trim($baseBody) === '' ? null : trim($baseBody);
         $timezone = new \DateTimeZone($this->settings->timezone());
         $startedAt = new \DateTimeImmutable('now', $timezone);
         $deadline = (new DistillWindow($this->settings->timezone(), $this->settings->deadline()))->deadline($until, $startedAt);
@@ -93,6 +116,7 @@ class ContextDraftBuilder
                 'inputs' => $inputPaths,
                 'selected' => $counters['selected'],
                 'skipped' => $counters['skipped'],
+                'base' => $baseBody === null ? 'none' : substr(hash('sha256', $baseBody), 0, 12),
             ],
         ]));
 
@@ -101,7 +125,11 @@ class ContextDraftBuilder
         $lastExternalCallAt = null;
         $stopReason = 'no_records';
 
-        foreach (array_chunk($selected, self::CHUNK_SIZE) as $chunkIndex => $chunk) {
+        // Avec une base, une seule condensation : le teacher rend le bloc complet
+        // mis à jour, pas un fragment à recoller aux autres.
+        $chunks = $baseBody === null ? array_chunk($selected, self::CHUNK_SIZE) : [array_slice($selected, 0, self::CHUNK_SIZE)];
+
+        foreach ($chunks as $chunkIndex => $chunk) {
             if (new \DateTimeImmutable('now', $timezone) >= $deadline) {
                 $stopReason = 'deadline_reached';
                 break;
@@ -116,7 +144,7 @@ class ContextDraftBuilder
                 $quota = $this->guard->acquire($runId, $targetDate);
                 $this->guard->throttle($lastExternalCallAt);
                 $lastExternalCallAt = microtime(true);
-                $result = $this->teacher->complete($this->condensationMessages($chunk));
+                $result = $this->teacher->complete($this->condensationMessages($chunk, $baseBody));
                 ++$counters['condensed'];
             } catch (DistillTeacherException $e) {
                 $stopReason = $e->reason;
@@ -160,6 +188,7 @@ class ContextDraftBuilder
             'run_id' => $runId,
             'live' => $live,
             'origins' => array_values($origins),
+            'base' => $baseBody === null ? null : ['sha256' => hash('sha256', $baseBody), 'chars' => mb_strlen($baseBody)],
             'stop_reason' => $stopReason,
             'counters' => $counters,
             'output_path' => $written,
@@ -279,12 +308,17 @@ class ContextDraftBuilder
      * fin du message utilisateur (règle PROMPT_CACHE.md).
      *
      * @param array<int, array<string, mixed>> $chunk
+     * @param string|null $baseBody bloc en service à compléter, s'il y en a un
      *
      * @return array<int, array{role: string, content: string}>
      */
-    private function condensationMessages(array $chunk): array
+    private function condensationMessages(array $chunk, ?string $baseBody = null): array
     {
-        $parts = ["EXEMPLES (question puis bonne réponse) :"];
+        $parts = [];
+        if ($baseBody !== null) {
+            $parts[] = "BLOC ACTUEL À COMPLÉTER (à conserver et enrichir) :\n".$baseBody;
+        }
+        $parts[] = "EXEMPLES (question puis bonne réponse) :";
         foreach ($chunk as $index => $record) {
             $user = '';
             $messages = is_array($record['training_messages'] ?? null) ? $record['training_messages'] : [];
@@ -297,10 +331,19 @@ class ContextDraftBuilder
             $answer = mb_substr(trim((string) ($record['teacher_target'] ?? '')), 0, self::EXCERPT_MAX_CHARS);
             $parts[] = "EXEMPLE ".($index + 1)."\nQUESTION :\n".$user."\nBONNE RÉPONSE :\n".$answer;
         }
-        $parts[] = "TASK :\nProduis maintenant le bloc d'instructions permanent décrit dans ta consigne, à partir de ces exemples. Rédige en français.";
+        if ($baseBody === null) {
+            $parts[] = "TASK :\nProduis maintenant le bloc d'instructions permanent décrit dans ta consigne, à partir de ces exemples. Rédige en français.";
+
+            return [
+                ['role' => 'system', 'content' => self::CONDENSATION_SYSTEM],
+                ['role' => 'user', 'content' => implode("\n\n", $parts)],
+            ];
+        }
+
+        $parts[] = "TASK :\nRenvoie maintenant le bloc complet mis à jour, en français, en markdown, en conservant le plan et toutes les règles du bloc actuel, enrichies par ce que montrent les exemples. Reste sous ".$this->settings->contextDraftMaxTokens()." jetons.";
 
         return [
-            ['role' => 'system', 'content' => self::CONDENSATION_SYSTEM],
+            ['role' => 'system', 'content' => self::CONDENSATION_SYSTEM_BASE],
             ['role' => 'user', 'content' => implode("\n\n", $parts)],
         ];
     }

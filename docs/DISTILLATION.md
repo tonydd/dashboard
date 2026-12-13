@@ -92,7 +92,13 @@ Deux écarts assumés au cahier des charges :
 Les trois étapes partagent le même middleware LLM local : ne pas décaler l'une sans
 revoir les autres. Le brouillon de contexte passe **avant** le fill pour ne jamais
 tomber sur le 429 d'épuisement du quota, et il est poussé puis installé sur
-home-server dans la foulée (§5.4). Une étape en échec marque l'unité en échec sans
+home-server dans la foulée (§5.4).
+
+**Configuration cible** : l'étape `context:build` de la nuit sera lancée avec
+`--base=middleware` pour repartir du bloc installé et le compléter (§5.3). L'option
+n'existe en production qu'après déploiement de la version correspondante : tant que
+l'unité déployée ne la passe pas, la nuit continue de reconstruire le contexte
+depuis zéro. Une étape en échec marque l'unité en échec sans
 empêcher les suivantes de s'exécuter. L'échéance est aussi vérifiée par le code
 (`DistillWindow`) : un run démarré à 02:00 s'arrête proprement à 04:00, état sauvegardé.
 
@@ -125,6 +131,7 @@ bin/console app:distill:fill --live --until 04:00
 # Brouillon de contexte : filtrage puis condensation par le teacher
 bin/console app:distill:context:build --input=var/distill/output/2026-12-10.training.jsonl --output=var/distill/context
 bin/console app:distill:context:build --input=... --output=... --live
+bin/console app:distill:context:build --input=... --output=... --live --base=middleware
 
 # Fill avec tâches écrites à la main (voir §5.2 ; en production, même invocation que §5.1)
 bin/console app:distill:fill --live --input=taches-manuelles.jsonl
@@ -261,6 +268,52 @@ message `system` de chaque requête vers le LLM local (règle
   Un appel par lot de 12 enregistrements retenus : quelques appels par nuit.
 - Sans `--live` : sélection affichée, aucun appel, aucun fichier écrit. Avec
   `--live` : exige `DISTILL_ENABLED=true` (comme `app:distill:run`).
+
+#### Compléter le bloc en service (`--base`)
+
+Par défaut, le brouillon est reconstruit **depuis zéro** à partir des seuls
+enregistrements du jour. L'option `--base` fait au contraire partir le teacher
+du bloc de contexte actuellement en service et le **compléter** :
+
+- `--base=middleware` : le bloc est lu via `GET /context` du research-middleware
+  (même route et même jeton que la page d'admin `/ornithorynque/chat-ia`,
+  délai d'attente 10 s) ;
+- `--base=<chemin>` : le bloc est lu dans un fichier markdown ; un éventuel
+  en-tête de contrat `<!-- context: … -->` / `<!-- sha256: … -->` est retiré
+  avant usage.
+
+Le bloc est envoyé au teacher en tête du message utilisateur sous
+`BLOC ACTUEL À COMPLÉTER (à conserver et enrichir)`, avec une consigne
+système dédiée et constante (§ règle `docs/PROMPT_CACHE.md`) : conserver le
+plan, le vocabulaire et toutes les règles, enrichir à partir des exemples du
+jour, ne rien supprimer sans raison, rendre le bloc **complet** en markdown et
+rester sous `DISTILL_CONTEXT_MAX_TOKENS` jetons (rappelé en fin de message
+utilisateur ; voir §7).
+
+Conséquences :
+
+- **une seule condensation** dans ce mode (les 12 premiers enregistrements
+  sélectionnés), le teacher rendant le bloc complet et non un fragment ;
+- le brouillon produit reste au contrat ci-dessous
+  (`context-draft-vN-<sha256[:12]>.md`) et remplace `current.md` comme avant
+  (installation automatique de §5.4) : la nuit, le bloc de l'owner est donc
+  enrichi puis réinstallé, sans jamais être écrasé par une reconstruction
+  depuis zéro ;
+- le cache KV n'est invalidé qu'une fois par nuit, quand l'empreinte du bloc
+  enrichi diffère de celle du bloc en service (§ règle `docs/PROMPT_CACHE.md`,
+  mécanisme décrit en §5.4) ;
+- **fail-closed** : avec `--base=middleware`, si le middleware ne sert pas de
+  bloc valide (injoignable, `enabled`/`valid` à false, corps vide), la commande
+  échoue (code 1) et **n'écrit aucun brouillon** — le bloc en service reste
+  intact et l'étape `push` de l'unité n'a rien à installer. Un fichier
+  `--base` illisible ou vide après retrait de l'en-tête donne le code 2
+  (`INVALID`).
+
+Le résumé de la commande affiche `Base complétée` (empreinte courte et nombre
+de caractères, ou « aucune (reconstruction depuis zéro) ») ; le journal JSONL
+`context_build_started` porte `base` = empreinte courte ou `none`. Sans
+`--base`, le comportement est inchangé (reconstruction depuis zéro, plusieurs
+condensations par lots de 12).
 
 Sortie : `context-draft-v<N>-<sha256[:12]>.md` dans le répertoire donné par
 `--output`, au **contrat de fichier du chargeur côté home-server**

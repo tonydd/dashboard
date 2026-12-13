@@ -7,7 +7,10 @@ use App\Command\DistillFillCommand;
 use App\Service\Distill\ContextDraftBuilder;
 use App\Service\Distill\DistillSettings;
 use App\Service\Distill\FillRunner;
+use App\Service\Distill\InstalledContextReader;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -24,9 +27,15 @@ final class DistillCommandsTest extends TestCase
         return new DistillFillCommand($runner, new DistillSettings($settings));
     }
 
-    private function contextCommand(ContextDraftBuilder $builder, array $settings = []): DistillContextBuildCommand
+    private function contextCommand(ContextDraftBuilder $builder, array $settings = [], ?InstalledContextReader $reader = null): DistillContextBuildCommand
     {
-        return new DistillContextBuildCommand($builder, new DistillSettings($settings));
+        $reader ??= new InstalledContextReader(
+            new MockHttpClient(fn (): MockResponse => new MockResponse(json_encode(['enabled' => false]))),
+            'https://middleware.test',
+            'jeton-de-test-non-secret',
+        );
+
+        return new DistillContextBuildCommand($builder, new DistillSettings($settings), $reader);
     }
 
     /** Double du FillRunner : renvoie un résumé minimal, sans réseau, et capture les chemins --input reçus. */
@@ -50,16 +59,20 @@ final class DistillCommandsTest extends TestCase
         };
     }
 
-    /** Double du ContextDraftBuilder : renvoie un résumé minimal, sans réseau. */
+    /** Double du ContextDraftBuilder : renvoie un résumé minimal, sans réseau, et capture la base reçue. */
     private function fakeContextBuilder(array $summary): ContextDraftBuilder
     {
         return new class($summary) extends ContextDraftBuilder {
+            public array $capturedBase = ['provided' => false, 'body' => null];
+
             public function __construct(private readonly array $fakeSummary)
             {
             }
 
-            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
+            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat'], ?string $baseBody = null): array
             {
+                $this->capturedBase = ['provided' => $baseBody !== null, 'body' => $baseBody];
+
                 return $this->fakeSummary;
             }
         };
@@ -175,7 +188,7 @@ final class DistillCommandsTest extends TestCase
             {
             }
 
-            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat']): array
+            public function build(array $inputPaths, string $outputDirectory, bool $live, ?string $until = null, array $origins = ['chat'], ?string $baseBody = null): array
             {
                 throw new \LogicException('Le builder ne doit pas être appelé avec une valeur --origin inconnue.');
             }
@@ -194,7 +207,7 @@ final class DistillCommandsTest extends TestCase
     public function testContextBuildDryRunShowsSelectionWithoutWriting(): void
     {
         $summary = [
-            'run_id' => 'cb-x', 'live' => false, 'origins' => ['chat'], 'stop_reason' => 'dry_run',
+            'run_id' => 'cb-x', 'live' => false, 'origins' => ['chat'], 'base' => null, 'stop_reason' => 'dry_run',
             'counters' => ['lines' => 4, 'invalid_json' => 0, 'filtered_origin' => 0, 'skipped' => 1, 'selected' => 3, 'dry_run' => 1, 'condensed' => 0],
             'quota' => [], 'output_path' => null,
         ];
@@ -204,5 +217,117 @@ final class DistillCommandsTest extends TestCase
 
         self::assertSame(0, $exit);
         self::assertStringContainsString('simulation', $out->fetch());
+    }
+
+    /** Résumé minimal avec base complétée, rendu par le builder. */
+    private function baseSummary(string $sha, int $chars): array
+    {
+        return [
+            'run_id' => 'cb-base', 'live' => false, 'origins' => ['chat'],
+            'base' => ['sha256' => $sha, 'chars' => $chars], 'stop_reason' => 'dry_run',
+            'counters' => ['lines' => 1, 'invalid_json' => 0, 'filtered_origin' => 0, 'skipped' => 0, 'selected' => 1, 'dry_run' => 1, 'condensed' => 0],
+            'quota' => [], 'output_path' => null,
+        ];
+    }
+
+    private function middlewareReader(?array $installed, array &$requests = []): InstalledContextReader
+    {
+        return new InstalledContextReader(
+            new MockHttpClient(function (string $method, string $url, array $options) use ($installed, &$requests): MockResponse {
+                $requests[] = ['method' => $method, 'url' => $url, 'headers' => $options['headers'] ?? []];
+                if ($installed === null) {
+                    return new MockResponse('{"enabled":false}');
+                }
+
+                return new MockResponse(json_encode($installed));
+            }),
+            'https://middleware.test',
+            'jeton-de-test-non-secret',
+        );
+    }
+
+    public function testContextBuildBaseMiddlewarePassesInstalledBodyToBuilderAndShowsBaseLine(): void
+    {
+        $body = "Bloc permanent en service.\n\n- citer les sources [S1]..[Sn]";
+        $summary = $this->baseSummary('deadbeefcafe', mb_strlen($body));
+        $builder = $this->fakeContextBuilder($summary);
+        $requests = [];
+        $reader = $this->middlewareReader([
+            'enabled' => true, 'valid' => true, 'body' => $body, 'sha256' => 'deadbeefcafe', 'tokens' => 42,
+        ], $requests);
+        $command = $this->contextCommand($builder, [], $reader);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--base' => 'middleware']), $out = new BufferedOutput());
+
+        self::assertSame(0, $exit);
+        self::assertTrue($builder->capturedBase['provided'], 'Le corps du lecteur est transmis au builder comme base.');
+        self::assertSame($body, $builder->capturedBase['body']);
+        self::assertCount(1, $requests, 'Un seul GET /context est effectué.');
+        self::assertSame('https://middleware.test/context', $requests[0]['url']);
+        $output = $out->fetch();
+        self::assertStringContainsString('Base complétée', $output);
+    }
+
+    public function testContextBuildBaseMiddlewareValueIsCaseInsensitive(): void
+    {
+        $body = 'Bloc permanent en service.';
+        $summary = $this->baseSummary('deadbeefcafe', mb_strlen($body));
+        $builder = $this->fakeContextBuilder($summary);
+        $reader = $this->middlewareReader([
+            'enabled' => true, 'valid' => true, 'body' => $body, 'sha256' => 'deadbeefcafe', 'tokens' => 42,
+        ]);
+        $command = $this->contextCommand($builder, [], $reader);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--base' => 'Middleware']), $out = new BufferedOutput());
+
+        self::assertSame(0, $exit);
+        self::assertTrue($builder->capturedBase['provided']);
+    }
+
+    public function testContextBuildBaseMiddlewareFailsClosedWhenReaderReturnsNull(): void
+    {
+        $summary = $this->baseSummary('x', 1);
+        $builder = $this->fakeContextBuilder($summary);
+        $reader = $this->middlewareReader(null);
+        $command = $this->contextCommand($builder, [], $reader);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--base' => 'middleware']), $out = new BufferedOutput());
+
+        self::assertSame(1, $exit, 'Brouillon illisible : échec fail-closed, code 1.');
+        self::assertFalse($builder->capturedBase['provided'], 'Le builder ne doit pas être appelé.');
+        self::assertStringContainsString('Contexte installé illisible (GET /context du middleware)', $out->fetch());
+    }
+
+    public function testContextBuildBaseFileStripsContractHeaderBeforePassingToBuilder(): void
+    {
+        $summary = $this->baseSummary('deadbeefcafe', 44);
+        $builder = $this->fakeContextBuilder($summary);
+        $path = sys_get_temp_dir().'/distill-commands-test-base.md';
+        file_put_contents($path, "<!-- context: v1 -->\n<!-- sha256: abc123 -->\nBloc installé dont le corps seul doit repartir au builder.\n");
+        try {
+            $command = $this->contextCommand($builder, []);
+
+            $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--base' => $path]), $out = new BufferedOutput());
+
+            self::assertSame(0, $exit);
+            self::assertTrue($builder->capturedBase['provided']);
+            self::assertSame('Bloc installé dont le corps seul doit repartir au builder.', $builder->capturedBase['body'], 'Les deux lignes <!-- context/sha256 --> sont retirées avant le builder.');
+            $output = $out->fetch();
+            self::assertStringContainsString('Base complétée', $output);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function testContextBuildBaseFileMissingIsRejectedWithInvalid(): void
+    {
+        $builder = $this->fakeContextBuilder($this->baseSummary('x', 1));
+        $command = $this->contextCommand($builder, []);
+
+        $exit = $command->run(new ArrayInput(['--input' => 'a.jsonl', '--output' => '/tmp/c', '--base' => '/inexistant/bloc.md']), $out = new BufferedOutput());
+
+        self::assertSame(Command::INVALID, $exit, 'Fichier --base absent : code 2.');
+        self::assertStringContainsString('fichier illisible', $out->fetch());
+        self::assertFalse($builder->capturedBase['provided']);
     }
 }

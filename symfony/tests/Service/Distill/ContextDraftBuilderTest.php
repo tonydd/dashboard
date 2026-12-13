@@ -229,4 +229,134 @@ final class ContextDraftBuilderTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $builder->build([$this->root.'/inexistant.jsonl'], $this->outputDir, false);
     }
+
+    /**
+     * Handler MockHttpClient : répond au quota (GET /key) et capture le
+     * contenu de chaque appel de condensation (POST /chat/completions).
+     *
+     * @param array<int, array<string, mixed>> $out
+     *
+     * @return callable(string, string, ?array): MockResponse
+     */
+    private function capturingTeacherHandler(array &$calls): callable
+    {
+        return function (string $method, string $url, ?array $options) use (&$calls): MockResponse {
+            if (str_ends_with($url, '/key')) {
+                return new MockResponse(json_encode([
+                    'data' => ['free_model_daily_requests' => ['used' => 0, 'limit' => 50, 'remaining' => 40]],
+                ]));
+            }
+
+            // Symfony normalise l'option « json » en corps encodé avant l'appel.
+            $payload = is_array($options['json'] ?? null) ? $options['json'] : [];
+            if ($payload === [] && is_string($options['body'] ?? null)) {
+                $payload = (array) json_decode((string) $options['body'], true);
+            }
+            $calls[] = [
+                'messages' => $payload['messages'] ?? [],
+                'url' => $url,
+            ];
+
+            return new MockResponse(json_encode([
+                'model' => 'nvidia/test:free',
+                'provider' => 'Nvidia',
+                'choices' => [['message' => ['role' => 'assistant', 'content' => 'Bloc permanent complété, en français, avec les règles du jour.']]],
+                'usage' => ['prompt_tokens' => 300, 'completion_tokens' => 90],
+            ]));
+        };
+    }
+
+    private const BASE_BODY = "BLOC PERMANENT DÉJÀ EN SERVICE\n\n- planifier les requêtes\n- citer les sources [S1]..[Sn]\n- rédiger en français";
+
+    public function testWithBaseTeacherReceivesCompletionPromptWithBaseAndTokenCeiling(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $calls = [];
+        $builder = $this->builder($this->capturingTeacherHandler($calls));
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true, null, ['chat'], self::BASE_BODY);
+
+        self::assertCount(1, $calls, 'Une seule condensation quand une base est fournie.');
+        $messages = $calls[0]['messages'];
+        self::assertSame(['role', 'content'], array_keys($messages[0]));
+        self::assertStringStartsWith('Tu complètes un bloc d\'instructions permanent déjà en service', $messages[0]['content'], 'Le system est la consigne « complète », pas « produit ».');
+        $user = (string) $messages[1]['content'];
+        self::assertStringStartsWith('BLOC ACTUEL À COMPLÉTER (à conserver et enrichir) :', $user, 'Le message user commence par la base.');
+        self::assertStringContainsString(self::BASE_BODY, $user, 'La base est transmise telle quelle.');
+        self::assertStringContainsString('EXEMPLES (question puis bonne réponse) :', $user);
+        self::assertStringContainsString('Reste sous 6000 jetons.', $user, 'Le TASK rappelle le plafond de jetons (context_draft_max_tokens par défaut).');
+    }
+
+    public function testWithBasePerformsASingleCondensationEvenWithMoreThanTwelveRecords(): void
+    {
+        // Réponses distinctes et deux sujets : la sélection déduplique par empreinte
+        // de réponse et plafonne à 12 enregistrements PAR SUJET.
+        $records = [];
+        for ($index = 1; $index <= 14; ++$index) {
+            $records[] = $this->record(self::FRENCH_ANSWER.' Variante '.$index.'.', ['topic' => 0 === $index % 2 ? 'topic_pair' : 'topic_impair']);
+        }
+        $this->writeInput(...$records);
+        $calls = [];
+        $builder = $this->builder($this->capturingTeacherHandler($calls));
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true, null, ['chat'], self::BASE_BODY);
+
+        self::assertSame(14, $summary['counters']['selected']);
+        self::assertSame(1, $summary['counters']['condensed'], 'Une seule condensation, sur les 12 premiers enregistrements.');
+        self::assertCount(1, $calls, 'Un seul appel teacher /chat/completions avec une base.');
+        self::assertStringContainsString('/chat/completions', $calls[0]['url']);
+    }
+
+    public function testWithBaseWrittenDraftStillFollowsContractHeaderAndSha256(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $calls = [];
+        $builder = $this->builder($this->capturingTeacherHandler($calls));
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true, null, ['chat'], self::BASE_BODY);
+
+        self::assertNotNull($summary['output_path']);
+        $name = basename((string) $summary['output_path']);
+        self::assertMatchesRegularExpression('/^context-draft-v1-[0-9a-f]{12}\.md$/', $name, 'Le brouillon garde le contrat version + empreinte courte.');
+        $content = (string) file_get_contents($summary['output_path']);
+        $lines = explode("\n", $content);
+        self::assertSame('<!-- context: v1 -->', $lines[0]);
+        $body = implode("\n", array_slice($lines, 2));
+        $body = preg_replace('/\n$/', '', $body);
+        self::assertSame('<!-- sha256: '.hash('sha256', $body).' -->', $lines[1]);
+    }
+
+    public function testWithBaseSummaryExposesSha256AndCharsOfTheBase(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $calls = [];
+        $builder = $this->builder($this->capturingTeacherHandler($calls));
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, true, null, ['chat'], self::BASE_BODY);
+
+        self::assertSame(hash('sha256', self::BASE_BODY), $summary['base']['sha256']);
+        self::assertSame(mb_strlen(self::BASE_BODY), $summary['base']['chars']);
+    }
+
+    public function testWithoutBaseSummaryBaseIsNull(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $builder = $this->builder();
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, false);
+
+        self::assertNull($summary['base'], 'Sans base, le résumé expose base = null.');
+    }
+
+    public function testWhitespaceOnlyBaseIsIgnoredAndBehavesLikeNoBase(): void
+    {
+        $this->writeInput($this->record(self::FRENCH_ANSWER));
+        $builder = $this->builder();
+
+        $summary = $builder->build([$this->inputPath], $this->outputDir, false, null, ['chat'], "  \n\t ");
+
+        self::assertNull($summary['base'], 'Une base faite d\'espaces est normalisée en null.');
+        self::assertSame('dry_run', $summary['stop_reason'], 'Le comportement reste celui du mode sans base (aucun appel, simulation).');
+        self::assertNull($summary['output_path'], 'Aucun fichier écrit en simulation.');
+    }
 }
