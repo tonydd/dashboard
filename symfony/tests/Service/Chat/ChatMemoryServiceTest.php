@@ -14,6 +14,8 @@ use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatMiddlewareClient;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -99,6 +101,37 @@ final class ChatMemoryServiceTest extends TestCase
         $service2 = $this->buildService([new MockResponse('busy', ['http_code' => 409])]);
         $service2->summarize($message2);
         self::assertNull($message2->getSummary(), 'Échec middleware : champs laissés à null, le sweep retentera.');
+    }
+
+    public function testSummarizeCountsFailedAttemptsAndAbandonsAtMaxAttempts(): void
+    {
+        $message = $this->assistantMessage('Réponse');
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{level: mixed, message: string, context: array<string, mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = ['level' => $level, 'message' => (string) $message, 'context' => $context];
+            }
+        };
+
+        // Backend local occupé : l'appel échoue, rien n'est résumé.
+        $service = $this->buildService([new MockResponse('busy', ['http_code' => 409])], null, null, $logger);
+        $service->summarize($message);
+
+        self::assertSame(1, $message->getSummaryAttempts(), 'Un échec incrémente le compteur.');
+        self::assertNull($message->getSummary());
+        self::assertCount(1, $logger->records);
+        self::assertSame(1, $logger->records[0]['context']['attempts']);
+
+        // Dernière tentative autorisée : le message est abandonné, le sweep ne le reprendra plus.
+        $message->setSummaryAttempts(ChatMessageRepository::MAX_SUMMARY_ATTEMPTS - 1);
+        $this->buildService([new MockResponse('busy', ['http_code' => 409])], null, null, $logger)->summarize($message);
+
+        self::assertSame(ChatMessageRepository::MAX_SUMMARY_ATTEMPTS, $message->getSummaryAttempts());
+        $last = $logger->records[count($logger->records) - 1];
+        self::assertStringContainsString('abandonné', $last['message'], 'Au plafond, le log annonce l\'abandon au lieu d\'un nouveau passage du sweep.');
     }
 
     public function testFindRelevantMemoriesScoresByCommonKeywordsAndCapsAtMax(): void
@@ -393,7 +426,7 @@ final class ChatMemoryServiceTest extends TestCase
     }
 
     /** @param MockResponse[] $responses */
-    private function buildService(array $responses, ?ChatMessageRepository $repository = null, ?ChatUserProfileRepository $profiles = null): ChatMemoryService
+    private function buildService(array $responses, ?ChatMessageRepository $repository = null, ?ChatUserProfileRepository $profiles = null, ?LoggerInterface $logger = null): ChatMemoryService
     {
         $em = $this->createMock(EntityManagerInterface::class);
         $em->method('flush');
@@ -404,7 +437,7 @@ final class ChatMemoryServiceTest extends TestCase
             $repository ?? $this->createMock(ChatMessageRepository::class),
             $profiles ?? $this->createMock(ChatUserProfileRepository::class),
             new ChatMiddlewareClient($httpClient, 'http://127.0.0.1:8090', 'token'),
-            new NullLogger(),
+            $logger ?? new NullLogger(),
         );
     }
 

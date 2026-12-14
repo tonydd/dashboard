@@ -106,9 +106,14 @@ final class ChatMessageRepositoryTest extends KernelTestCase
         $recent->setFinishedAt(new \DateTimeImmutable('-30 seconds'));
         $summarized = $this->assistantDone($conv, 'déjà résumé', ['x']);
         $summarized->setFinishedAt(new \DateTimeImmutable('-30 minutes'));
+        // Abandonné par le sweep après le plafond de tentatives : plus réélu.
+        $exhausted = $this->assistantDone($conv, 'abandonné', null);
+        $exhausted->setFinishedAt(new \DateTimeImmutable('-30 minutes'));
+        $exhausted->setSummaryAttempts(ChatMessageRepository::MAX_SUMMARY_ATTEMPTS);
         $em->persist($old);
         $em->persist($recent);
         $em->persist($summarized);
+        $em->persist($exhausted);
         $em->flush();
 
         try {
@@ -117,8 +122,9 @@ final class ChatMessageRepositoryTest extends KernelTestCase
             self::assertContains($old->getId(), $ids, 'Réponse terminée depuis plus d’1 min : retenu.');
             self::assertNotContains($recent->getId(), $ids, 'Réponse terminée depuis 30 s (< 1 min) : exclue.');
             self::assertNotContains($summarized->getId(), $ids, 'Déjà résumé : exclu.');
+            self::assertNotContains($exhausted->getId(), $ids, 'Plafond de tentatives atteint : le sweep ne le reprend plus.');
         } finally {
-            foreach ([$old, $recent, $summarized] as $m) {
+            foreach ([$old, $recent, $summarized, $exhausted] as $m) {
                 $em->remove($m);
             }
             $em->remove($conv);

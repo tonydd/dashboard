@@ -13,6 +13,16 @@ use Doctrine\Persistence\ManagerRegistry;
 /** @extends ServiceEntityRepository<ChatMessage> */
 class ChatMessageRepository extends ServiceEntityRepository
 {
+    /**
+     * Nombre maximal de tentatives de résumé par message : au-delà, le sweep ne
+     * le reprend plus (le résumé restera absent). Le plafond existe parce que
+     * l'échec est silencieux côté Messenger (le handler avale l'exception) :
+     * sans lui, un backend LLM durablement incapable de résumer rejouait les
+     * mêmes messages à chaque minute, indéfiniment. Réarmement volontaire :
+     * `app:chat:summarize --message-id=N` ou `--reset-attempts`.
+     */
+    public const MAX_SUMMARY_ATTEMPTS = 5;
+
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, ChatMessage::class);
@@ -111,7 +121,9 @@ class ChatMessageRepository extends ServiceEntityRepository
      * Messages assistant terminés (done) sans résumé, terminés (réponse de
      * l'agent) depuis plus de $olderThanMinutes minutes — cibles du sweep de
      * mémoire (filet de sécurité). La jointure interne exclut les messages
-     * orphelins (conversation supprimée entre-temps).
+     * orphelins (conversation supprimée entre-temps). Les messages qui ont
+     * déjà atteint MAX_SUMMARY_ATTEMPTS échecs sont écartés : ils ne seront
+     * repris que par un réarmement explicite.
      *
      * @return ChatMessage[]
      */
@@ -124,15 +136,39 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->andWhere('m.role = :role')
             ->andWhere('m.status = :status')
             ->andWhere('m.summary IS NULL')
+            ->andWhere('m.summaryAttempts < :maxAttempts')
             ->andWhere('m.finishedAt IS NOT NULL')
             ->andWhere('m.finishedAt < :cutoff')
             ->setParameter('role', ChatMessageRole::Assistant)
             ->setParameter('status', ChatMessageStatus::Done)
+            ->setParameter('maxAttempts', self::MAX_SUMMARY_ATTEMPTS)
             ->setParameter('cutoff', $cutoff)
             ->orderBy('m.id', 'ASC')
             ->setMaxResults($limit)
             ->getQuery()
             ->getResult();
+    }
+
+    /**
+     * Réarme les messages abandonnés par le sweep (compteur au plafond, résumé
+     * toujours absent) après correction de la cause — geste d'opérateur, via
+     * `app:chat:summarize --reset-attempts`. Retourne le nombre de messages
+     * réarmés.
+     */
+    public function resetExhaustedSummaryAttempts(): int
+    {
+        return (int) $this->getEntityManager()->createQueryBuilder()
+            ->update(ChatMessage::class, 'm')
+            ->set('m.summaryAttempts', '0')
+            ->where('m.role = :role')
+            ->andWhere('m.status = :status')
+            ->andWhere('m.summary IS NULL')
+            ->andWhere('m.summaryAttempts >= :maxAttempts')
+            ->setParameter('role', ChatMessageRole::Assistant->value)
+            ->setParameter('status', ChatMessageStatus::Done->value)
+            ->setParameter('maxAttempts', self::MAX_SUMMARY_ATTEMPTS)
+            ->getQuery()
+            ->execute();
     }
 
     /** Dernier message user précédant un message assistant donné (question à l'origine de la réponse). */

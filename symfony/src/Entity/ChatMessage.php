@@ -48,6 +48,15 @@ class ChatMessage
     #[ORM\Column(type: Types::JSON, nullable: true)]
     private ?array $keywords = null;
 
+    /**
+     * Nombre de tentatives de résumé déjà échouées. Le sweep cesse de reprendre
+     * le message au-delà de ChatMessageRepository::MAX_SUMMARY_ATTEMPTS : sans
+     * ce plafond, un backend LLM durablement incapable de résumer (profil à
+     * raisonnement, backend indisponible) faisait boucler le sweep sans fin.
+     */
+    #[ORM\Column(type: Types::SMALLINT, options: ['default' => 0])]
+    private int $summaryAttempts = 0;
+
     /** Mode recherche : sources web utilisées (id/titre/url), citations [n] dans le contenu. */
     #[ORM\Column(type: Types::JSON, nullable: true)]
     private ?array $sources = null;
@@ -184,6 +193,18 @@ class ChatMessage
     public function setKeywords(?array $keywords): static
     {
         $this->keywords = $keywords;
+
+        return $this;
+    }
+
+    public function getSummaryAttempts(): int
+    {
+        return $this->summaryAttempts;
+    }
+
+    public function setSummaryAttempts(int $summaryAttempts): static
+    {
+        $this->summaryAttempts = $summaryAttempts;
 
         return $this;
     }

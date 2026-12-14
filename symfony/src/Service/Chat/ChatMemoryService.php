@@ -72,7 +72,9 @@ final readonly class ChatMemoryService
      * profil consolidé de l'utilisateur (même appel LLM, même flush) et
      * renomme la conversation (titre court généré) si elle porte encore le
      * titre par défaut. En cas d'échec (middleware occupé/indisponible, JSON
-     * invalide), laisse les champs à null : le sweep retentera plus tard.
+     * invalide), laisse les champs à null et incrémente le compteur de
+     * tentatives : le sweep retentera jusqu'à ChatMessageRepository::
+     * MAX_SUMMARY_ATTEMPTS, puis abandonnera le message.
      */
     public function summarize(ChatMessage $message): void
     {
@@ -95,7 +97,8 @@ final readonly class ChatMemoryService
             if ($data === null) {
                 // Sans ce log, une réponse non-JSON (ex. tronquée par max_tokens)
                 // échouerait silencieusement et la mémoire ne se mettrait plus à jour.
-                $this->logger->warning('Chat : résumé LLM invalide (JSON non parsable), le sweep retentera.');
+                $this->registerSummaryFailure($message, 'Chat : résumé LLM invalide (JSON non parsable), le sweep retentera.');
+
                 return;
             }
             [$summary, $keywords, $title] = $data;
@@ -110,9 +113,42 @@ final readonly class ChatMemoryService
             }
             $this->em->flush();
         } catch (\Throwable $e) {
-            // Échec : le sweep retentera. On log le motif (jamais le contenu).
-            $this->logger->warning('Chat : summarize a échoué, le sweep retentera.', ['exception' => $e::class, 'message' => $e->getMessage()]);
+            // Échec : le sweep retentera (jusqu'au plafond de tentatives). On
+            // log le motif, jamais le contenu.
+            $this->registerSummaryFailure($message, 'Chat : summarize a échoué, le sweep retentera.', ['exception' => $e::class, 'message' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * Enregistre un échec de résumé : incrémente le compteur de tentatives du
+     * message (persisté, plafonné) et log le motif — jamais le contenu.
+     *
+     * Au plafond (ChatMessageRepository::MAX_SUMMARY_ATTEMPTS) le sweep cesse
+     * de reprendre le message : c'est la seule chose qui arrête la boucle, le
+     * handler Messenger avalant l'exception (aucun échec côté `failed`), et un
+     * message resté `summary IS NULL` sinon réélu à chaque tick.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function registerSummaryFailure(ChatMessage $message, string $logMessage, array $context = []): void
+    {
+        $attempts = min($message->getSummaryAttempts() + 1, ChatMessageRepository::MAX_SUMMARY_ATTEMPTS);
+        $message->setSummaryAttempts($attempts);
+        try {
+            $this->em->flush();
+        } catch (\Throwable) {
+            // Un compteur non persisté ne doit pas masquer l'échec d'origine.
+        }
+
+        $context['attempts'] = $attempts;
+        $context['max_attempts'] = ChatMessageRepository::MAX_SUMMARY_ATTEMPTS;
+        if ($attempts >= ChatMessageRepository::MAX_SUMMARY_ATTEMPTS) {
+            $this->logger->warning('Chat : résumé abandonné après le plafond de tentatives, nouvel essai manuel via app:chat:summarize --message-id.', $context);
+
+            return;
+        }
+
+        $this->logger->warning($logMessage, $context);
     }
 
     /**
