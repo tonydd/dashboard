@@ -268,10 +268,18 @@ final class FillRunnerTest extends TestCase
         self::assertSame('Tu es un assistant écrit à la main pour le test.', $first['messages'][0]['content'], 'La première complétion embarque le system de la tâche importée.');
         self::assertSame('Question manuelle de test ?', $first['messages'][1]['content']);
 
-        $lines = explode("\n", trim((string) file_get_contents($this->root.'/output/'.date('Y-m-d').'.training.jsonl')));
-        $firstRecord = json_decode($lines[0], true);
-        self::assertSame('manuel_recherche_premier', $firstRecord['topic'], 'Le premier enregistrement exporté porte le topic de la tâche importée.');
-        self::assertSame('synthetic', $firstRecord['origin']);
+        // L'export est trié par empreinte de tour (DistillExporter::exportDay(),
+        // ksort) : l'ordre des lignes n'est pas l'ordre d'exécution et dépend de
+        // la date cible embarquée dans l'empreinte. La tâche importée est donc
+        // retrouvée par son topic, au lieu d'être supposée en première ligne
+        // (l'antériorité d'exécution est déjà vérifiée par $completions[0]).
+        $records = array_map(
+            static fn (string $line): array => json_decode($line, true),
+            explode("\n", trim((string) file_get_contents($this->root.'/output/'.date('Y-m-d').'.training.jsonl'))),
+        );
+        $imported = array_values(array_filter($records, static fn (array $record): bool => 'manuel_recherche_premier' === ($record['topic'] ?? null)));
+        self::assertCount(1, $imported, 'La tâche importée est exportée sous son propre topic.');
+        self::assertSame('synthetic', $imported[0]['origin']);
         self::assertSame(1, $summary['counters']['imported']);
         self::assertSame(4, $summary['counters']['planned'], '1 importée + 3 générées (plafond journalier = 3).');
         self::assertSame(3, $summary['counters']['requested'], 'La tâche importée consomme le même quota que les synthétiques.');
