@@ -39,7 +39,7 @@
   --panel: var(--surface);
   --panel-border: var(--border);
   /* Widgets de la tablette : verre gris foncé translucide au-dessus du fond */
-  --glass-bg: rgb(30 41 51 / 55%);
+  --glass-bg: rgb(30 41 51 / 70%);
   --glass-border: rgb(255 255 255 / 14%);
   /* Reflet clair entre les deux passes de l'anneau d'état animé */
   --state-gap: rgb(27 39 51 / 55%);
@@ -239,8 +239,6 @@ textarea:focus-visible {
   border: var(--widget-border-width) solid var(--glass-border);
   border-radius: var(--radius);
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
   color: var(--text);
   cursor: pointer;
   font-size: 20px;
@@ -361,10 +359,10 @@ textarea:focus-visible {
   box-shadow: var(--shadow);
 }
 
-/* Sur la tablette, widgets et minuteries sont un verre gris foncé translucide
- * posé directement sur la photo de fond : la palette locale passe en clair
- * pour rester lisible, sans toucher aux mêmes composants sur /status et les
- * écrans d'administration. */
+/* Sur la tablette, widgets et minuteries sont un gris foncé translucide posé
+ * directement sur la photo de fond (pas de flou d'arrière-plan, trop coûteux
+ * sur les vieilles tablettes) : la palette locale passe en clair pour rester
+ * lisible, sans toucher aux mêmes composants sur /status et les écrans d'administration. */
 .tablet-page .widget,
 .tablet-page .timer {
   --text: #f4f0e9;
@@ -373,22 +371,11 @@ textarea:focus-visible {
   --accent-cool: #93d6c6;
   --border: rgb(255 255 255 / 16%);
   --state-alert: #ff6b6b;
-  --state-gap: rgb(244 240 233 / 55%);
+  --state-gap: #f4f0e9;
   background: var(--glass-bg);
   border-color: var(--glass-border);
   color: var(--text);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
-}
-
-/* Navigateurs sans backdrop-filter : verre nettement plus opaque pour que la
- * photo de fond ne nuise jamais à la lisibilité du texte. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .tablet-page .widget,
-  .tablet-page .timer {
-    background: rgb(30 41 51 / 92%);
-  }
 }
 
 /*
