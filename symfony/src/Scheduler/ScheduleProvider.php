@@ -62,7 +62,7 @@ class ScheduleProvider implements ScheduleProviderInterface
             // Resynchronisation de la configuration du middleware LLM (détection
             // de dérive vers les logs) : un simple GET /admin/config, minute 7 de
             // chaque quart d'heure pour éviter la minute pleine chargée.
-            RecurringMessage::cron('7 */15 * * * *', new ChatConfigSyncMessage()),
+            RecurringMessage::cron('7 */15 * * *', new ChatConfigSyncMessage()),
             // Horaire décalé (minute 40) : les conversions ffmpeg peuvent durer
             // plusieurs minutes, ce balayage rattrape les fichiers orphelins et
             // les dépassements du budget d'espace média caméra.
