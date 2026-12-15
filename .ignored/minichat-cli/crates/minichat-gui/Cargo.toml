@@ -1,0 +1,29 @@
+[package]
+name = "minichat-gui"
+description = "Interface graphique de bureau du minichat du tableau de bord"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "minichat_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "minichat-gui"
+path = "src/main.rs"
+
+[dependencies]
+minichat-core.workspace = true
+eframe.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Plateau système et notifications : Linux uniquement. `ksni` est Rust pur (D-Bus via zbus, pas
+# de bibliothèque C ni de pkg-config) ; `notify-rust` passe par D-Bus aussi. Sur les autres
+# cibles, les modules `tray` et `notify` se réduisent à des fonctions neutres (pas d'échec de
+# compilation Windows, pas de notification).
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4.19"
+ksni = { version = "0.3", features = ["blocking"] }

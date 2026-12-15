@@ -1,0 +1,23 @@
+[package]
+name = "minichat-core"
+description = "Client du minichat du tableau de bord : session, conversations, messages et flux SSE"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# `cdylib` produit `libminichat_core.so`, chargé par l'application Android ; `lib` reste la cible
+# utilisée par la CLI desktop et les tests.
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = []
+# Pont JNI de l'application Android : ajoute une dépendance, jamais nécessaire au desktop.
+jni = ["dep:jni"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+jni = { version = "0.21", optional = true }

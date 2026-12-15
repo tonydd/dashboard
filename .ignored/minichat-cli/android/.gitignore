@@ -1,0 +1,12 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+
+# Bibliothèques natives générées par cargo ndk (jamais commitées)
+/app/src/main/jniLibs

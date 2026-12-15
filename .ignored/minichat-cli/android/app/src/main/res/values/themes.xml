@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Thème de lancement en mode clair uniquement : la Compose UI impose ensuite son propre
+         thème Material 3. Pas d'ActionBar ; le fond de fenêtre reprend le clair pour ne pas
+         contraster avec le schéma Compose (values-night fournit l'équivalent sombre). -->
+    <style name="Theme.Minichat" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
