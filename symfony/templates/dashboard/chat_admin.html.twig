@@ -427,6 +427,53 @@
             </tbody>
           </table>
 
+          <h3>Budget de jetons effectif (lecture seule) <span class="admin-badge is-busy">lecture seule</span></h3>
+          <p class="chat-admin-help">
+            Contexte serveur = {{ server.ctx ?? '—' }} jetons, raisonnement serveur = {{ server.reasoning ?? '—' }},
+            budget de raisonnement = {{ server.reasoning_budget ?? '—' }} jetons.
+          </p>
+          <table class="chat-admin-table">
+            <caption>Budget réellement disponible par profil : quand le thinking est actif, ses tokens comptent dans le max_tokens du profil.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Profil</th>
+                <th scope="col">Jetons max</th>
+                <th scope="col">Thinking</th>
+                <th scope="col">Budget de contenu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for name, profile in profiles|merge(legacyProfiles|default({})) %}
+              {% set budgetThinkingOn = serverLetsProfilesDecide and profile.reasoning_effort != 'none' %}
+              {% set thinkingTokens = budgetThinkingOn ? min(server.reasoning_budget ?? 0, profile.max_tokens ?? 0) : 0 %}
+              <tr>
+                <th scope="row"><code>{{ name }}</code></th>
+                <td>{{ profile.max_tokens ?? '—' }}</td>
+                <td>
+                  {% if budgetThinkingOn %}
+                    <span class="admin-badge is-busy">activé</span>
+                    {% if profile.max_tokens is not null %}· {{ thinkingTokens }} jetons de thinking{% endif %}
+                  {% else %}
+                    <span class="admin-badge is-ok">coupé</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if profile.max_tokens is not null %}{{ max(profile.max_tokens - thinkingTokens, 0) }}{% else %}—{% endif %}
+                </td>
+              </tr>
+              {% if budgetThinkingOn and profile.max_tokens is not null and server.reasoning_budget is not null and profile.max_tokens <= server.reasoning_budget %}
+              <tr>
+                <td colspan="4">⚠ max_tokens ≤ budget de raisonnement : la réponse visible peut revenir vide (c'est la panne de /chat du 2026-12-15).</td>
+              </tr>
+              {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+          <p class="chat-admin-help">
+            Si le middleware fournit une valeur de profil, elle remplace le max_tokens calculé par niveau dans le
+            dashboard : ce que vous enregistrez ici gagne sur les défauts du dashboard.
+          </p>
+
           <p class="chat-admin-help">
             « Local » est le niveau unique du chat public (fusion des anciens Recherche, Réflexion et Investigation).
             « Interne » sert aux appels techniques du dashboard (planification, résumés de conversation, titres) — le
