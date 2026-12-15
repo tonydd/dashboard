@@ -46,24 +46,30 @@ class ChatAdminController extends AbstractController
      */
     private const LEGACY_PROFILES = ['standard', 'deep', 'research'];
 
-    /** Défauts des profils (miroir de llm_config.py, affichés si le middleware est injoignable). */
+    /**
+     * Défauts des profils, affichés si le middleware est injoignable (le bandeau
+     * « middleware injoignable » doit rester visible : ces valeurs ne sont pas
+     * nécessairement les réelles). Relevé de la config live du middleware
+     * (home-server, /var/lib/local-research-agent/llm-config.json) le 2026-12-15 ;
+     * la détection de dérive périodique est dans ChatAdminService::syncConfig().
+     */
     private const DEFAULT_PROFILES = [
-        'fast' => ['max_tokens' => 350, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'fast_low' => ['max_tokens' => 800, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'local' => ['max_tokens' => 4096, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'standard' => ['max_tokens' => 700, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'deep' => ['max_tokens' => 3000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'research' => ['max_tokens' => 8000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'fast' => ['max_tokens' => 1024, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'fast_low' => ['max_tokens' => 1536, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'local' => ['max_tokens' => 4096, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'standard' => ['max_tokens' => 1536, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'deep' => ['max_tokens' => 4096, 'temperature' => 0.1, 'top_p' => 0.8, 'reasoning_effort' => 'medium', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'research' => ['max_tokens' => 8000, 'temperature' => 0.05, 'top_p' => 0.95, 'reasoning_effort' => 'high', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'assistant' => ['max_tokens' => 2000, 'temperature' => 0.15, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
-        'office' => ['max_tokens' => 4000, 'temperature' => 0.2, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
+        'office' => ['max_tokens' => 4000, 'temperature' => 0.2, 'top_p' => 0.9, 'reasoning_effort' => 'medium', 'top_k' => null, 'repeat_penalty' => null, 'extra' => []],
         'classify' => ['max_tokens' => 500, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'none', 'top_k' => 50, 'repeat_penalty' => 1.1, 'extra' => []],
         'classify_low' => ['max_tokens' => 1000, 'temperature' => 0.1, 'top_p' => 0.9, 'reasoning_effort' => 'low', 'top_k' => 50, 'repeat_penalty' => 1.1, 'extra' => []],
     ];
 
-    /** Défauts serveur (miroir de llm_config.py). */
+    /** Défauts serveur, même principe que DEFAULT_PROFILES (relevé live du 2026-12-15). */
     private const DEFAULT_SERVER = [
-        'model' => 'LiquidAI/LFM3-1.7B-GGUF:Q4_K_M',
-        'ctx' => 32768,
+        'model' => '/var/lib/local-research-agent/models/LFM2.5-8B-A1B-Q4_0.gguf',
+        'ctx' => 16384,
         'threads' => 4,
         'threads_batch' => 4,
         'parallel' => 1,
@@ -71,7 +77,7 @@ class ChatAdminController extends AbstractController
         'top_k' => 50,
         'repeat_penalty' => 1.1,
         'reasoning' => 'auto',
-        'reasoning_budget' => 256,
+        'reasoning_budget' => 600,
         'extra_args' => [],
     ];
 

@@ -13,6 +13,7 @@ use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
 use App\Scheduler\Message\WeatherSnapshotMessage;
 use App\Scheduler\Message\AirQualityMessage;
+use App\Scheduler\Message\ChatConfigSyncMessage;
 use App\Scheduler\Message\ChatDailyProfileMessage;
 use App\Scheduler\Message\ChatMemorySweepMessage;
 use App\Scheduler\Message\ChatStaleGenerationSweepMessage;
@@ -58,6 +59,10 @@ class ScheduleProvider implements ScheduleProviderInterface
             // d'heure.
             RecurringMessage::cron('30 4 * * *', new ChatDailyProfileMessage(), new \DateTimeZone('Europe/Paris')),
             RecurringMessage::cron('* * * * *', new ChatStaleGenerationSweepMessage()),
+            // Resynchronisation de la configuration du middleware LLM (détection
+            // de dérive vers les logs) : un simple GET /admin/config, minute 7 de
+            // chaque quart d'heure pour éviter la minute pleine chargée.
+            RecurringMessage::cron('7 */15 * * * *', new ChatConfigSyncMessage()),
             // Horaire décalé (minute 40) : les conversions ffmpeg peuvent durer
             // plusieurs minutes, ce balayage rattrape les fichiers orphelins et
             // les dépassements du budget d'espace média caméra.

@@ -19,6 +19,7 @@ use App\Service\Chat\ChatConversationService;
 use App\Service\Chat\ChatDefaultModeService;
 use App\Service\Chat\ChatMemoryService;
 use App\Service\Chat\ChatProUsageService;
+use App\Service\Chat\ChatResearchService;
 use App\Service\Chat\ChatStreamRelay;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -57,7 +58,7 @@ class ChatController extends AbstractController
         }
         $stored = $this->keyValues->getValue(KeyValueKey::ChatPriorityEngines);
 
-        return $this->json(['engines' => is_array($stored) ? array_values($stored) : ['wikipedia.org', 'reddit.com']]);
+        return $this->json(['engines' => is_array($stored) ? array_values($stored) : ChatResearchService::DEFAULT_PRIORITY_ENGINES]);
     }
 
     #[Route('/priority-engines', name: 'api_chat_priority_engines_put', methods: ['PUT'])]

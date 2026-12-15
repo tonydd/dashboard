@@ -54,6 +54,11 @@ final readonly class ChatMiddlewareClient
 
     /**
      * @param array<int, array{role: string, content: string}> $messages
+     * @param int $maxTokens plafond de tokens demandé — indicatif : le profil
+     *        middleware ($level) remplace cette valeur quand il définit son
+     *        propre max_tokens (invariant 2026-12-15, contrat
+     *        dashboard--middleware-bridge--research-middleware--tunnel) ; les
+     *        tokens de thinking comptent dans ce plafond.
      * @param string|null $level profil de génération local (standard|deep, ou profil interne « fast ») transmis
      *                           au middleware, qui applique les paramètres llama.cpp ; null = aucun
      * @return string contenu textuel de la réponse

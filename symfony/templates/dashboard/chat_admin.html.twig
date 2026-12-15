@@ -35,7 +35,7 @@
     help: 'Le levier le plus impactant du profil : il coupe ou active la phase de réflexion pour ce mode seulement.',
     fields: [
       {key: 'reasoning_effort', label: 'Raisonnement (thinking)', type: 'select', options: ['none', 'low', 'medium', 'high'],
-       help: 'none = phase de réflexion coupée pour ce mode : réponse immédiate, ≈5× plus rapide (mesuré : ~3 s au lieu de ~18-25 s). low/medium/high = thinking activé — sur le petit modèle LFM3 les trois niveaux sont quasi indifférenciés : pour faire varier l’intensité, jouez sur le budget raisonnement serveur (section 5).'},
+       help: 'none = phase de réflexion coupée pour ce mode : réponse immédiate (sauter le thinking réduit nettement la latence). low/medium/high = thinking activé — l’intensité réelle se règle par le budget raisonnement serveur (section 5) ; l’effet propre à chaque niveau dépend du modèle chargé.'},
     ],
   },
   {
@@ -43,7 +43,7 @@
     help: 'Plafond technique de la réponse. Les limites de mots rédactionnelles se règlent dans la section 7.',
     fields: [
       {key: 'max_tokens', label: 'max_tokens (tokens)', type: 'number',
-       help: 'Plafond de tokens produits pour cette réponse, thinking inclus quand il est actif (au-delà, réponse coupée net : réponses abruptes ou vides = l’augmenter ; pour raccourcir au quotidien, préférez les limites de mots de la section 7). Défauts : 350 (Interne), 800 (Interne relances), 4096 (Local), 2000 (Assistant), 4000 (Bureau). Valeurs : 1 à 32768.'},
+       help: 'Plafond de tokens produits pour cette réponse, thinking inclus quand il est actif (au-delà, réponse coupée net : réponses abruptes ou vides = l’augmenter ; pour raccourcir au quotidien, préférez les limites de mots de la section 7). Les valeurs en vigueur par profil sont affichées dans les tableaux de cette section.'},
     ],
   },
   {
@@ -55,9 +55,9 @@
       {key: 'top_p', label: 'top_p', type: 'number', step: '0.01',
        help: '« Nucleus sampling » : ne garde que les mots dont la probabilité cumulée atteint cette valeur (0.9 = 90 %). Baisser (0.8) = plus sûr et plus plat ; monter (0.95+) = plus varié. Valeurs : 0 à 1.'},
       {key: 'top_k', label: 'top_k', type: 'number',
-       help: 'Limite le tirage aux K mots les plus probables. Vide = défaut du serveur (50). Peu d’impact en pratique : laisser vide en cas de doute.'},
+       help: 'Limite le tirage aux K mots les plus probables. Vide = défaut du serveur (section 5). Peu d’impact en pratique : laisser vide en cas de doute.'},
       {key: 'repeat_penalty', label: 'repeat_penalty', type: 'number', step: '0.01',
-       help: 'Pénalise les mots déjà produits (1.0 = aucune pénalité). Vide = défaut du serveur (1.1). Au-dessus de 1.2 le français se dégrade ; en-dessous de 1.0 les répétitions reviennent. Valeurs : 0 à 4.'},
+       help: 'Pénalise les mots déjà produits (1.0 = aucune pénalité). Vide = défaut du serveur (section 5). Au-dessus de 1.2 le français se dégrade ; en-dessous de 1.0 les répétitions reviennent. Valeurs : 0 à 4.'},
     ],
   },
   {
@@ -80,7 +80,7 @@
       {key: 'reasoning', label: 'Raisonnement serveur', type: 'select', options: ['auto', 'none'],
        help: 'auto (recommandé) = chaque requête décide du thinking via le raisonnement de son profil — c’est le seul mode où les profils fonctionnent. none = thinking coupé côté serveur pour tout le monde, y compris les profils « activé » (seul un chat_template_kwargs explicite le réactive).'},
       {key: 'reasoning_budget', label: 'Budget raisonnement (tokens) — intensité réelle du thinking', type: 'number',
-       help: 'Plafond de tokens de thinking par réponse : LA vraie molette d’intensité (low/medium/high des profils ne la font pas varier). Mesuré : 512 = bon équilibre ; en dessous de ~300 le thinking est tronqué et le raisonnement déborde dans la réponse visible ; 2048 = le petit modèle peut épuiser tout le budget sans conclure (réponses vides). Défaut : 512. Valeurs : 0 à 8192.'},
+       help: 'Plafond de tokens de thinking par réponse : LA vraie molette d’intensité (low/medium/high des profils ne la font pas varier). Trop bas = thinking tronqué, le raisonnement déborde dans la réponse visible (le modèle « raisonne à voix haute ») ; trop haut = risque d’épuiser tout le budget sans conclure (réponses vides, mesuré sur l’ancien modèle 1,7 B). La valeur en vigueur s’affiche dans le « Budget de jetons effectif » de la section 4. Valeurs : 0 à 8192.'},
     ],
   },
   {
@@ -88,9 +88,9 @@
     help: 'Ce qui est chargé en mémoire au démarrage. Un identifiant ou un contexte invalide empêche le démarrage : le superviseur annule et relance l’ancienne configuration.',
     fields: [
       {key: 'model', label: 'Modèle (Dépôt/Modèle-GGUF:QUANT)', type: 'text',
-       help: 'Modèle chargé au démarrage, format Hugging Face « Dépôt/Modèle-GGUF:QUANT ». Actuel : LiquidAI/LFM3-1.7B-GGUF:Q4_K_M (Q4_K_M = 4 bits ≈ 1,1 Go — déjà le quant le plus compressé publié par Liquid ; les tokens/s sont limités par la bande passante mémoire, pas par la RAM). ⚠ Identifiant introuvable = démarrage échoué.'},
+       help: 'Modèle chargé au démarrage : identifiant Hugging Face « Dépôt/Modèle-GGUF:QUANT » ou chemin local d’un fichier GGUF (valeur en vigueur affichée dans le champ). La vitesse est limitée par la bande passante mémoire, pas par la RAM. ⚠ Identifiant introuvable = démarrage échoué.'},
       {key: 'ctx', label: 'Contexte — ctx (tokens)', type: 'number',
-       help: 'Taille du contexte, partagée entre prompt (sources + historique) et réponse. Plus grand = plus de sources vues, plus de RAM (KV cache) ; en dessous de 8192 les réponses longues du mode Local, riches en sources, risquent d’être tronquées. Défaut : 32768. Valeurs : 512 à 131072.'},
+       help: 'Taille du contexte, partagée entre prompt (sources + historique) et réponse. Plus grand = plus de sources vues, plus de RAM (KV cache) ; en dessous de 8192 les réponses longues du mode Local, riches en sources, risquent d’être tronquées. Valeurs : 512 à 131072.'},
     ],
   },
   {
@@ -98,9 +98,9 @@
     help: 'Sans gain mesuré au-delà des valeurs actuelles sur DELL-SERVER-HOME : la génération est limitée par la bande passante mémoire, pas par le CPU.',
     fields: [
       {key: 'threads', label: 'Threads génération — -t', type: 'number',
-       help: 'Threads CPU de la génération token par token. Mettre le nombre de cœurs physiques (4 sur DELL-SERVER-HOME) — mesuré : -t 7 (hyperthreads) n’apporte aucun gain (15,7 vs 15,8 tok/s).'},
+       help: 'Threads CPU de la génération token par token. Mettre le nombre de cœurs physiques (4 sur DELL-SERVER-HOME) — mesuré : les hyperthreads n’apportent aucun gain.'},
       {key: 'threads_batch', label: 'Threads ingestion prompt — -tb', type: 'number',
-       help: 'Threads du traitement par lots du prompt, avant la génération. Peut être plus élevé que les threads de génération. Défaut : 4.'},
+       help: 'Threads du traitement par lots du prompt, avant la génération. Peut être plus élevé que les threads de génération.'},
       {key: 'parallel', label: 'Slots parallèles — -np', type: 'number',
        help: 'Générations simultanées acceptées. Le Minichat traite un échange à la fois (verrou 409 côté middleware) : laissez 1 — chaque slot divise le contexte disponible.'},
     ],
@@ -110,11 +110,11 @@
     help: 'Utilisés seulement quand une requête ne précise rien : les profils ci-dessus les surchargent. Sert surtout aux autres clients du serveur LLM.',
     fields: [
       {key: 'temp', label: 'temperature (défaut serveur)', type: 'number', step: '0.01',
-       help: 'Défaut serveur quand une requête ne précise pas la temperature — les profils la surchargent. Surtout pour les requêtes sans profil (autres clients du serveur LLM). Défaut : 0.1.'},
+       help: 'Défaut serveur quand une requête ne précise pas la temperature — les profils la surchargent. Surtout pour les requêtes sans profil (autres clients du serveur LLM).'},
       {key: 'top_k', label: 'top_k (défaut serveur)', type: 'number',
-       help: 'Défaut serveur de top_k (50), surchargé par les profils quand ils le précisent.'},
+       help: 'Défaut serveur de top_k, surchargé par les profils quand ils le précisent.'},
       {key: 'repeat_penalty', label: 'repeat_penalty (défaut serveur)', type: 'number', step: '0.01',
-       help: 'Défaut serveur de pénalité de répétition (1.1), surchargé par les profils quand ils le précisent.'},
+       help: 'Défaut serveur de pénalité de répétition, surchargé par les profils quand ils le précisent.'},
     ],
   },
   {
@@ -338,7 +338,7 @@
 
       <section id="thinking" class="widget chat-admin-thinking">
         <header class="chat-admin-section-head">
-          <h2 class="chat-admin-section-title"><span class="chat-admin-step">3</span> Raisonnement (thinking) — les 3 leviers, mesurés sur ce serveur</h2>
+          <h2 class="chat-admin-section-title"><span class="chat-admin-step">3</span> Raisonnement (thinking) — les 3 leviers à combiner</h2>
         </header>
         <p class="chat-admin-lead">
           Comprendre ces trois leviers évite les réglages contradictoires : ils se cumulent, et le plus bas des trois
@@ -352,8 +352,8 @@
             </header>
             <p>Le paramètre <code>reasoning_effort</code> de chaque profil agit à la requête suivante, sans redémarrage :</p>
             <ul>
-              <li><strong>none</strong> : thinking coupé, réponse immédiate — <strong>≈5× plus rapide</strong> (mesuré : ~3 s contre ~18-25 s avec thinking). À utiliser partout où la réflexion n’apporte rien (Assistant, appels internes, classifieur).</li>
-              <li><strong>low / medium / high</strong> : thinking activé. Sur LFM3-1.7B les trois niveaux sont <strong>quasi indifférenciés</strong> (même longueur de réflexion) : le choix pertinent est « none vs activé ».</li>
+              <li><strong>none</strong> : thinking coupé, réponse immédiate — gain de latence important (la phase de réflexion est sautée). À utiliser partout où la réflexion n’apporte rien (Assistant, appels internes, classifieur).</li>
+              <li><strong>low / medium / high</strong> : thinking activé. L’intensité réelle se règle par le levier 2 (budget serveur) ; l’effet propre à chaque niveau dépend du modèle chargé.</li>
             </ul>
           </article>
           <article class="chat-admin-think-card">
@@ -363,9 +363,9 @@
             </header>
             <p>La longueur du thinking se règle avec <code>reasoning_budget</code> (section 5) :</p>
             <ul>
-              <li><strong>512</strong> : bon équilibre par défaut.</li>
-              <li><strong>≤ 300</strong> : thinking tronqué — le raisonnement déborde dans la réponse visible (le modèle « raisonne à voix haute », réponses plus longues et moins propres).</li>
-              <li><strong>2048</strong> : déconseillé — le petit modèle peut épuiser tout le budget sans conclure (réponses vides, mesuré).</li>
+              <li>Un budget modéré (quelques centaines de jetons) est un bon point de départ ; la valeur en vigueur est affichée dans la section 5.</li>
+              <li><strong>Trop bas</strong> : thinking tronqué — le raisonnement déborde dans la réponse visible (le modèle « raisonne à voix haute », réponses plus longues et moins propres).</li>
+              <li><strong>Trop haut</strong> : le modèle peut épuiser tout le budget sans conclure (réponses vides, mesuré sur l’ancien modèle 1,7 B).</li>
             </ul>
           </article>
           <article class="chat-admin-think-card">
@@ -461,9 +461,9 @@
                   {% if profile.max_tokens is not null %}{{ max(profile.max_tokens - thinkingTokens, 0) }}{% else %}—{% endif %}
                 </td>
               </tr>
-              {% if budgetThinkingOn and profile.max_tokens is not null and server.reasoning_budget is not null and profile.max_tokens <= server.reasoning_budget %}
+              {% if budgetThinkingOn and profile.max_tokens is not null and server.reasoning_budget is not null and profile.max_tokens < 2 * server.reasoning_budget %}
               <tr>
-                <td colspan="4">⚠ max_tokens ≤ budget de raisonnement : la réponse visible peut revenir vide (c'est la panne de /chat du 2026-12-15).</td>
+                <td colspan="4">⚠ max_tokens &lt; 2 × budget de raisonnement : le thinking mange le plafond, la réponse visible peut revenir vide (c'est la panne de /chat du 2026-12-15 — garder max_tokens ≥ 2 × budget pour les profils avec thinking).</td>
               </tr>
               {% endif %}
               {% endfor %}

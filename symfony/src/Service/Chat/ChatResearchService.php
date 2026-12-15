@@ -12,6 +12,7 @@ use App\Exception\ChatMiddlewareException;
 use App\Repository\ChatMessageRepository;
 use App\Repository\KeyValueRepository;
 use App\Service\Chat\MetaEngine\ChatMetaEngineRegistry;
+use Psr\Log\LoggerInterface;
 
 /**
  * Pipeline local de Minichat (tous les modes « local », pilotés par le niveau
@@ -122,7 +123,7 @@ final readonly class ChatResearchService
      * « wikipedia »/« reddit » ne produisent plus de résultats de liste, mais les
      * URL wikipedia.org/reddit.com restent atteignables via les autres moteurs.
      */
-    private const DEFAULT_PRIORITY_ENGINES = ['wikipedia.org', 'reddit.com'];
+    public const DEFAULT_PRIORITY_ENGINES = ['wikipedia.org', 'reddit.com'];
 
     /**
      * Recherche shopping (tous les modes locaux) : requêtes produit que la
@@ -149,9 +150,11 @@ final readonly class ChatResearchService
      * max_tokens appliqués par le middleware selon le niveau (profils du
      * research-middleware, éditables dans l'admin) : gardés ici comme fallback
      * pour l'estimation de progression/ETA du flux quand aucun snapshot de
-     * configuration n'est disponible (ChatLlmProfiles).
+     * configuration n'est disponible (ChatLlmProfiles). Relevé live du
+     * 2026-12-15 ; ce repli journalise un warning (voir effectiveMaxTokens),
+     * sa dérive se corrige en rouvrant la page admin « Chat IA ».
      */
-    private const LEVEL_MAX_TOKENS = ['local' => 4096, 'standard' => 700, 'deep' => 3000, 'research' => 8000];
+    private const LEVEL_MAX_TOKENS = ['local' => 4096, 'standard' => 1536, 'deep' => 4096, 'research' => 8000];
 
     public const FRENCH_CONTEXT_RULE = '- La question est en français et porte sur le contexte français : appuie-toi prioritairement sur des sources françaises (administration, droit, marché, pratiques en France). Ne cite des sources étrangères (ex. américaines) que si elles sont vraiment pertinentes.';
 
@@ -630,6 +633,11 @@ PROMPT;
             }
         }
 
+        // Repli constant : le snapshot est absent ou incomplet, la valeur affichée
+        // (estimation de progression) peut être fausse — le journaliser plutôt que
+        // dériver en silence.
+        $this->logger?->warning('ChatResearchService.effectiveMaxTokens : aucun snapshot ChatLlmProfiles, fallback LEVEL_MAX_TOKENS ('.$level->value.' => '.(self::LEVEL_MAX_TOKENS[$level->value] ?? 700).').');
+
         return self::LEVEL_MAX_TOKENS[$level->value] ?? 700;
     }
 
@@ -643,6 +651,8 @@ PROMPT;
         // Optionnel : les tests unitaires construisent le service sans factory de
         // méta-moteurs, et un déploiement sans moteur activé reste valide.
         private ?ChatMetaEngineRegistry $metaEngines = null,
+        // Optionnel : journalise le repli LEVEL_MAX_TOKENS (effectiveMaxTokens).
+        private readonly ?LoggerInterface $logger = null,
     ) {
     }
 

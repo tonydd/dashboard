@@ -4,6 +4,7 @@ namespace App\Service\Chat;
 
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -17,6 +18,10 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * Après chaque lecture/écriture réussie, un snapshot des profils est stocké en
  * KeyValue (ChatLlmProfiles) : la génération l'utilise pour estimer la
  * progression du flux (max_tokens effectifs par niveau) sans requête HTTP.
+ *
+ * syncConfig() relit périodiquement la configuration (scheduler + commande
+ * app:chat:config:sync) et journalise en warning tout écart avec le snapshot
+ * précédent — détection des changements faits hors admin.
  */
 final readonly class ChatAdminService
 {
@@ -30,6 +35,8 @@ final readonly class ChatAdminService
         private string $researchMiddlewareUrl,
         private string $researchMiddlewareToken,
         private KeyValueRepository $keyValues,
+        // Optionnel : journalise la dérive détectée par syncConfig() (scheduler).
+        private readonly ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -59,6 +66,92 @@ final readonly class ChatAdminService
         $this->storeSnapshot(['profiles' => $profiles]);
 
         return ['profiles' => $profiles, 'server' => $server];
+    }
+
+    /**
+     * Resynchronisation périodique de la configuration du middleware
+     * (scheduler, minute 7 de chaque quart d'heure, et commande manuelle
+     * app:chat:config:sync) : relit GET /admin/config — fetchConfig() met à jour
+     * le snapshot ChatLlmProfiles — et compare les profils au snapshot précédent.
+     * Un changement fait hors admin (édition directe de llm-config.json sur
+     * home-server) est donc journalisé en warning au lieu de dériver en silence
+     * jusqu'à la prochaine ouverture de la page admin.
+     *
+     * Premier passage sans snapshot : la référence est initialisée sans dérive
+     * (sinon les dix profils seraient signalés comme « nouveaux »).
+     *
+     * @return array{ok: bool, drift: list<string>} ok=false si le middleware est injoignable ; drift = descriptions lisibles des écarts constatés
+     */
+    public function syncConfig(): array
+    {
+        $previous = $this->keyValues->getValue(KeyValueKey::ChatLlmProfiles);
+        $previousProfiles = is_array($previous['profiles'] ?? null) ? $previous['profiles'] : [];
+
+        $config = $this->fetchConfig();
+        if ($config === null) {
+            $this->logger?->info('ChatAdminService.syncConfig : middleware LLM injoignable, resynchronisation ignorée.');
+
+            return ['ok' => false, 'drift' => []];
+        }
+
+        if ($previousProfiles === []) {
+            $this->logger?->info('ChatAdminService.syncConfig : aucun snapshot précédent, référence initialisée.');
+
+            return ['ok' => true, 'drift' => []];
+        }
+
+        $drift = self::diffProfiles($previousProfiles, $config['profiles']);
+        foreach ($drift as $line) {
+            $this->logger?->warning('ChatAdminService.syncConfig : dérive de configuration middleware — '.$line);
+        }
+
+        return ['ok' => true, 'drift' => $drift];
+    }
+
+    /**
+     * Écart champ par champ entre deux jeux de profils (mêmes clés : union des
+     * noms ; valeurs comparées strictement, « extra » en comparaison loose car
+     * décodées JSON). Les profils ajoutés ou supprimés sont signalés aussi.
+     *
+     * @param array<string, mixed> $old profils du snapshot précédent
+     * @param array<string, mixed> $new profils fraîchement lus
+     * @return list<string>
+     */
+    private static function diffProfiles(array $old, array $new): array
+    {
+        $drift = [];
+        foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $name) {
+            $oldProfile = is_array($old[$name] ?? null) ? $old[$name] : [];
+            $newProfile = is_array($new[$name] ?? null) ? $new[$name] : [];
+
+            if ($oldProfile === [] && $newProfile !== []) {
+                $drift[] = $name.' : profil ajouté côté middleware';
+                continue;
+            }
+            if ($newProfile === [] && $oldProfile !== []) {
+                $drift[] = $name.' : profil supprimé côté middleware';
+                continue;
+            }
+
+            foreach (array_unique(array_merge(array_keys($oldProfile), array_keys($newProfile))) as $field) {
+                $oldValue = $oldProfile[$field] ?? null;
+                $newValue = $newProfile[$field] ?? null;
+                $same = $field === 'extra'
+                    ? json_encode($oldValue) === json_encode($newValue)
+                    : $oldValue === $newValue;
+                if (!$same) {
+                    $drift[] = sprintf(
+                        '%s.%s : %s → %s',
+                        $name,
+                        $field,
+                        json_encode($oldValue, \JSON_UNESCAPED_UNICODE),
+                        json_encode($newValue, \JSON_UNESCAPED_UNICODE),
+                    );
+                }
+            }
+        }
+
+        return $drift;
     }
 
     /**

@@ -103,7 +103,11 @@ Deux décisions successives, avec la même liste d'outils :
    (parsing tolérant : son absence est acceptée). La clé `"meta"` est acceptée avec la
    décision `"research_more"` uniquement — sans tour suivant, aucune source spécialisée ne
    servirait. Le budget de génération de l'évaluation suit : `ASSESSMENT_MAX_TOKENS`
-   est passé de 800 à **1000** pour loger les listes de `coverage`. Les métriques de
+   est passé de 800 à **1000** pour loger les listes de `coverage` — valeur
+   indicative seulement : le profil middleware `local` (4096) remplace le
+   `max_tokens` envoyé par le dashboard (invariant 2026-12-15, contrat
+   `dashboard--middleware-bridge--research-middleware--tunnel`), la constante ne
+   borne donc pas la génération réelle. Les métriques de
    trace (`assessment_decisions`, `coverage_missing`, `assessment_invalid`,
    `sources_total`, `sources_fetched`) sont journalisées en une ligne d'info par
    génération, sans contenu personnel (détail : `logTrace()`).
@@ -143,7 +147,8 @@ outil, dans la clé `"meta"` de sa planification (voir `allocateSlots()`) :
   distillation) gardent 5 et 15 sources ; `{meta_slots}` le leur indique.
 
 Conséquences : le bloc « sources » envoyé au modèle reste borné par
-`SOURCES_BLOCK_MAX_CHARS` (12 000 en Recherche, 24 000 en mode local), le pipeline local
+`SOURCES_BLOCK_MAX_CHARS` (24 000 pour `local`, `deep` et `research`, 12 000 pour
+`standard` — niveaux historiques), le pipeline local
 plafonne en plus les nouvelles sources par tour (`MAX_SOURCES_PER_TURN = 3`) pour garder
 de la place à un tour de recoupement, et `cache_prompt` n'est pas invalidé (aucun prompt
 système n'est modifié : `{meta_slots}` est constant par mode).
@@ -207,7 +212,8 @@ Assistant (boucle d'outils) n'utilise pas la recherche web : ses cases sont sans
   dans `infra/home-server/`) : toute modification d'engines y reste invisible sans un
   `curl /config?format=json`, et SearXNG ne relit ses moteurs qu'au redémarrage.
 - Les moteurs ne sont pas utilisés en mode Assistant (`ChatToolLoopService`) ni en mode
-  pro (Mistral, qui a sa propre recherche).
+  pro : l'appel Mistral n'emporte aucun outil de recherche — `MistralApiClient::chatStream()`
+  envoie une complétion simple, sans paramètre de recherche ni de raisonnement.
 - Le choix des outils reste une décision de modèle : un petit modèle peut omettre un
   outil pertinent (rien n'est lancé), en demander un inutile, ou répartir ses slots de
   façon déséquilibrée ; `metaSelection()` n'interprète pas l'intention, il filtre

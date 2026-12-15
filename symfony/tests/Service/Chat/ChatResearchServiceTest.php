@@ -193,7 +193,7 @@ final class ChatResearchServiceTest extends TestCase
         self::assertStringContainsString('[2] Reddit — isolants — https://www.reddit.com/r/bricolage/isolants', $synthesisBody['messages'][1]['content']);
         self::assertStringNotContainsString('Retour d’expérience…', $synthesisBody['messages'][1]['content'], 'Snippet écarté quand des extraits pleine page existent.');
         // Le plafond de tokens du niveau est transmis à la requête.
-        self::assertSame(700, $synthesisBody['max_tokens'], 'max_tokens = plafond du niveau standard, pas une constante.');
+        self::assertSame(1536, $synthesisBody['max_tokens'], 'max_tokens = plafond du niveau standard, pas une constante.');
     }
 
     /** Service sans HTTP ni base : pour tester le seul rendu du bloc sources. */
