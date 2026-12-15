@@ -60,9 +60,11 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::cron('30 4 * * *', new ChatDailyProfileMessage(), new \DateTimeZone('Europe/Paris')),
             RecurringMessage::cron('* * * * *', new ChatStaleGenerationSweepMessage()),
             // Resynchronisation de la configuration du middleware LLM (détection
-            // de dérive vers les logs) : un simple GET /admin/config, minute 7 de
-            // chaque quart d'heure pour éviter la minute pleine chargée.
-            RecurringMessage::cron('7 */15 * * *', new ChatConfigSyncMessage()),
+            // de dérive vers les logs) : un simple GET /admin/config aux minutes
+            // 7/22/37/52 (quart d'heure décalé, pour éviter la minute pleine
+            // chargée). Attention : « */15 » dans le champ HEURES signifierait
+            // toutes les 15 heures — d'où l'énumération explicite des minutes.
+            RecurringMessage::cron('7,22,37,52 * * * *', new ChatConfigSyncMessage()),
             // Horaire décalé (minute 40) : les conversions ffmpeg peuvent durer
             // plusieurs minutes, ce balayage rattrape les fichiers orphelins et
             // les dépassements du budget d'espace média caméra.
