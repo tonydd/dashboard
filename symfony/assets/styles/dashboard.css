@@ -1,6 +1,6 @@
 /* Thème clair partagé : tablette, slideshow, statut, caméra et écrans
  * d'administration. Les sélecteurs forts de la tablette sont scopés sous
- * .tablet-page pour ne pas atteindre /chat ; les composants admin ont leur
+ * .tablet-page ; les composants admin ont leur
  * feuille dédiée (admin.css). */
 
 :root {
@@ -35,7 +35,7 @@
   --radius: 16px;
   --radius-sm: 10px;
   --widget-border-width: 4px;
-  /* Alias historiques réutilisés par admin.css, chat.css et heating.css */
+  /* Alias historiques réutilisés par admin.css et heating.css */
   --panel: var(--surface);
   --panel-border: var(--border);
   /* Widgets de la tablette : verre gris foncé translucide au-dessus du fond */

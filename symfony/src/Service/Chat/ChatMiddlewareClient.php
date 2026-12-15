@@ -70,8 +70,8 @@ final readonly class ChatMiddlewareClient
         // consommé en flux même si l'appelant attend une réponse d'un bloc :
         // c'est la seule façon d'interrompre une génération de plusieurs minutes
         // (planification, évaluation) au moment du clic sur Stop, une lecture
-        // bloquante ne rendant la main qu'à la fin. Hors génération annulable
-        // (admin, distillation), la lecture reste d'un seul bloc.
+        // bloquante ne rendant la main qu'à la fin. Hors génération annulable,
+        // la lecture reste d'un seul bloc.
         if ($this->cancellation?->isArmed() === true) {
             $parts = [];
             foreach ($this->chatStream($messages, $maxTokens, $temperature, $level) as $event) {

@@ -201,112 +201,31 @@ Pour un lancement sans Docker, depuis `symfony/`, utilisez de même :
 php bin/console messenger:consume scheduler_default --time-limit=3600
 ```
 
-## Chat IA : stack LLM de test locale
+## Middleware local (complétions office)
 
-Le chat IA local (génération, mémoire, résumés, renommage des conversations)
-nécessite normalement le research-middleware de `192.168.1.59` via tunnel SSH.
-La stack `compose.llm.yml` permet de tout tester sur le poste de dev, sans
-tunnel et sans toucher au serveur home :
+Les complétions office en backend « local » passent par le `RESEARCH_MIDDLEWARE_URL` du serveur home.
+Pour le développement local, utilisez un tunnel SSH pour rediriger le middleware vers votre poste :
 
 ```sh
-scripts/fetch-llm-model.sh                  # une fois : télécharge LFM3-1.7B Q4_K_M (~1,1 Go)
-docker compose -f compose.yml -f compose.llm.yml up -d
+ssh -L 8090:127.0.0.1:8090 <utilisateur>@home-server
 ```
 
-Services démarrés (les workers `messenger`/`scheduler` remplacent les
-consommateurs manuels de la section précédente tant que la stack tourne) :
+Définissez alors `RESEARCH_MIDDLEWARE_URL=http://host.docker.internal:8090` (tunnel sur l'hôte, vu
+depuis le conteneur `php`) dans le fichier `.env.local`.
 
-- `llm` : llama.cpp (image `ghcr.io/ggml-org/llama.cpp:server`) servant le même
-  modèle que la production (LFM3-1.7B Q4_K_M), sur CPU.
-- `middleware` : émulation locale du research-middleware
-  (`Docker/llm/middleware_stub.py`), contract-compatible avec le dashboard
-  (Bearer token, `level` fast/fast_low/local/standard/deep/research/assistant/
-  office/classify/classify_low, verrou 409,
-  `/health`, `/admin/config`, `/shopping`). La génération est réelle ; la recherche web
-  et l'extraction renvoient des réponses déterministes en dur (pas de SearXNG
-  local). Publié sur `127.0.0.1:${MIDDLEWARE_BIND_PORT:-8090}` pour le
-  débogage — le décaler si le tunnel SSH vers `.59` est actif.
-
-L'endpoint « bureau » du Minichat (complétions Euro-Office, format OpenAI)
-se teste avec la même stack — définir `OFFICE_AI_TOKEN` dans le `.env` racine
-puis, avec le conteneur `php` joignant le réseau de la stack LLM :
+L'endpoint « bureau » du dashboard (complétions Euro-Office, format OpenAI) se teste avec
+`OFFICE_AI_TOKEN` défini dans le `.env` racine, puis en servant l'app avec le conteneur `php` :
 
 ```sh
-docker compose run --rm --no-deps -p 8010:80 \
-  -e OFFICE_AI_TOKEN=dev-token -e RESEARCH_MIDDLEWARE_URL=http://middleware:8090 \
-  -e RESEARCH_MIDDLEWARE_TOKEN="$RESEARCH_MIDDLEWARE_TOKEN" \
-  php php -S 0.0.0.0:80 -t /var/www/html/public
+docker compose run --rm --no-deps -p 8010:80 php php -S 0.0.0.0:80 -t /var/www/html/public
 curl -X POST http://localhost:8010/api/chat/office/chat/completions \
-  -H "Authorization: Bearer dev-token" -H "Content-Type: application/json" \
-  -d '{"model":"minichat-office","messages":[{"role":"user","content":"Complète : "}]}'
+  -H "Authorization: Bearer $OFFICE_AI_TOKEN" -H "Content-Type: application/json" \
+  -d '{"model":"office","messages":[{"role":"user","content":"Complète : "}]}'
 ```
 
 Sans token (`OFFICE_AI_TOKEN` vide) l'endpoint répond 503 ; backend
 occupé/indisponible → réponse OpenAI au message lisible (jamais d'erreur
 HTTP qui casserait la sidebar).
-
-Vérification rapide du pipeline complet (génération → sweep mémoire → résumé →
-renommage) :
-
-1. Se connecter au dashboard (`/login`), ouvrir `/chat`, envoyer un message en
-   mode Recherche : la réponse arrive en SSE avec des sources.
-1a. Jeu de l'attente : dès l'envoi d'un message, une carte de jeu (2048,
-   Puissance 4, Pendu, Simon, Tap) s'ouvre sous le message envoyé, avec
-   l'invitation « Un petit jeu en attendant votre réponse ? ». Elle reste
-   ouverte une fois la réponse terminée : seule la croix la ferme (le bouton dé
-   de l'en-tête la rouvre, la partie en cours est conservée). Le nœud est
-   réinséré dans le fil après chaque étape du flux — logique dans
-   `assets/chatGame.js`, rendu et animations dans `assets/chatGameView.js` et
-   `assets/styles/chat.css`, tests Node dans `tests/Frontend/chatGame.test.cjs`.
-1b. Mode **Assistant** (sélecteur de mode) : la réponse consulte d'abord les
-   données réelles de la maison (étape « Consultation : … »), puis cite la
-   valeur réelle (ou signale une donnée indisponible au lieu d'inventer). La
-   prévision solaire du widget nécessite une exécution du scheduler
-   (`25 * * * *`, ou `/api/solar/forecast` renvoie `available: false` avant).
-1c. Mode **Investigation** (sélecteur de mode) : la réponse passe par
-   plusieurs tours de recherche (étapes « Tour 1/4 », « évaluation des
-   éléments collectés ») — le modèle 1,7 B produit souvent une évaluation
-   hors format JSON, auquel cas le repli sûr répond après le premier tour ;
-   le mode est très lent par conception (l'UI et l'ETA le disent).
-2. Attendre ~2 min (sweep chaque minute + délai d'1 min après la réponse) : la
-   conversation est renommée avec un titre court généré par le modèle.
-3. Pour court-circuiter le délai : `docker compose exec -T php sh -c 'cd
-   /var/www/html && php bin/console app:chat:summarize'`.
-4. La page admin `/ornithorynque/chat-ia` affiche l'état du middleware
-   (`llm` et `searxng` vrais, génération en cours).
-
-La génération est asynchrone (worker `messenger`) : quitter la page ou cliquer
-Stop n'interrompt rien. Revenir sur la conversation (ou recharger la page)
-**re-attache** le relais SSE : le texte déjà généré est rejoué puis la fin
-suivie en direct ; le polling 3 s ne reste qu'en repli. Trois chemins faciles
-à tester sur cette stack :
-
-- **Attente modèle indisponible** : `docker compose -f compose.yml -f
-  compose.llm.yml stop middleware`, envoyer un message → la bulle affiche
-  « Modèle indisponible, requête en attente, traitement automatique »
-  (statut `waiting`, relance automatique toutes les 30 s) ; redémarrer le
-  conteneur → la réponse se complète toute seule.
-- **Survie à la fermeture de la page** : envoyer un message puis fermer
-  l'onglet pendant la génération ; le message est `done` en base quelques
-  instants plus tard. Un push « Réponse prête. » part vers l'appareil
-  (enregistrez-le d'abord via la page notifications, et vérifiez la ligne
-  `source_type = 'chat'` dans `notification_occurrence`).
-- **Ré-attachement après rechargement** : envoyer un message puis recharger
-  la page (F5) pendant la génération : la bulle retrouve le texte déjà généré
-  et continue de se remplir en direct jusqu'au bout (barre de progression et
-  ETA visible ; l'ETA est masquée tant que le débit n'est pas fiable, puis
-  plafonnée à 300 s — 30 min en mode Investigation).
-
-Deux pièges classiques après une modification de code sur cette stack :
-
-- les workers `messenger`/`scheduler` sont des processus longs : `up -d` ne
-  les recrée pas quand seul le volume change — `docker compose restart
-  messenger scheduler` après une édition PHP, sinon le worker garde l'ancien
-  code en mémoire ;
-- la page sert les assets compilés de `symfony/public/assets/` :
-  `docker compose exec -T php sh -c 'cd /var/www/html && php bin/console
-  asset-map:compile'` après une édition de `assets/*.js`, sinon le navigateur
-  charge l'ancien bundle.
 
 Le fichier du modèle vit dans `Docker/llm/models/` (ignoré par Git). Variables
 optionnelles dans `.env` : `LLM_MODEL_FILE`, `LLM_THREADS` (défaut 6),

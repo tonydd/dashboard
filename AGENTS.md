@@ -1,21 +1,22 @@
 # AGENTS.md — dashboard
 
 Application Symfony 7 (PHP 8.4) du tableau de bord personnel : pages web
-(`/tablet`, `/slideshow`, `/camera`), API REST, chat IA « Minichat » (SSE), backend de
-signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
+(`/tablet`, `/slideshow`, `/camera`), API REST (dont le proxy IA Euro-Office
+`/api/chat/office/completions`), backend de signalisation WebRTC caméra,
+ingestion solaire/domotique, Web Push.
 **Registry id: `dashboard`** — fiche complète : `~/Workspace/architecture/registry/components.yaml`.
 
 ## Stack
 - Backend : Symfony 7 / PHP 8.4 dans `symfony/`, MySQL 8.0 + Valkey 8 en compose, Messenger.
 - Front : build Vite serv vertraut — assets compilés servis depuis `symfony/public/assets/`.
-- Docker Compose : `compose.yml` (dev), `compose.prod.yml` (prod), `compose.llm.yml`, `compose.e2e.yml`.
+- Docker Compose : `compose.yml` (dev), `compose.prod.yml` (prod), `compose.e2e.yml`.
 - CI : GitHub Actions `.github/workflows/tests.yml` (PHPUnit + Playwright E2E) — ne pas lancer les suites complètes en local.
 
 ## Directory map
 - `symfony/` — code backend (src/Controller, src/Entity, …), `symfony/bin/console`, tests PHPUnit.
-- `docs/` — procédures et contrats (`API_BACKEND.md`, `META_ENGINES.md`, `CAMERA_WEBSERVICE.md`, `PRODUCTION_DEPLOYMENT.md`, `LOCAL_SETUP.md`, `DISTILLATION.md`, `TESTING.md`, `HA_LOCAL_COLLECTOR.md`, `SOLAR_LOCAL_COLLECTOR.md`, `CAMERA_APP_ROLLOUT.md`, `BACKLOG.md`, `ARCHITECTURE.md`).
+- `docs/` — procédures et contrats (`API_BACKEND.md`, `CAMERA_WEBSERVICE.md`, `PRODUCTION_DEPLOYMENT.md`, `LOCAL_SETUP.md`, `PROMPT_CACHE.md`, `TESTING.md`, `HA_LOCAL_COLLECTOR.md`, `SOLAR_LOCAL_COLLECTOR.md`, `CAMERA_APP_ROLLOUT.md`, `BACKLOG.md`, `ARCHITECTURE.md`).
 - `ha-collector/` — collecteur Home Assistant (déployé sur home-server, `~/docker/ha-collector`).
-- `scripts/` — `deploy-prod.sh` (à lancer SUR le serveur public), `fetch-llm-model.sh`, utilitaires prod-env.
+- `scripts/` — `deploy-prod.sh` (à lancer SUR le serveur public), utilitaires prod-env.
 - `e2e/` — tests Playwright. `.vibe/plans/` — plans de session. `.ignored/` — code parké (ex. vieille copie monolithique de solar-collector). `.github/skills/plan-for-qwen/` — skill interne qwen.
 
 ## Build / run / test (exact)
@@ -29,18 +30,16 @@ signalisation WebRTC caméra, ingestion solaire/domotique, Web Push.
 - **Déployé manuellement par le propriétaire** via `scripts/deploy-prod.sh` lancé sur public-server (compte `deploy`) : clone frais dans `/tmp/dashboard-deploy-XXXXXX`, déchiffrement GPG de `/home/deploy/secrets/secrets.tar.gz.gpg` vers `/dev/shm`, `docker compose --project-name dashboard-prod up`. Ne JAMAIS déployer depuis un agent. Détails + vérifications : `~/Workspace/architecture/runbooks/dashboard-prod.md`. Les faits de déploiement (quel commit tourne en prod, comment le vérifier) vivent dans le runbook et ne sont pas figés ici — ils dérivent à chaque redéploiement manuel. Le déploiement reste manuel et volontaire : ne jamais le déclencher depuis un agent, et ne jamais supposer que `main` est en ligne — lire le code déployé pour vérifier un fait de prod.
 
 ## Interfaces
-- Contrats consommés/prodits : `~/Workspace/architecture/interfaces/` (ex. `collectors--dashboard--http-push-tunnel.md`, `watchdog--dashboard--wss-camera-ws.md`, `minichat-cli--dashboard--http-sse.md`, `dashboard--middleware-bridge--research-middleware--tunnel.md`, `eurooffice-ai-plugin--dashboard--ai-proxy.md`).
+- Contrats consommés/prodits : `~/Workspace/architecture/interfaces/` (ex. `collectors--dashboard--http-push-tunnel.md`, `watchdog--dashboard--wss-camera-ws.md`, `dashboard--middleware-bridge--research-middleware--tunnel.md`, `eurooffice-ai-plugin--dashboard--ai-proxy.md`).
 - Registry : `~/Workspace/architecture/registry/components.yaml` (entrée `dashboard`).
 
 ## Routing table (tâche → lire)
 - Conventions historiques de l'équipe (stack, précautions, tests) : `.github/copilot-instructions.md`.
-- API REST/SSE chat → `docs/API_BACKEND.md` + `symfony/src/Controller/ChatController.php`.
+- API office completions → `docs/API_BACKEND.md` (POST /api/chat/office/completions) + `symfony/src/Service/Chat/ChatOfficeCompletionsService`.
 - Caméra/WebRTC → `docs/CAMERA_WEBSERVICE.md` + `docs/CAMERA_APP_ROLLOUT.md`.
 - Déploiement prod → `docs/PRODUCTION_DEPLOYMENT.md` + runbook `dashboard-prod.md`.
 - Collecteurs (solaire/HA) → `docs/SOLAR_LOCAL_COLLECTOR.md`, `docs/HA_LOCAL_COLLECTOR.md` + `ha-collector/`.
-- Distillation LFM3 → `docs/DISTILLATION.md`. Tests → `docs/TESTING.md`. Setup local → `docs/LOCAL_SETUP.md`.
-- Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` + `symfony/tests/Service/Chat/PromptCacheStabilityTest.php`.
-- Méta-moteurs de recherche du chat (domaines prioritaires, sites publics, Wikipédia, Reddit ; choix par le LLM) → `docs/META_ENGINES.md` + `symfony/src/Service/Chat/MetaEngine/`.
+- Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` (tout consommateur du middleware, ex. complétions office).
 - Environnements/serveurs/vue d'ensemble → `~/Workspace/architecture/` (lire `registry/INDEX.md` d'abord).
 
 ## Règles critiques

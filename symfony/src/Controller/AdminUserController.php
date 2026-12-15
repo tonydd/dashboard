@@ -147,7 +147,7 @@ class AdminUserController extends AbstractController
         $this->entityManager->flush();
 
         return $this->redirectWith('message', sprintf(
-            'Utilisateur « %s » supprimé (appareils de confiance révoqués, conversations de chat supprimées).',
+            'Utilisateur « %s » supprimé (appareils de confiance révoqués).',
             $username,
         ));
     }

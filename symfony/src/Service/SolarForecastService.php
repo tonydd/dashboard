@@ -12,7 +12,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 /**
  * Prévision de production solaire via l'API publique forecast.solar (gratuite,
  * sans clé). Appelée par le scheduler (SolarForecastHandler) et lue par le
- * dashboard, l'API et les outils du chat (ChatHomeToolsService).
+ * dashboard et l'API.
  *
  * Paramètres de l'installation : inclinaison (°) et azimut (°, 0 = plein sud)
  * configurables via SOLAR_FORECAST_DECLINATION / SOLAR_FORECAST_AZIMUT. La

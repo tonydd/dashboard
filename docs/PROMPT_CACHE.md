@@ -27,7 +27,7 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
    planification et d'évaluation — 5 en local, 15 pour les niveaux historiques), langue. Un
    changement de configuration admin invalide le cache **une fois** : acceptable.
    Le profil utilisateur reste dans le `system`, derrière la constante du mode
-   (`ChatContextBuilder::buildSynthesis()` comme `build()`/`buildPro()`), mais **sa portée dépend de
+   (`tout consommateur du middleware (complétions office)::buildSynthesis()` comme `build()`/`buildPro()`), mais **sa portée dépend de
    l'appel** (`App\Enum\ChatContextScope`, 2026-12-14) : depuis la consolidation nocturne
    (`ChatDailyProfileService`, 04:30 Europe/Paris) il ne change qu'une fois par nuit, donc il appartient
    au préfixe réutilisé par le cache KV — le remettre en fin de message `user` coûtait sa réévaluation
@@ -57,10 +57,10 @@ système**, mais après le dernier bloc stable — c'est-à-dire en fin du messa
 
 ## Le bloc de contexte injecté
 
-Un bloc d'instructions permanent produit par le mode fill/condensation
-(`app:distill:context:build`, voir `docs/DISTILLATION.md` §5.3 et §5.4) est
-injecté en **tête du message `system`**, avant les règles du mode, sous la
-forme d'un bloc délimité :
+Un bloc d'instructions permanent, installé côté middleware (son producteur, la
+distillation nocturne, a été retiré le 2026-12-15 ; le bloc installé reste
+injecté tel quel), est injecté en **tête du message `system`**, avant les
+règles du mode, sous la forme d'un bloc délimité :
 
 ```
 <injected-context version="vN" sha256="…12car…">
@@ -89,7 +89,7 @@ Règles associées :
 
 ## Ce que le test refuse
 
-`symfony/tests/Service/Chat/PromptCacheStabilityTest.php` échoue si :
+`symfony/tests/Service/Chat/.php` échoue si :
 
 - une constante de prompt (`*PROMPT*`) contient un placeholder absent de sa liste blanche par fichier
   (`{\w+}`) — en ajouter est donc un choix explicite, à justifier en commentaire ;

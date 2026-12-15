@@ -21,11 +21,6 @@ framework:
 
         routing:
             App\Message\DeliverNotification: async
-            App\Message\GenerateChatReply: async
-            App\Message\SummarizeChatMessage: async
-            # Consolidation nocturne du profil mémorisé (déclenchée à 04:30 Europe/Paris) :
-            # 1 à 2 appels LLM par utilisateur actif, hors worker du scheduler.
-            App\Message\ConsolidateDailyProfilesMessage: async
             App\Message\TranscodeCameraClip: async
             # A camera motion posts this message so the push leaves within seconds
             # instead of waiting for the one-minute cron tick (CameraEventController).

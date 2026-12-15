@@ -1,8 +1,7 @@
 # Architecture du projet dashboard
 
 Ce fichier ne couvre que ce qui est propre à ce dépôt. La conception transverse
-(environnements et flux, topologie des serveurs, conception du chat IA,
-collecteurs domotiques) vit dans le dossier `architecture/`, maintenu hors du
+(environnements et flux, topologie des serveurs, collecteurs domotiques) vit dans le dossier `architecture/`, maintenu hors du
 dépôt et chargé dans la session avec `vibe --add-dir ~/Workspace/architecture`
 (sommaire : `architecture/index.md`).
 
@@ -32,6 +31,5 @@ par l'application cliente (Android) [API_BACKEND.md](API_BACKEND.md) et
 | Environnements, flux, règles de sécurité transverses | `architecture/environnements.md` |
 | Serveur home 192.168.1.59 (services Docker) | `architecture/serveur-home-59.md` |
 | Serveur public 217.154.14.130 | `architecture/serveur-public.md` |
-| Chat IA « Minichat » (pipeline, streaming, mémoire) | `architecture/minichat-conception.md` |
 | Collecte solaire | `architecture/collecteur-solaire.md` |
 | Collecteur Home Assistant | `architecture/collecteur-home-assistant.md` |

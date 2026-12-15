@@ -26,17 +26,6 @@ enum KeyValueKey: string
     case MessengerHeartbeat = 'messenger_heartbeat';
     case TrustedDevices = 'trusted_devices';
     case AirQuality = 'air_quality';
-    case ChatProUsage = 'chat_pro_usage';
-    case ChatPriorityEngines = 'chat_priority_engines';
-    case ChatReplyLength = 'chat_reply_length';
-    case ChatReplyLengthProfiles = 'chat_reply_length_profiles';
-    case ChatShoppingLevels = 'chat_shopping_levels';
-    case ChatMetaEngines = 'chat_meta_engines';
-    case ChatLlmProfiles = 'chat_llm_profiles';
-    case ChatDefaultModes = 'chat_default_modes';
-    case ChatReplyTokensRolling = 'chat_reply_tokens_rolling';
-    case ChatThroughputStats = 'chat_throughput_stats';
-    case ChatStageTimings = 'chat_stage_timings';
     case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
     case CameraMotion = 'camera_motion';

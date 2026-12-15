@@ -4,12 +4,11 @@
 
 ## Prompts du LLM local et cache KV
 
-Concerne toute modification de `symfony/src/Service/Chat/` ou d'un prompt envoyé au middleware local.
+Concerne toute modification des complétions office (`symfony/src/Service/ChatOfficeCompletionsService`) ou d'un prompt envoyé au middleware local.
 
 - [ ] Aucun prompt système modifié
 - [ ] Prompt système modifié : il reste **constant par mode** (aucune valeur qui dépend du tour, de la conversation, de l'horloge ou de l'utilisateur)
 - [ ] Tout contenu variable ajouté va en **fin du message user** courant, avec un libellé explicite
-- [ ] `PromptCacheStabilityTest` à jour (liste blanche des placeholders par fichier) et vert
 - [ ] Ligne correspondante de `~/Workspace/architecture/docs/audits/kv-cache-appels-inventaire.md` mise à jour si un mode change de nature
 
 Règle complète : `docs/PROMPT_CACHE.md`.

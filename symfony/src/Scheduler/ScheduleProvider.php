@@ -13,10 +13,6 @@ use App\Scheduler\Message\TrainDeparturesMessage;
 use App\Scheduler\Message\WaterQualityMessage;
 use App\Scheduler\Message\WeatherSnapshotMessage;
 use App\Scheduler\Message\AirQualityMessage;
-use App\Scheduler\Message\ChatConfigSyncMessage;
-use App\Scheduler\Message\ChatDailyProfileMessage;
-use App\Scheduler\Message\ChatMemorySweepMessage;
-use App\Scheduler\Message\ChatStaleGenerationSweepMessage;
 use App\Scheduler\Message\CameraMediaSweepMessage;
 use Symfony\Component\Scheduler\Attribute\AsSchedule;
 use Symfony\Component\Scheduler\RecurringMessage;
@@ -50,21 +46,6 @@ class ScheduleProvider implements ScheduleProviderInterface
             RecurringMessage::every(120, new TrainDeparturesMessage()),
             RecurringMessage::cron('0 */12 * * *', new WaterQualityMessage()),
             RecurringMessage::cron('0 */6 * * *', new AirQualityMessage()),
-            RecurringMessage::cron('* * * * *', new ChatMemorySweepMessage()),
-            // Consolidation nocturne du profil mémorisé (04:30 Europe/Paris, fenêtre
-            // 04:00-05:00 demandée) : après le run lfm3-distill 02:00-04:00 qui
-            // occupe le même middleware local, et à une heure où les crons de la
-            // minute n'ont rien à faire. Le fuseau est explicite : les conteneurs
-            // tournent en UTC, un cron nu dériverait d'une heure au changement
-            // d'heure.
-            RecurringMessage::cron('30 4 * * *', new ChatDailyProfileMessage(), new \DateTimeZone('Europe/Paris')),
-            RecurringMessage::cron('* * * * *', new ChatStaleGenerationSweepMessage()),
-            // Resynchronisation de la configuration du middleware LLM (détection
-            // de dérive vers les logs) : un simple GET /admin/config aux minutes
-            // 7/22/37/52 (quart d'heure décalé, pour éviter la minute pleine
-            // chargée). Attention : « */15 » dans le champ HEURES signifierait
-            // toutes les 15 heures — d'où l'énumération explicite des minutes.
-            RecurringMessage::cron('7,22,37,52 * * * *', new ChatConfigSyncMessage()),
             // Horaire décalé (minute 40) : les conversions ffmpeg peuvent durer
             // plusieurs minutes, ce balayage rattrape les fichiers orphelins et
             // les dépassements du budget d'espace média caméra.

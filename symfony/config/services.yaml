@@ -6,15 +6,6 @@
 parameters:
     valkeyUrlDefault: 'redis://127.0.0.1:6379'
     valkeyUrl: '%env(default:valkeyUrlDefault:VALKEY_URL)%'
-    # Préfixe des clés du bus d'événements chat : distinct en E2E (partage du
-    # Valkey de dev avec la pile locale) pour éviter les collisions d'ids.
-    chatStreamKeyPrefix: '%env(default:chatStreamKeyPrefixDefault:CHAT_STREAM_KEY_PREFIX)%'
-    chatStreamKeyPrefixDefault: 'chat:stream:'
-    # Defaults des timings du relais SSE en environnement de test (PHPUnit) :
-    # la pile E2E les relève via les variables E2E_RELAY_*.
-    testRelayPollSeconds: '0'
-    testRelayHeartbeatSeconds: '1'
-    testRelayStateCheckSeconds: '0'
     solarClientId: '%env(string:SOLAR_CLIENT_ID)%'
     solarClientSecret: '%env(string:SOLAR_CLIENT_SECRET)%'
     solarDeviceId: '%env(string:SOLAR_DEVICE_ID)%'
@@ -109,12 +100,12 @@ parameters:
     cameraWsInternalHost: '%env(default:cameraWsInternalHostDefault:CAMERA_WS_INTERNAL_HOST)%'
     cameraWsInternalPortDefault: 8080
     cameraWsInternalPort: '%env(int:default:cameraWsInternalPortDefault:CAMERA_WS_INTERNAL_PORT)%'
-    # Minichat : middleware LLM local (dev : tunnel SSH -L 8090:127.0.0.1:8090 vers .59)
+    # Middleware LLM local, backend « local » des complétions office (dev : tunnel SSH -L 8090:127.0.0.1:8090 vers .59)
     researchMiddlewareUrlDefault: 'http://127.0.0.1:8090'
     researchMiddlewareUrl: '%env(default:researchMiddlewareUrlDefault:RESEARCH_MIDDLEWARE_URL)%'
     researchMiddlewareTokenDefault: ''
     researchMiddlewareToken: '%env(string:default:researchMiddlewareTokenDefault:RESEARCH_MIDDLEWARE_TOKEN)%'
-    # Minichat mode pro : API Mistral (hébergée, payante).
+    # Mode pro des complétions office : API Mistral (hébergée, payante).
     mistralApiKeyDefault: ''
     mistralApiKey: '%env(string:default:mistralApiKeyDefault:MISTRAL_API_KEY)%'
     mistralModelDefault: 'mistral-large-latest'
@@ -125,44 +116,6 @@ parameters:
     officeAiToken: '%env(string:default:officeAiTokenDefault:OFFICE_AI_TOKEN)%'
     officeAiBackendDefault: 'local'
     officeAiBackend: '%env(string:default:officeAiBackendDefault:OFFICE_AI_BACKEND)%'
-    # Distillation nocturne : comparaison du Minichat local à un modèle enseignant
-    # OpenRouter. Désactivée par défaut ; le mode simulation est le défaut du CLI.
-    distillEnabledDefault: 'false'
-    distillEnabled: '%env(bool:default:distillEnabledDefault:DISTILL_ENABLED)%'
-    distillDeadlineDefault: '04:00'
-    distillDeadline: '%env(default:distillDeadlineDefault:DISTILL_DEADLINE)%'
-    # Politique de fournisseur envoyée à OpenRouter. Défauts = les plus stricts.
-    # Les relâcher est une décision d'exploitant (anonymisation locale en
-    # amont) ; l'export enregistre la politique réellement appliquée.
-    distillProviderDataCollectionDenyDefault: 'true'
-    distillProviderDataCollectionDeny: '%env(bool:default:distillProviderDataCollectionDenyDefault:DISTILL_PROVIDER_DATA_COLLECTION_DENY)%'
-    distillProviderZdrDefault: 'true'
-    distillProviderZdr: '%env(bool:default:distillProviderZdrDefault:DISTILL_PROVIDER_ZDR)%'
-    distillEnforceDistillableTextDefault: 'true'
-    distillEnforceDistillableText: '%env(bool:default:distillEnforceDistillableTextDefault:DISTILL_ENFORCE_DISTILLABLE_TEXT)%'
-    distillOpenRouterFallbackModelsDefault: ''
-    distillOpenRouterFallbackModels: '%env(default:distillOpenRouterFallbackModelsDefault:DISTILL_OPENROUTER_FALLBACK_MODELS)%'
-    distillOpenRouterModelDefault: ''
-    distillOpenRouterModel: '%env(default:distillOpenRouterModelDefault:DISTILL_OPENROUTER_MODEL)%'
-    openRouterApiKeyDefault: ''
-    openRouterApiKey: '%env(string:default:openRouterApiKeyDefault:OPENROUTER_API_KEY)%'
-    distillOutputDirDefault: '%kernel.project_dir%/var/distill/output'
-    distillOutputDir: '%env(default:distillOutputDirDefault:DISTILL_OUTPUT_DIR)%'
-    distillStateDirDefault: '%kernel.project_dir%/var/distill/state'
-    distillStateDir: '%env(default:distillStateDirDefault:DISTILL_STATE_DIR)%'
-    # Connexion source : par défaut la base de l'application. En production, une
-    # connexion MySQL dédiée en SELECT seul peut être fournie ici.
-    distillSourceDatabaseUrlDefault: '%env(resolve:DATABASE_URL)%'
-    distillSourceDatabaseUrl: '%env(default:distillSourceDatabaseUrlDefault:DISTILL_SOURCE_DATABASE_URL)%'
-    # Mode « fill » : tâches synthétiques pour exploiter le quota restant.
-    distillFillEnabledDefault: 'false'
-    distillFillEnabled: '%env(bool:default:distillFillEnabledDefault:DISTILL_FILL_ENABLED)%'
-    distillFillQuotaMarginDefault: '5'
-    distillFillQuotaMargin: '%env(int:default:distillFillQuotaMarginDefault:DISTILL_FILL_QUOTA_MARGIN)%'
-    distillFillMaxPerDayDefault: '50'
-    distillFillMaxPerDay: '%env(int:default:distillFillMaxPerDayDefault:DISTILL_FILL_MAX_PER_DAY)%'
-    distillContextMaxTokensDefault: '6000'
-    distillContextMaxTokens: '%env(int:default:distillContextMaxTokensDefault:DISTILL_CONTEXT_MAX_TOKENS)%'
 
 services:
     # default configuration for services in *this* file
@@ -258,32 +211,6 @@ services:
             $urls: '%cameraTurnUrls%'
             $ttlSeconds: '%cameraTurnTtl%'
 
-    App\Service\Chat\ChatEventBus: '@App\Service\Chat\ValkeyChatEventBus'
-
-    # Méta-moteurs de recherche du Minichat : liste ordonnée, les premiers
-    # remplissent le quota de sources du niveau. Ajouter un moteur = créer la
-    # classe (ChatMetaEngineInterface) et l'ajouter ici — ce projet n'utilise
-    # pas de tag de service.
-    App\Service\Chat\MetaEngine\ChatMetaEngineRegistry:
-        arguments:
-            $engines:
-                - '@App\Service\Chat\MetaEngine\PriorityDomainsMetaEngine'
-                - '@App\Service\Chat\MetaEngine\GovFrMetaEngine'
-                - '@App\Service\Chat\MetaEngine\RedditMetaEngine'
-                - '@App\Service\Chat\MetaEngine\WikipediaMetaEngine'
-
-    # Moteurs SearXNG connus pour honorer « site: » (liste séparée par des
-    # virgules). Vide = tous les moteurs activés du serveur : à renseigner si la
-    # liste des moteurs de l'instance SearXNG du home-server le justifie.
-    App\Service\Chat\MetaEngine\SiteScopedSearch:
-        arguments:
-            $siteEngines: ''
-
-    App\Service\Chat\ValkeyChatEventBus:
-        arguments:
-            $redis: '@app.valkey'
-            $keyPrefix: '%chatStreamKeyPrefix%'
-
     app.valkey:
         class: Redis
         factory: ['Symfony\Component\Cache\Adapter\RedisAdapter', 'createConnection']
@@ -295,88 +222,10 @@ services:
             - '@app.valkey'
             - { prefix: 'dashboard_session_' }
 
-    # Distillation nocturne (Minichat local vs modèle enseignant OpenRouter).
-    # Les réglages viennent de l'environnement ; les valeurs par défaut sont
-    # sûres (désactivé, simulation, aucune donnée personnelle transmise).
-    App\Service\Distill\DistillSettings:
-        arguments:
-            $config:
-                enabled: '%distillEnabled%'
-                timezone: '%appTimezone%'
-                deadline: '%distillDeadline%'
-                max_turns_per_run: 50
-                max_days_per_run: 1
-                context_max_tokens: 8192
-                context_safety_margin_tokens: 1024
-                local_model_label: 'LiquidAI/LFM3-1.7B-GGUF:Q4_K_M'
-                replay_level: 'standard'
-                openrouter_base_url: 'https://openrouter.ai/api/v1'
-                openrouter_api_key: '%openRouterApiKey%'
-                openrouter_model: '%distillOpenRouterModel%'
-                openrouter_fallback_models: '%distillOpenRouterFallbackModels%'
-                openrouter_max_output_tokens: 2048
-                openrouter_temperature: 0.2
-                provider_data_collection_deny: '%distillProviderDataCollectionDeny%'
-                provider_zdr: '%distillProviderZdr%'
-                enforce_distillable_text: '%distillEnforceDistillableText%'
-                request_interval_ms: 5000
-                quota_recheck_every: 5
-                fill_enabled: '%distillFillEnabled%'
-                fill_quota_margin: '%distillFillQuotaMargin%'
-                fill_max_per_day: '%distillFillMaxPerDay%'
-                context_draft_max_tokens: '%distillContextMaxTokens%'
-                output_dir: '%distillOutputDir%'
-                state_dir: '%distillStateDir%'
-                sensitive_keywords:
-                    - 'ordonnance'
-                    - 'diagnostic médical'
-                    - 'arrêt de travail'
-                    - 'avocat'
-                    - 'divorce'
-                    - 'mot de passe'
-                    - 'iban'
-                    - 'numéro de carte bancaire'
-                    - 'carte de crédit'
-
-    App\Service\Distill\CheckpointStore:
-        arguments:
-            $projectDir: '%kernel.project_dir%'
-
-    # Lecture seule garantie : session MySQL en read-only et aucune écriture
-    # dans le code du lecteur. En production, DISTILL_SOURCE_DATABASE_URL peut
-    # pointer vers un compte MySQL limité à SELECT.
-    distill.source_connection:
-        class: Doctrine\DBAL\Connection
-        factory: ['Doctrine\DBAL\DriverManager', 'getConnection']
-        arguments:
-            - url: '%distillSourceDatabaseUrl%'
-
-    App\Service\Distill\TurnReader:
-        arguments:
-            $sourceConnection: '@distill.source_connection'
-
 # The SSE streams run long-lived loops in production; shrink their
 # lifetimes so the functional tests complete after a single event.
 when@test:
     services:
-        # Pas de Valkey en CI : le bus d'événements chat est en mémoire. La
-        # pile E2E (conteneur dédié + worker) partage le Valkey de dev : elle
-        # définit TEST_CHAT_EVENT_BUS=valkey pour le brancher, avec un préfixe
-        # de clés distinct (CHAT_STREAM_KEY_PREFIX). Le choix est fait au
-        # runtime (TestChatEventBusFactory) : un alias de conteneur ne peut
-        # pas dépendre d'une variable d'environnement.
-        App\Service\Chat\ChatEventBus:
-            factory: [App\Service\Chat\TestChatEventBusFactory, create]
-        # Le relais SSE boucle en test : les timings sont réduits à rien pour
-        # PHPUnit. La pile E2E, elle, génère réellement pendant plusieurs
-        # secondes : elle relève ces timings via l'environnement pour éviter
-        # une boucle serrée sur Valkey et la base.
-        App\Service\Chat\ChatStreamRelay:
-            autowire: true
-            arguments:
-                $pollSeconds: '%env(float:default:testRelayPollSeconds:E2E_RELAY_POLL_SECONDS)%'
-                $heartbeatSeconds: '%env(int:default:testRelayHeartbeatSeconds:E2E_RELAY_HEARTBEAT_SECONDS)%'
-                $stateCheckSeconds: '%env(int:default:testRelayStateCheckSeconds:E2E_RELAY_STATE_CHECK_SECONDS)%'
         App\Service\SolarStream:
             autowire: true
             arguments:

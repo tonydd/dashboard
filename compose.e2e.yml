@@ -30,26 +30,15 @@ services:
       OPENWEATHERMAP_LANG: fr
       FUEL_API_STATION_NAME: ""
       HOME_PUSH_TOKEN: e2e-home-push-token
-      # Chat asynchrone réel en E2E : le conteneur fait tourner un worker
-      # Messenger (file dédiée) et le bus d'événements passe par le Valkey
-      # partagé de la pile locale, avec un préfixe de clés distinct pour ne
-      # pas mélanger les ids de messages E2E avec ceux de la base de dev.
+      # Valkey partagé de la pile locale : file Messenger E2E consommée par
+      # le worker du conteneur.
       VALKEY_URL: redis://valkey:6379
       MESSENGER_TRANSPORT_DSN: redis://valkey:6379/messages_e2e
       # En APP_ENV=test, `async` lit MESSENGER_TEST_TRANSPORT_DSN et vaut
       # in-memory:// par défaut (.env.test). La pile E2E doit fournir le DSN
       # réel : sinon les messages restent dans la mémoire du processus HTTP et
-      # le worker du conteneur n'a rien à consommer (plus de streaming chat).
+      # le worker du conteneur n'a rien à consommer.
       MESSENGER_TEST_TRANSPORT_DSN: redis://valkey:6379/messages_e2e
-      CHAT_STREAM_KEY_PREFIX: "chat:e2e:stream:"
-      TEST_CHAT_EVENT_BUS: valkey
-      # Timings réalistes du relais SSE : la génération dure plusieurs secondes.
-      E2E_RELAY_POLL_SECONDS: "0.2"
-      E2E_RELAY_HEARTBEAT_SECONDS: "5"
-      E2E_RELAY_STATE_CHECK_SECONDS: "2"
-      # Stub du middleware LLM (tests/E2E/middleware-stub.php), servi par le
-      # conteneur lui-même : planification, recherche, extraction et tokens
-      # streamés espacés dans le temps.
       RESEARCH_MIDDLEWARE_URL: http://127.0.0.1:8090
       RESEARCH_MIDDLEWARE_TOKEN: e2e-token
       MISTRAL_API_KEY: ""
@@ -57,14 +46,13 @@ services:
     # fin de chaîne && mettrait TOUT le setup en arrière-plan, le serveur
     # répondrait avant que vendor/ existe (PHP renvoie alors un 200 avec la
     # page d'erreur fatale) et Playwright jouerait contre une app cassée.
-    # Seuls le stub du middleware et le worker sont détachés, via un sous-shell.
+    # Seul le worker est détaché, via un sous-shell.
     command: >-
       sh -c 'cd /var/www/html
       && composer install --no-interaction --prefer-dist
       && php bin/console doctrine:database:create --if-not-exists --env=test
       && php bin/console doctrine:migrations:migrate --no-interaction --env=test
       && php tests/E2E/seed.php
-      && (php -S 127.0.0.1:8090 tests/E2E/middleware-stub.php > /tmp/middleware.log 2>&1 &)
       && (php bin/console messenger:consume async --env=test --time-limit=3600 > /tmp/messenger.log 2>&1 &)
       && exec php -S 0.0.0.0:80 -t public'
     ports:
@@ -72,7 +60,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      # Le bus d'événements chat et la file Messenger de la pile E2E passent
-      # par ce Valkey (dépendance absente = chat impossible en CI).
+      # La file Messenger de la pile E2E passe par ce Valkey.
       valkey:
         condition: service_healthy
