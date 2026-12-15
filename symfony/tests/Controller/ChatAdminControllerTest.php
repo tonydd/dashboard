@@ -305,7 +305,7 @@ final class ChatAdminControllerTest extends WebTestCase
 
             self::assertResponseIsSuccessful();
 
-            $tableaux = $crawler->filter('#profils table.chat-admin-table');
+            $tableaux = $crawler->filter('#profils #profils-tableau');
             self::assertCount(1, $tableaux, 'La section #profils doit contenir un tableau de synthèse.');
 
             $lignes = $tableaux->filter('tbody tr');
