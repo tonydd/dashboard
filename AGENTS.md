@@ -31,7 +31,7 @@ ingestion solaire/domotique, Web Push.
 - **Déployé manuellement par le propriétaire** via `scripts/deploy-prod.sh` lancé sur public-server (compte `deploy`) : clone frais dans `/tmp/dashboard-deploy-XXXXXX`, déchiffrement GPG de `/home/deploy/secrets/secrets.tar.gz.gpg` vers `/dev/shm`, `docker compose --project-name dashboard-prod up`. Ne JAMAIS déployer depuis un agent. Détails + vérifications : `~/Workspace/architecture/runbooks/dashboard-prod.md`. Les faits de déploiement (quel commit tourne en prod, comment le vérifier) vivent dans le runbook et ne sont pas figés ici — ils dérivent à chaque redéploiement manuel. Le déploiement reste manuel et volontaire : ne jamais le déclencher depuis un agent, et ne jamais supposer que `main` est en ligne — lire le code déployé pour vérifier un fait de prod.
 
 ## Interfaces
-- Contrats consommés/prodits : `~/Workspace/architecture/interfaces/` (ex. `collectors--dashboard--http-push-tunnel.md`, `watchdog--dashboard--wss-camera-ws.md`, `dashboard--middleware-bridge--research-middleware--tunnel.md`, `eurooffice-ai-plugin--dashboard--ai-proxy.md`).
+- Contrats consommés/prodits : `~/Workspace/architecture/interfaces/` (ex. `collectors--dashboard--http-push-tunnel.md`, `watchdog--dashboard--wss-camera-ws.md`, `dashboard--middleware-bridge--server-home-inference-middleware--tunnel.md`, `eurooffice-ai-plugin--dashboard--ai-proxy.md`).
 - Registry : `~/Workspace/architecture/registry/components.yaml` (entrée `dashboard`).
 
 ## Routing table (tâche → lire)

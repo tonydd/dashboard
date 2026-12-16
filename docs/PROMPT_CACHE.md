@@ -80,7 +80,7 @@ Règles associées :
   de l'invalidation KV — un changement de contenu invalide le cache **une
   seule fois** (règle 3), jamais tour par tour.
 - **Installation automatique** : le brouillon de la nuit est poussé vers
-  home-server puis installé sur `/var/lib/local-research-agent/context/current.md`
+  home-server puis installé sur `/var/lib/server-home-inference-stack/context/current.md`
   (fail-closed : un brouillon invalide laisse la version en place, la
   précédente restant dans `current.md.bak`). Le middleware relit le fichier au
   changement de mtime ; l'empreinte installée est consultable en lecture seule
@@ -142,4 +142,4 @@ deuxième requête d'une même conversation.
   et le contrat JSON de réponse est répété en toute fin du message `user` (l'injection de contexte côté
   middleware ne touche que le premier message `system`). Profil `local`, `level: null`, timeout 300 s ;
   toute dégradation retombe sur la base physique sans réessai (voir `docs/SOLAR_FORECAST.md`).
-- Backend et middleware : `~/Workspace/architecture/interfaces/research-middleware--llama--searxng--shopping--loopback.md`.
+- Backend et middleware : `~/Workspace/architecture/interfaces/server-home-inference-middleware--llama--searxng--shopping--loopback.md`.
