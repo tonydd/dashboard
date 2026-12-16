@@ -411,6 +411,47 @@ if (tablet) {
     logClientFailure('Dashboard solar stream', new Error('stream interrompu'));
     setWidgetError('[data-widget="solar"]', 'Flux solaire interrompu, reconnexion…');
   };
+  // Prévision solaire journalière (base physique + LLM local), rafraîchie par
+  // polling : deux lignes de détail que le SSE ne touche jamais. En cas
+  // d'échec, les valeurs affichées sont conservées — le SSE reste propriétaire
+  // de l'état et de la ligne d'erreur de la carte.
+  const parisDate = (offsetDays) => new Intl.DateTimeFormat('fr-CA', {
+    timeZone: 'Europe/Paris',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(Date.now() + offsetDays * 86400000));
+  const solarKwhLabel = (value) => (typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1).replace('.', ',') : '—');
+  const renderSolarAdvice = (data) => {
+    const todayTarget = document.querySelector('[data-solar-today]');
+    const yesterdayTarget = document.querySelector('[data-solar-yesterday]');
+    if (!todayTarget && !yesterdayTarget) return;
+    if (data.available !== true || !Array.isArray(data.days)) return;
+    if (todayTarget) {
+      const day = data.days.find((entry) => entry && entry.date === parisDate(0));
+      if (day) {
+        todayTarget.textContent = `Prévision : ${solarKwhLabel(day.kwh)} kWh aujourd'hui`;
+        if (data.source !== 'llm') {
+          const note = document.createElement('span');
+          note.className = 'widget-detail-note';
+          note.textContent = '(modèle physique)';
+          todayTarget.appendChild(note);
+        }
+      }
+    }
+    if (yesterdayTarget && data.yesterday && data.yesterday.date === parisDate(-1)) {
+      yesterdayTarget.textContent = `Hier : ${solarKwhLabel(data.yesterday.kwh)} kWh`;
+    }
+  };
+  const refreshSolarAdvice = async () => {
+    try {
+      const response = await fetch('/api/solar/forecast/advice', { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      renderSolarAdvice(await response.json());
+    } catch (error) {
+      logClientFailure('Dashboard solar advice', error);
+    }
+  };
   // Heating rooms come from Home Assistant through the same push-then-SSE
   // pattern as the solar value: the collector records states, this stream
   // pushes each change to the tablet.
@@ -673,6 +714,7 @@ if (tablet) {
   refreshTrains();
   refreshWeather();
   refreshNews();
+  refreshSolarAdvice();
   setInterval(refreshThermor, 120000);
   setInterval(refreshAirQuality, 86400000);
   setInterval(refreshWaterQuality, 720000);
@@ -681,6 +723,7 @@ if (tablet) {
   setInterval(refreshTrains, 120000);
   setInterval(refreshWeather, 600000);
   setInterval(refreshNews, 900000);
+  setInterval(refreshSolarAdvice, 900000);
 }
 
 weatherWidget?.addEventListener('click', () => {

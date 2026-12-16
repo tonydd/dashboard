@@ -5,6 +5,7 @@ namespace App\Service;
 use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Repository\SolarStatRepository;
+use App\Service\Solar\SolarCapacityResolver;
 use Psr\Log\LoggerInterface;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -16,10 +17,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  *
  * Paramètres de l'installation : inclinaison (°) et azimut (°, 0 = plein sud)
  * configurables via SOLAR_FORECAST_DECLINATION / SOLAR_FORECAST_AZIMUT. La
- * puissance crête (kWp) est soit forcée via SOLAR_FORECAST_KWP, soit estimée
- * depuis la production maximale jamais relevée par le collecteur Tuya
- * (SolarStatRepository) — la puissance AC de pointe approche la puissance
- * crête DC au pic de production.
+ * puissance crête (kWp) est résolue par SolarCapacityResolver : soit forcée
+ * via SOLAR_FORECAST_KWP, soit estimée depuis la production maximale jamais
+ * relevée par le collecteur Tuya (SolarStatRepository).
  *
  * Le résultat est stocké dans KeyValue (SolarForecast) : date -> Wh attendus,
  * pic prévu et paramètres utilisés.
@@ -29,16 +29,12 @@ final readonly class SolarForecastService
     private const API_BASE = 'https://api.forecast.solar/estimate';
     private const TIMEOUT_SECONDS = 20;
 
-    /** kWp minimal retenu par l'estimation : évite un plancher absurde. */
-    private const MIN_KWP = 0.5;
-
-    /** Pas d'arrondi de l'estimation kWp (0.25 kWp). */
-    private const KWP_STEP = 0.25;
-
     /** Coordonnées de la maison, mêmes que AirQualityService (repli). */
     private const HOME_LAT = 48.9374463;
 
     private const HOME_LON = 7.8842704;
+
+    private SolarCapacityResolver $capacity;
 
     public function __construct(
         private HttpClientInterface $httpClient,
@@ -51,16 +47,14 @@ final readonly class SolarForecastService
         private int $solarForecastAzimuth,
         private string $solarForecastKwp,
     ) {
+        $this->capacity = new SolarCapacityResolver($this->solarStats, $this->solarForecastKwp);
     }
 
     public function update(): void
     {
-        $kwp = $this->configuredKwp();
-        $estimated = false;
-        if ($kwp === null) {
-            $kwp = $this->estimateKwp();
-            $estimated = true;
-        }
+        $capacity = $this->capacity->resolve();
+        $kwp = $capacity['kwp'];
+        $estimated = $capacity['estimated'];
         $declination = $this->solarForecastDeclination;
         $azimuth = $this->solarForecastAzimuth;
         [$lat, $lon] = $this->coordinates();
@@ -226,34 +220,6 @@ final readonly class SolarForecastService
         }
 
         return [$lat, $lon];
-    }
-
-    /**
-     * kWp forcé par configuration (SOLAR_FORECAST_KWP), null sinon (estimation).
-     */
-    private function configuredKwp(): ?float
-    {
-        $value = trim($this->solarForecastKwp);
-        if ($value === '' || (float) $value <= 0) {
-            return null;
-        }
-
-        return (float) $value;
-    }
-
-    /**
-     * Estimation depuis le relevé Tuya : la puissance AC maximale observée
-     * approche la puissance crête DC. Arrondie au pas supérieur (marge pour un
-     * pic manqué par la collecte), plancher MIN_KWP.
-     */
-    private function estimateKwp(): float
-    {
-        $maxWatts = $this->solarStats->findMaxProduction();
-        if ($maxWatts <= 0) {
-            return self::MIN_KWP;
-        }
-
-        return max(self::MIN_KWP, ceil(($maxWatts / 1000) / self::KWP_STEP) * self::KWP_STEP);
     }
 
     public function markUnavailable(): void

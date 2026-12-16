@@ -242,6 +242,7 @@ caméra (`POST /api/camera/token`) est documenté dans
 | `POST /api/home/states` | Bearer (public) | Chauffage |
 | `GET /api/solar` | session | Solaire |
 | `GET /api/solar/forecast` | session | Solaire |
+| `GET /api/solar/forecast/advice` | session | Solaire |
 | `GET /api/solar/stream` | session | Solaire |
 | `POST /api/solar/measurements` | Bearer (public) | Solaire |
 | `GET /api/local/trains` | session | Informations locales |
@@ -1194,7 +1195,7 @@ Le corps complet (tous les états) est stocké tel quel sous la clé `home` (`{"
 
 ## Solaire
 
-Production AC d'un micro-onduleur Tuya poussée par un collecteur local (`POST /api/solar/measurements`), prévision horaire par `forecast.solar`, et diffusion temps réel en SSE.
+Production AC d'un micro-onduleur Tuya poussée par un collecteur local (`POST /api/solar/measurements`), prévision journalière assistée par le LLM local (`GET /api/solar/forecast/advice`, voir `docs/SOLAR_FORECAST.md`), repli quotidien `forecast.solar` (`GET /api/solar/forecast`), et diffusion temps réel en SSE.
 
 ### `GET /api/solar` — production courante
 
@@ -1231,7 +1232,7 @@ Renvoie la dernière valeur de production stockée en clé/valeur. Trois formes 
 
 ### `GET /api/solar/forecast` — prévision de production PV
 
-Prévision `forecast.solar` stockée par le scheduler (rafraîchissement horaire, minute 25), exprimée en Wh par jour et en watts au pic.
+Prévision `forecast.solar` stockée par le scheduler : **repli quotidien**, rafraîchi une fois par jour à 04:30 (`SolarForecastHandler`) — ce n'est plus la prévision principale, voir `GET /api/solar/forecast/advice`. Énergie exprimée en Wh par jour et watts au pic.
 
 **Auth** : session seule.
 
@@ -1278,7 +1279,56 @@ Prévision `forecast.solar` stockée par le scheduler (rafraîchissement horaire
 |---|---|---|
 | `401` | Session absente ou expirée | corps 401 standard |
 
-**Notes Android** : `daily` est un **objet** dont les clés sont des dates (`YYYY-MM-DD`), pas un tableau : nécessite un `Map<String, Double>` (les valeurs sont numériques JSON, donc flottantes à la lecture). Une prévision indisponible renvoie `{"ts":…,"available":false}` sans `daily`/`peakWatts`/`params`, et `[]` si la clé n'a jamais été écrite. Données rafraîchies au mieux une fois par heure : pas de polling agressif nécessaire.
+**Notes Android** : `daily` est un **objet** dont les clés sont des dates (`YYYY-MM-DD`), pas un tableau : nécessite un `Map<String, Double>` (les valeurs sont numériques JSON, donc flottantes à la lecture). Une prévision indisponible renvoie `{"ts":…,"available":false}` sans `daily`/`peakWatts`/`params`, et `[]` si la clé n'a jamais été écrite. Données rafraîchies **une fois par jour** (04:30) : pas de polling nécessaire.
+
+### `GET /api/solar/forecast/advice` — prévision solaire journalière (LLM local)
+
+Prévision de production en **kWh** pour aujourd'hui et les 3 jours suivants, calculée une fois par jour à 04:45 (`SolarForecastAdviceHandler`, transport `async`) : base physique (modèle ciel clair × ratio empirique `PR_clear` × météo OpenWeatherMap), éventuellement corrigée par des facteurs bornés [0.6, 1.4] du LLM local. Détail complet du modèle, du contrat LLM et des modes de dégradation : `docs/SOLAR_FORECAST.md`.
+
+**Auth** : session seule.
+
+**Paramètres** : aucun.
+
+**Réponse `200`** (prévision disponible)
+
+```json
+{
+  "ts": "2026-12-16T04:45:11+01:00",
+  "available": true,
+  "source": "llm",
+  "model": "local",
+  "comment": "Ciel couvert le matin, éclaircies en fin de journée.",
+  "params": { "kwp": 4.25, "tilt": 35, "azimuth": 0, "prClear": 0.7, "historyDays": 14 },
+  "days": [
+    { "date": "2026-12-16", "kwh": 4.2, "baselineKwh": 3.9, "clearSkyKwh": 14.8, "clouds": 0.5, "pop": 0.2, "factor": 1.08 }
+  ],
+  "yesterday": { "date": "2026-12-15", "kwh": 5.4, "clearSkyKwh": 14.9 },
+  "history": [ { "date": "2026-12-02", "kwh": 5.1, "clearSkyKwh": 14.6 } ],
+  "lastYear": [ { "date": "2025-12-16", "kwh": 3.8, "clearSkyKwh": 14.8 } ],
+  "llm": { "attempted": true, "ok": true, "durationMs": 42310, "error": null }
+}
+```
+
+| Champ | Type | Description |
+|---|---|---|
+| `ts` | string | Instant du calcul, `DATE_ATOM` (fuseau `Europe/Paris`). |
+| `available` | bool | `false` quand la météo est injoignable : le corps se réduit alors à `{ts, available:false, source:"none", error:"weather"}`. |
+| `source` | string | `llm` (tous les facteurs LLM validés), `baseline_llm_rejected` (réponse LLM hors bornes/prose), `baseline` (LLM injoignable), `none` (météo indisponible). |
+| `model` | string | Identifiant du modèle LLM (`local`), jamais un secret. |
+| `comment` | string | Phrase française du LLM (tronquée à 300 caractères), `""` sans facteur LLM. |
+| `days` | array | 4 entrées (aujourd'hui … +3), en **kWh** arrondis au dixième ; `factor` à `null` quand le LLM n'a pas contribué. |
+| `yesterday` | object\|absent | Production du jour précédent observée (`solar_stat`) ; absent si la veille n'a pas d'échantillons. |
+| `history` | array | 14 derniers jours observés (kWh + ciel clair), pour audit de calibration. |
+| `lastYear` | array | Même période l'an dernier ; tableau vide si aucune donnée. |
+| `llm` | object | `attempted`, `ok`, `durationMs`, `error` (raison courte, jamais un message brut complet). |
+
+**Erreurs**
+
+| Code | Condition | Corps |
+|---|---|---|
+| `401` | Session absente ou expirée | corps 401 standard |
+
+**Notes Android** : énergies en **kWh** (pas Wh comme `GET /api/solar/forecast`) ; `[]` si la clé n'a jamais été écrite. Le widget tablette rafraîchit cette endpoint toutes les 15 minutes et retombe sur `GET /api/solar/forecast` (Wh → kWh) quand `available=false`.
 
 ### `GET /api/solar/stream` — flux SSE de la production
 

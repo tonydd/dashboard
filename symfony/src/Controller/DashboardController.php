@@ -137,6 +137,7 @@ class DashboardController extends AbstractController
         return [
             'solar' => $this->keyValues->getValue(KeyValueKey::Solar) ?? [],
             'solarForecast' => $this->keyValues->getValue(KeyValueKey::SolarForecast) ?? [],
+            'solarForecastAdvice' => $this->keyValues->getValue(KeyValueKey::SolarForecastAdvice) ?? [],
             'thermor' => $thermor,
             'heating' => $this->keyValues->getValue(KeyValueKey::Heating) ?? [],
             'waterQuality' => $this->keyValues->getValue(KeyValueKey::WaterQuality) ?? [],

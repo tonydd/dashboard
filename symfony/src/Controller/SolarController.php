@@ -29,13 +29,27 @@ class SolarController extends AbstractController
 
     /**
      * Forecast of the expected PV production (forecast.solar), refreshed
-     * hourly by the scheduler (SolarForecastHandler). Same read-only
-     * firewall as the current production above.
+     * once a day at 04:30 by the scheduler (SolarForecastHandler) — it is
+     * the daily fallback of the advice endpoint below, not the primary
+     * forecast anymore. Same read-only firewall as the current production
+     * above.
      */
     #[Route('/forecast', name: 'api_solar_forecast', methods: ['GET'])]
     public function forecast(KeyValueRepository $keyValueRepository): JsonResponse
     {
         return $this->json($keyValueRepository->getValue(KeyValueKey::SolarForecast) ?? []);
+    }
+
+    /**
+     * Daily solar production forecast (kWh): physics baseline refined by the
+     * local LLM, computed once a day at 04:45 (SolarForecastAdviceHandler)
+     * and refreshed by the tablet every 15 minutes. Read-only, same firewall
+     * as the other /api endpoints.
+     */
+    #[Route('/forecast/advice', name: 'api_solar_forecast_advice', methods: ['GET'])]
+    public function forecastAdvice(KeyValueRepository $keyValueRepository): JsonResponse
+    {
+        return $this->json($keyValueRepository->getValue(KeyValueKey::SolarForecastAdvice) ?? []);
     }
 
     /**

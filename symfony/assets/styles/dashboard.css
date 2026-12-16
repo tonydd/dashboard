@@ -1957,3 +1957,9 @@ form[data-thermor-schedule] > button[type='submit']:disabled {
   font-size: 14px;
   opacity: 0.8;
 }
+
+/* Mention discrète : prévision issue du seul modèle physique (LLM absent). */
+.widget .widget-detail-note {
+  font-size: 12px;
+  opacity: 0.7;
+}

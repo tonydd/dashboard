@@ -57,12 +57,15 @@
       {% elseif solar.production is defined and solar.production is not null %}
         <strong>{{ solar.production }} W</strong>
       {% else %}<strong>—</strong>{% endif %}
-      {% if solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined %}
-        {% set today = 'now'|date('Y-m-d', 'Europe/Paris') %}
-        {% if solarForecast.daily[today] is defined %}
-          <p class="widget-detail">Prévision : {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }} kWh aujourd'hui</p>
-        {% endif %}
-      {% endif %}
+      {% set paris = 'Europe/Paris' %}
+      {% set today = 'now'|date('Y-m-d', paris) %}
+      {% set yesterday = 'now'|date_modify('-1 day')|date('Y-m-d', paris) %}
+      {% set advice = solarForecastAdvice|default({}) %}
+      {% set adviceToday = advice.days|default([])|filter(day => day.date == today)|first %}
+      {# Les deux valeurs sont des <span> à attributs de données : le premier
+         <strong> de la carte reste la puissance en W (réécrit par le SSE). #}
+      <p class="widget-detail"><span data-solar-today>{% if adviceToday %}Prévision : {{ adviceToday.kwh|number_format(1, ',') }} kWh aujourd'hui{% if advice.source|default('') != 'llm' %} <span class="widget-detail-note">(modèle physique)</span>{% endif %}{% elseif solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined and solarForecast.daily[today] is defined %}Prévision : {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }} kWh aujourd'hui{% else %}—{% endif %}</span></p>
+      <p class="widget-detail"><span data-solar-yesterday>{% if advice.yesterday is defined and advice.yesterday.date == yesterday %}Hier : {{ advice.yesterday.kwh|number_format(1, ',') }} kWh{% else %}Hier : —{% endif %}</span></p>
     </article>
     <article
       class="widget"

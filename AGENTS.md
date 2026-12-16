@@ -24,6 +24,7 @@ ingestion solaire/domotique, Web Push.
 - Test ciblé : `docker compose -f compose.yml exec php php bin/phpunit path/to/Test.php` (suite complète = CI uniquement).
 - E2E : `docker compose -f compose.e2e.yml up -d` puis Playwright (voir `docs/TESTING.md`).
 - Après une modif de code : `docker compose restart messenger scheduler` (workers longue durée) et `php bin/console asset-map:compile`.
+- Relance manuelle de la prévision solaire journalière : `docker compose -f compose.yml exec php php bin/console app:solar:forecast:advice` (`--dry-run` : payload sans écriture ; `--show-prompt` : messages LLM sans appel).
 - Lint : pas de php-cs-fixer embarqué ; suivre le style existant.
 
 ## Déploiement
@@ -39,6 +40,7 @@ ingestion solaire/domotique, Web Push.
 - Caméra/WebRTC → `docs/CAMERA_WEBSERVICE.md` + `docs/CAMERA_APP_ROLLOUT.md`.
 - Déploiement prod → `docs/PRODUCTION_DEPLOYMENT.md` + runbook `dashboard-prod.md`.
 - Collecteurs (solaire/HA) → `docs/SOLAR_LOCAL_COLLECTOR.md`, `docs/HA_LOCAL_COLLECTOR.md` + `ha-collector/`.
+- Prévision solaire journalière (base physique + LLM local, 04:30/04:45) → `docs/SOLAR_FORECAST.md` + `symfony/src/Service/Solar/` ; état dans `KeyValueKey::SolarForecastAdvice`.
 - Prompts LLM locaux / cache KV → `docs/PROMPT_CACHE.md` (tout consommateur du middleware, ex. complétions office).
 - Environnements/serveurs/vue d'ensemble → `~/Workspace/architecture/` (lire `registry/INDEX.md` d'abord).
 

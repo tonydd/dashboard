@@ -136,4 +136,10 @@ deuxième requête d'une même conversation.
   sans valeur qui varie d'un tour à l'autre), les services de mode
   (`ChatResearchService`, `ChatInvestigationService`, `ChatToolLoopService`,
   `ChatOfficeCompletionsService`, `ChatMemoryService`).
+- Autre consommateur du middleware : `symfony/src/Service/Solar/SolarForecastAdviceService`
+  (prévision solaire journalière, un appel par jour à 04:45) — `SYSTEM_PROMPT` est une constante de classe
+  sans valeur variable (règle de cache KV), les tableaux date/production/météo vont dans le message `user`
+  et le contrat JSON de réponse est répété en toute fin du message `user` (l'injection de contexte côté
+  middleware ne touche que le premier message `system`). Profil `local`, `level: null`, timeout 300 s ;
+  toute dégradation retombe sur la base physique sans réessai (voir `docs/SOLAR_FORECAST.md`).
 - Backend et middleware : `~/Workspace/architecture/interfaces/research-middleware--llama--searxng--shopping--loopback.md`.

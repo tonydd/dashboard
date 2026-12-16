@@ -28,6 +28,7 @@ enum KeyValueKey: string
     case AirQuality = 'air_quality';
     case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
+    case SolarForecastAdvice = 'solar_forecast_advice';
     case CameraMotion = 'camera_motion';
     // Plus écrite depuis que la purge caméra ne passe plus par une garde
     // horaire, mais conservée : les bases existantes portent encore cette clé,

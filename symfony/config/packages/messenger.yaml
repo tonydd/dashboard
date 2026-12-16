@@ -25,6 +25,9 @@ framework:
             # A camera motion posts this message so the push leaves within seconds
             # instead of waiting for the one-minute cron tick (CameraEventController).
             App\Scheduler\Message\NotificationSweepMessage: async
+            # Prévision solaire journalière : un appel LLM local peut durer
+            # plusieurs minutes, jamais dans le worker scheduler séquentiel.
+            App\Scheduler\Message\SolarForecastAdviceMessage: async
             Symfony\Component\Mailer\Messenger\SendEmailMessage: async
             Symfony\Component\Notifier\Message\ChatMessage: async
             Symfony\Component\Notifier\Message\SmsMessage: async

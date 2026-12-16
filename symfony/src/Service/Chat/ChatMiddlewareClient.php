@@ -61,10 +61,12 @@ final readonly class ChatMiddlewareClient
      *        tokens de thinking comptent dans ce plafond.
      * @param string|null $level profil de génération local (standard|deep, ou profil interne « fast ») transmis
      *                           au middleware, qui applique les paramètres llama.cpp ; null = aucun
+     * @param int|null $timeoutSeconds timeout HTTP de l'appel ; null = TIMEOUT_SECONDS par défaut
+     *        (les appels court-critiques comme la prévision solaire passent 300)
      * @return string contenu textuel de la réponse
      * @throws ChatMiddlewareException sur 409 (occupé), 503 (indisponible) ou réponse invalide
      */
-    public function chat(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null): string
+    public function chat(array $messages, int $maxTokens = 2000, float $temperature = 0.3, ?string $level = null, ?int $timeoutSeconds = null): string
     {
         // Quand une génération peut être annulée (worker du chat), l'appel est
         // consommé en flux même si l'appelant attend une réponse d'un bloc :
@@ -110,7 +112,7 @@ final readonly class ChatMiddlewareClient
                     'Content-Type' => 'application/json',
                 ],
                 'json' => $payload,
-                'timeout' => self::TIMEOUT_SECONDS,
+                'timeout' => $timeoutSeconds ?? self::TIMEOUT_SECONDS,
             ]);
             $status = $response->getStatusCode();
             if ($status === 409) {

@@ -5,6 +5,7 @@ namespace App\Scheduler;
 use App\Scheduler\Message\FuelMessage;
 use App\Scheduler\Message\NotificationSweepMessage;
 use App\Scheduler\Message\ServerMetricsMessage;
+use App\Scheduler\Message\SolarForecastAdviceMessage;
 use App\Scheduler\Message\SolarForecastMessage;
 use App\Scheduler\Message\SolarMessage;
 use App\Scheduler\Message\ThermorMessage;
@@ -50,9 +51,15 @@ class ScheduleProvider implements ScheduleProviderInterface
             // plusieurs minutes, ce balayage rattrape les fichiers orphelins et
             // les dépassements du budget d'espace média caméra.
             RecurringMessage::cron('40 * * * *', new CameraMediaSweepMessage()),
-            // Horaire décalé (minute 25) : l'API forecast.solar est limitée en
-            // appels gratuits, et les minutes pleines concentrent les requêtes.
-            RecurringMessage::cron('25 * * * *', new SolarForecastMessage()),
+            // Repli quotidien : forecast.solar est limitée en appels gratuits et
+            // n'est plus la prévision principale (voir SolarForecastAdviceService,
+            // qui tire 15 minutes plus tard) — un seul appel par jour avant le
+            // lever du soleil, les minutes pleines concentrant les requêtes.
+            RecurringMessage::cron('30 4 * * *', new SolarForecastMessage()),
+            // Prévision solaire journalière (base physique + LLM local) : avant
+            // le lever du soleil toute l'année (premier lever ≈ 05:40 en juin à
+            // cette latitude), après la bascule de journée et le repli forecast.solar.
+            RecurringMessage::cron('45 4 * * *', new SolarForecastAdviceMessage()),
         );
 
         if ($this->solarCloudEnabled) {
