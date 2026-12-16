@@ -17,13 +17,18 @@ Services et ports :
 
 ## Proxy Caddy
 
-La configuration et les procédures du proxy se trouvent dans le projet indépendant [Caddy-front](file:///home/anthony/Nextcloud/Logiciels/Caddy-front) sur le poste de développement, copié dans `/home/deploy/caddy-front` sur le serveur. Il route les domaines dashboard et ancien domaine API vers Symfony, `/camera-ws` vers `webcam-ws`, et le domaine Nextcloud vers le tunnel hôte sur le port 8888. Le service d'images utilise le port hôte 9000 et exige le jeton de slideshow. L'ancien domaine API reste actif par précaution ; le site de test n'est plus servi. `host.docker.internal` est relié à la passerelle Docker de l'hôte : les tunnels doivent être accessibles depuis celle-ci, sans être accessibles depuis Internet.
+La configuration et les procédures du proxy se trouvent dans le projet indépendant `~/Nextcloud/Logiciels/Caddy-front`, copié dans `/home/deploy/caddy-front` sur le serveur. Il route les domaines dashboard et ancien domaine API vers Symfony, `/camera-ws` vers `webcam-ws`, Nextcloud via le tunnel hôte sur le port 8888, Euro-Office via le tunnel 8889 et Immich via le port 2283/2284. Le service d'images utilise le port hôte 9000 et exige le jeton de slideshow. L'ancien domaine API reste actif par précaution ; le site de test n'est plus servi. `host.docker.internal` est relié à la passerelle Docker de l'hôte : les tunnels doivent être accessibles depuis celle-ci, sans être accessibles depuis Internet.
 
 Caddy obtient et renouvelle ses certificats automatiquement ; les domaines doivent résoudre vers le serveur et les ports 80/443 être accessibles depuis Internet. Ne pas supprimer `caddy_data` lors d'un redéploiement et inclure ce volume dans les sauvegardes. Caddy est le seul terminateur TLS : l'Apache hôte et son timer Certbot ne sont plus utilisés.
 
 Laisser `CAMERA_WS_URL` vide dans le `.env` Symfony : le navigateur déduit automatiquement `wss://…/camera-ws`. Les intégrations utilisent `/api/...`. Sans images `.jpg` locales, `/api/background` répond `404`.
 
 ## Relais TURN (caméra)
+
+> État 2026-12-16 : le conteneur TURN tourne sur public-server et a passé
+> l’allocation authentifiée. Le compose source et le compose déployé utilisent
+> maintenant l’option set compatible avec coturn/coturn:4.19.2. Les ports
+> publics côté Ionos restent à ouvrir.
 
 Le serveur de signalisation ne relaie que du SDP : deux pairs derrière des NAT symétriques ne se
 connectent jamais sans relais. Le relais TURN (coturn) est donc **un projet Compose séparé sur le
