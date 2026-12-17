@@ -2,10 +2,7 @@
 
 namespace App\Service\Chat;
 
-use App\Enum\KeyValueKey;
-use App\Exception\ChatMiddlewareException;
 use App\Exception\MistralApiException;
-use App\Repository\KeyValueRepository;
 
 /**
  * Complétions IA « bureau » pour le document server Euro-Office : le plugin IA
@@ -17,17 +14,11 @@ use App\Repository\KeyValueRepository;
  * en tête, et les tool_calls natifs de la réponse sont relayés au plugin
  * (Mistral les émet de lui-même face à un historique d'agent).
  *
- * Le backend est lu à chaque requête : valeur « local » ou « pro » de la clef
- * KeyValue OfficeAiBackend (bascule à chaud depuis l'admin « Chat IA »), à
- * défaut OFFICE_AI_BACKEND (env, défaut « local » : middleware LLM). Un
- * backend occupé ou indisponible n'est jamais une erreur HTTP : la réponse
- * OpenAI porte un message lisible dans la sidebar au lieu de casser le panneau.
+ * Les complétions passent exclusivement par l'API Mistral. Le backend local
+ * n'est plus utilisé pour les fonctions Euro-Office.
  */
 final readonly class ChatOfficeCompletionsService
 {
-    public const BACKEND_LOCAL = 'local';
-    public const BACKEND_PRO = 'pro';
-
     private const DEFAULT_MAX_TOKENS = 1500;
     private const DEFAULT_TEMPERATURE = 0.2;
 
@@ -54,25 +45,8 @@ quand un appel d'outil est demandé, réponds exactement dans le format demandé
 PROMPT;
 
     public function __construct(
-        private ChatMiddlewareClient $middleware,
         private MistralApiClient $mistral,
-        private KeyValueRepository $keyValues,
-        private string $officeAiBackend,
     ) {
-    }
-
-    /**
-     * Backend effectif de cette requête : la clef KeyValue prime si elle vaut
-     * « local » ou « pro » (toute autre valeur stockée est ignorée), sinon le
-     * défaut OFFICE_AI_BACKEND.
-     */
-    public function resolveBackend(): string
-    {
-        $stored = $this->keyValues->getValue(KeyValueKey::OfficeAiBackend);
-
-        return in_array($stored, [self::BACKEND_LOCAL, self::BACKEND_PRO], true)
-            ? $stored
-            : $this->officeAiBackend;
     }
 
     /**
@@ -123,40 +97,17 @@ PROMPT;
      */
     private function generate(array $messages, int $maxTokens, float $temperature): array
     {
-        if ($this->resolveBackend() === self::BACKEND_PRO) {
-            try {
-                $reply = $this->mistral->chat(
-                    $messages,
-                    $maxTokens + self::PRO_REASONING_ALLOWANCE,
-                    $temperature,
-                    self::PRO_REASONING_EFFORT,
-                    self::PRO_TIMEOUT_SECONDS,
-                );
-
-                return [$reply['content'], $reply['usage'], $reply['tool_calls']];
-            } catch (MistralApiException $e) {
-                return [...$this->unavailableMessage('pro', $e->getMessage()), null];
-            }
-        }
-
         try {
-            // Profil « office » du middleware (raisonnement léger, budget
-            // large) : ses valeurs fixent max_tokens/température/top_p pour
-            // la requête, comme tout profil « level ».
-            $content = $this->middleware->chat(
+            $reply = $this->mistral->chat(
                 $messages,
-                $maxTokens,
+                $maxTokens + self::PRO_REASONING_ALLOWANCE,
                 $temperature,
-                ChatMiddlewareClient::PROFILE_OFFICE,
+                self::PRO_REASONING_EFFORT,
+                self::PRO_TIMEOUT_SECONDS,
             );
-
-            return [$content, ['prompt_tokens' => 0, 'completion_tokens' => 0], null];
-        } catch (ChatMiddlewareException $e) {
-            if ($e->reason === ChatMiddlewareException::REASON_BUSY) {
-                return ['Le Minichat local est occupé par une autre génération — réessaie dans un instant.', ['prompt_tokens' => 0, 'completion_tokens' => 0], null];
-            }
-
-            return [...$this->unavailableMessage('local', $e->getMessage()), null];
+            return [$reply['content'], $reply['usage'], $reply['tool_calls']];
+        } catch (MistralApiException $e) {
+            return [...$this->unavailableMessage('pro', $e->getMessage()), null];
         }
     }
 
@@ -165,12 +116,8 @@ PROMPT;
      */
     private function unavailableMessage(string $backend, string $detail): array
     {
-        $hint = $backend === self::BACKEND_LOCAL
-            ? ' (le mode pro peut être activé à chaud dans l\'admin « Chat IA »)'
-            : '';
-
         return [
-            sprintf('Le backend « %s » du Minichat est indisponible%s. Détail : %s', $backend, $hint, $detail),
+            sprintf('Le backend « %s » du Minichat est indisponible. Détail : %s', $backend, $detail),
             ['prompt_tokens' => 0, 'completion_tokens' => 0],
         ];
     }

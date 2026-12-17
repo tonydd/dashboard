@@ -26,7 +26,6 @@ enum KeyValueKey: string
     case MessengerHeartbeat = 'messenger_heartbeat';
     case TrustedDevices = 'trusted_devices';
     case AirQuality = 'air_quality';
-    case OfficeAiBackend = 'office_ai_backend';
     case SolarForecast = 'solar_forecast';
     case SolarForecastAdvice = 'solar_forecast_advice';
     case CameraMotion = 'camera_motion';

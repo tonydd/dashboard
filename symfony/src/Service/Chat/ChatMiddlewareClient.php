@@ -18,6 +18,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 final readonly class ChatMiddlewareClient
 {
     private const TIMEOUT_SECONDS = 600;
+    private const CLIENT_ID = 'solar-advice';
 
 
     /**
@@ -110,6 +111,7 @@ final readonly class ChatMiddlewareClient
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
                     'Content-Type' => 'application/json',
+                    'X-LLM-Client' => self::CLIENT_ID,
                 ],
                 'json' => $payload,
                 'timeout' => $timeoutSeconds ?? self::TIMEOUT_SECONDS,
@@ -180,6 +182,7 @@ final readonly class ChatMiddlewareClient
                     'Authorization' => 'Bearer '.$this->researchMiddlewareToken,
                     'Content-Type' => 'application/json',
                     'Accept' => 'text/event-stream',
+                    'X-LLM-Client' => self::CLIENT_ID,
                 ],
                 'json' => $payload,
                 'buffer' => false,

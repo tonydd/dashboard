@@ -110,12 +110,10 @@ parameters:
     mistralApiKey: '%env(string:default:mistralApiKeyDefault:MISTRAL_API_KEY)%'
     mistralModelDefault: 'mistral-large-latest'
     mistralModel: '%env(string:default:mistralModelDefault:MISTRAL_MODEL)%'
-    # Complétions IA « bureau » (document server Euro-Office) : bearer token
-    # vérifié par le contrôleur, backend local (middleware) ou pro (Mistral).
+    # Complétions IA « bureau » (document server Euro-Office) : API Mistral,
+    # authentifiée par bearer token côté contrôleur.
     officeAiTokenDefault: ''
     officeAiToken: '%env(string:default:officeAiTokenDefault:OFFICE_AI_TOKEN)%'
-    officeAiBackendDefault: 'local'
-    officeAiBackend: '%env(string:default:officeAiBackendDefault:OFFICE_AI_BACKEND)%'
 
 services:
     # default configuration for services in *this* file
@@ -168,7 +166,6 @@ services:
             $mistralApiKey: '%mistralApiKey%'
             $mistralModel: '%mistralModel%'
             $officeAiToken: '%officeAiToken%'
-            $officeAiBackend: '%officeAiBackend%'
             $appSecret: '%env(APP_SECRET)%'
             $vapidPublicKey: '%vapidPublicKey%'
             $vapidPrivateKey: '%vapidPrivateKey%'
