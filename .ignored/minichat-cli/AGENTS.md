@@ -24,7 +24,7 @@ d'abord (`docs/API_BACKEND.md` § « Chat IA »).
 - APK Android : `docker build -f docker/android-build.Dockerfile .` ; desktop : `cargo build --release -p minichat-gui` dans `rust:1`.
 
 ## Déploiement
-- Binaires construits manuellement par le propriétaire ; backup dans `~/Nextcloud/Logiciels/minichat-cli`.
+- Binaires construits manuellement par le propriétaire ; seconde copie locale dans `/home/anthony/Workspace/minichat-cli` (même disque, aucune copie off-host depuis la suppression du miroir Nextcloud le 2026-12-17).
 - Dépôt git initialisé le 2026-12-11 (commit `3270e64`) ; **pas de remote** — ne pas pousser.
 
 ## Interfaces
