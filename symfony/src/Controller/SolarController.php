@@ -115,19 +115,9 @@ class SolarController extends AbstractController
             );
         }
 
-        if (!$this->solarService->isSolarProductionPeriod()) {
-            if (($payload['available'] ?? null) === true) {
-                $this->solarService->recordCurrentProduction((float) $payload['ac_power']);
+        $status = $this->solarService->recordMeasurement((float) $payload['ac_power']);
 
-                return $this->json(['status' => 'current'], JsonResponse::HTTP_ACCEPTED);
-            }
-
-            return $this->json(['status' => 'ignored_outside_production_period']);
-        }
-
-        $this->solarService->recordProduction((float) $payload['ac_power']);
-
-        return $this->json(['status' => 'recorded'], JsonResponse::HTTP_ACCEPTED);
+        return $this->json(['status' => $status], JsonResponse::HTTP_ACCEPTED);
     }
 
     private function authorizePush(Request $request): ?JsonResponse

@@ -1205,7 +1205,7 @@ Renvoie la dernière valeur de production stockée en clé/valeur. Trois formes 
 
 **Paramètres** : aucun.
 
-**Réponse `200`** (onduleur disponible, mesure enregistrée pendant la fenêtre de production)
+**Réponse `200`** (onduleur disponible, dernière mesure **strictement positive** enregistrée dans l'historique `solar_stat`)
 
 ```json
 {
@@ -1228,7 +1228,7 @@ Renvoie la dernière valeur de production stockée en clé/valeur. Trois formes 
 |---|---|---|
 | `401` | Session absente ou expirée | corps 401 standard |
 
-**Notes Android** : trois corps distincts coexistent — `{"id","ts","production"}` (mesure en fenêtre solaire), `{"ts","production":0}` (mesure hors fenêtre : la valeur mesurée n'est **pas** conservée, `production` vaut toujours `0`), `{"ts","production":null,"available":false}` (onduleur indisponible), et `[]` si rien n'a jamais été enregistré. Modéliser avec `production: Float?` et `available: Boolean?`. `production` est en **watts** (pas en kW) ; c'est une puissance instantanée, pas une énergie.
+**Notes Android** : trois corps distincts coexistent — `{"id","ts","production"}` (dernière mesure > 0 W enregistrée dans l'historique `solar_stat`), `{"ts","production":0}` (mesure ≤ 0 W, ex. standby nocturne : valeur courante uniquement, **aucune** ligne d'historique), `{"ts","production":null,"available":false}` (onduleur indisponible), et `[]` si rien n'a jamais été enregistré. Modéliser avec `production: Float?` et `available: Boolean?`. `production` est en **watts** (pas en kW) ; c'est une puissance instantanée, pas une énergie.
 
 ### `GET /api/solar/forecast` — prévision de production PV
 
@@ -1390,15 +1390,14 @@ Point d'ingestion machine-à-machine du collecteur solaire local (TinyTuya), qui
 
 | Champ | Type | Description |
 |---|---|---|
-| `status` | string | `"recorded"` : mesure en fenêtre de production, ligne `solar_stat` créée/mise à jour + clé `solar` réécrite. |
+| `status` | string | `"recorded"` : `ac_power` > 0, ligne `solar_stat` créée/mise à jour + clé `solar` réécrite. |
 
 Les autres issues renvoient également un corps `{"status": <string>}` :
 
 | Corps | Code | Signification |
 |---|---|---|
 | `{"status":"unavailable"}` | `202` | `available=false` : l'onduleur est marqué indisponible, aucune ligne de mesure créée. |
-| `{"status":"current"}` | `202` | Hors fenêtre de production avec `available=true` : la valeur courante est publiée, sans ligne d'historique. |
-| `{"status":"ignored_outside_production_period"}` | `200` | Hors fenêtre et sans `available=true` : la mesure est ignorée (statut HTTP **200**, pas 202). |
+| `{"status":"current"}` | `202` | `ac_power` ≤ 0 (standby, ex. nuit) : la valeur courante est publiée (`production` = la mesure lue), sans ligne d'historique. |
 
 **Erreurs**
 
@@ -1410,7 +1409,7 @@ Les autres issues renvoient également un corps `{"status": <string>}` :
 | `400` | `available=false` accompagné d'un `ac_power` | `{"error":"An unavailable inverter cannot provide a power measurement."}` |
 | `400` | `ac_power` absent, non numérique ou non fini (`"1e9999"`) | `{"error":"A JSON payload with a numeric ac_power value is required."}` |
 
-**Notes Android** : endpoint réservé au collecteur (token de machine). Une lecture valide de `0` W est une vraie mesure (`{"available":true,"ac_power":0}`), à distinguer d'une indisponibilité (`available=false`, sans `ac_power`). L'historique `solar_stat` n'est alimenté que dans la fenêtre de production, calculée sur une table mensuelle codée en dur (ex. décembre : 8 h 30 – 16 h 30, heure serveur).
+**Notes Android** : endpoint réservé au collecteur (token de machine). Une lecture valide de `0` W est une vraie mesure (`{"available":true,"ac_power":0}`), à distinguer d'une indisponibilité (`available=false`, sans `ac_power`). L'historique `solar_stat` n'enregistre que les mesures **strictement positives** : il s'arrête au premier `0` W le soir et reprend au premier `> 0` W le matin — il n'y a plus de fenêtre horaire codée en dur.
 
 ## Informations locales
 

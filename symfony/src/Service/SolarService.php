@@ -32,11 +32,6 @@ final readonly class SolarService
 
     public function update(): void
     {
-        if (!$this->isSolarProductionPeriod()) {
-            $this->logger->warning('Cannot update in non solar period');
-            return;
-        }
-
         $this->logger->info('Updating solar data');
         $accessToken = $this->getAccessToken();
         if ($accessToken) {
@@ -60,7 +55,7 @@ final readonly class SolarService
                     return;
                 }
 
-                $this->recordProduction($production);
+                $this->recordMeasurement($production);
             } else {
                 $this->logger->error('Cannot retrieve device data');
             }
@@ -170,21 +165,6 @@ final readonly class SolarService
         }
     }
 
-    private const SUNRISE_SUNSET_PER_MONTH = [
-        1 => ['sunrise' => ['hour' => 8, 'minute' => 30], 'sunset' => ['hour' => 16, 'minute' => 30]],
-        2 => ['sunrise' => ['hour' => 8, 'minute' => 0], 'sunset' => ['hour' => 17, 'minute' => 0]],
-        3 => ['sunrise' => ['hour' => 7, 'minute' => 30], 'sunset' => ['hour' => 18, 'minute' => 0]],
-        4 => ['sunrise' => ['hour' => 7, 'minute' => 0], 'sunset' => ['hour' => 18, 'minute' => 30]],
-        5 => ['sunrise' => ['hour' => 6, 'minute' => 30], 'sunset' => ['hour' => 19, 'minute' => 0]],
-        6 => ['sunrise' => ['hour' => 6, 'minute' => 0], 'sunset' => ['hour' => 19, 'minute' => 30]],
-        7 => ['sunrise' => ['hour' => 6, 'minute' => 0], 'sunset' => ['hour' => 19, 'minute' => 30]],
-        8 => ['sunrise' => ['hour' => 6, 'minute' => 30], 'sunset' => ['hour' => 19, 'minute' => 0]],
-        9 => ['sunrise' => ['hour' => 7, 'minute' => 0], 'sunset' => ['hour' => 18, 'minute' => 30]],
-        10 => ['sunrise' => ['hour' => 7, 'minute' => 30], 'sunset' => ['hour' => 18, 'minute' => 0]],
-        11 => ['sunrise' => ['hour' => 8, 'minute' => 0], 'sunset' => ['hour' => 17, 'minute' => 30]],
-        12 => ['sunrise' => ['hour' => 8, 'minute' => 30], 'sunset' => ['hour' => 16, 'minute' => 30]],
-    ];
-
     /**
      * Persists a production measure (W, AC output) and refreshes the current
      * value used by the dashboard. Shared by the cloud fallback and the
@@ -209,11 +189,24 @@ final readonly class SolarService
         );
     }
 
+    /** Records a power measurement (W, AC output).
+     *  > 0 W: solar_stat history row + current value ("recorded").
+     *  <= 0 W: current value only, no history row — night standby ("current"). */
+    public function recordMeasurement(float $acPower): string
+    {
+        if ($acPower > 0) {
+            $this->recordProduction($acPower);
+            return 'recorded';
+        }
+        $this->recordCurrentProduction($acPower);
+        return 'current';
+    }
+
     public function recordCurrentProduction(float $production): void
     {
         $this->keyValueRepository->setValue(KeyValueKey::Solar, [
             'ts' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
-            'production' => 0,
+            'production' => $production,
         ]);
     }
 
@@ -229,28 +222,5 @@ final readonly class SolarService
             'production' => null,
             'available' => false,
         ]);
-    }
-
-    public function isSolarProductionPeriod(): bool
-    {
-        $date = new \DateTime();
-        $hour = (int) $date->format('G');
-        $minutes = (int) $date->format('i');
-        $month = (int) $date->format('n');
-
-        $sunrise = self::SUNRISE_SUNSET_PER_MONTH[$month]['sunrise'];
-        $sunset = self::SUNRISE_SUNSET_PER_MONTH[$month]['sunset'];
-
-        if ($hour < $sunrise['hour'] || $hour > $sunset['hour']) {
-            return false;
-        }
-        if ($hour === $sunrise['hour'] && $minutes < $sunrise['minute']) {
-            return false;
-        }
-        if ($hour === $sunset['hour'] && $minutes >= $sunset['minute']) {
-            return false;
-        }
-
-        return true;
     }
 }

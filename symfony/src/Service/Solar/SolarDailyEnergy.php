@@ -13,7 +13,8 @@ use Doctrine\DBAL\Connection;
  * avancé au lieu d'insérer un doublon), donc une ligne signifie « cette valeur
  * était encore courante à ts » : chaque ligne couvre [ts_précédent, ts] avec sa
  * propre valeur. Les intervalles au-delà de MAX_SAMPLE_INTERVAL_SECONDS sont
- * ignorés (trou nocturne laissé par isSolarProductionPeriod(), collecte arrêtée)
+ * ignorés (trou nocturne laissé par le filtre > 0 W de
+ * SolarService::recordMeasurement(), qui n'enregistre pas les 0 W de standby)
  * : mieux vaut sous-compter que inventer de la production.
  */
 final readonly class SolarDailyEnergy
