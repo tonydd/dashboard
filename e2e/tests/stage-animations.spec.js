@@ -25,7 +25,7 @@ test('equipment animations and thermor level remain visible in evening mode', as
       available40Degrees: 100,
       waterTemperature: 38.5,
       targetTemperature: 50,
-      heatPercent: 67,
+      heatPercent: 59,
       heatingState: true,
       absenceMode: false,
     },
@@ -68,10 +68,11 @@ test('equipment animations and thermor level remain visible in evening mode', as
 
   const thermor = page.locator('[data-widget="thermor"]');
   await expect(thermor).toHaveAttribute('data-state', 'alert');
+  await expect(thermor.locator('[data-thermor-status]')).toHaveText('en chauffe');
   const tank = thermor.locator('.tank');
   await expect(tank).toBeVisible();
   await expect(tank).toHaveAttribute('data-level', 'known');
-  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('67%');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('59%');
   await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'tablet-tank-heat');
 
   const solar = page.locator('[data-widget="solar"]');
@@ -88,14 +89,15 @@ test('equipment animations and thermor level remain visible in evening mode', as
       available40Degrees: 100,
       waterTemperature: 38.5,
       targetTemperature: 50,
-      heatPercent: 67,
+      heatPercent: 59,
       heatingState: false,
-      absenceMode: false,
+      absenceMode: true,
+      nextHeatingSlot: 'demain 00:00',
     },
   }));
   await page.reload();
-  await expect(thermor.locator('[data-thermor-status]')).toHaveText('≈ 67 % · consigne 50,0 °C');
+  await expect(thermor.locator('[data-thermor-status]')).toHaveText('Inactif · prochaine chauffe demain 00:00');
   await expect(tank).toHaveAttribute('data-level', 'known');
-  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('67%');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('59%');
   await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'none');
 });

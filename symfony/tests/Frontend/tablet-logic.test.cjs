@@ -225,34 +225,34 @@ test('contrastTextColor choisit le texte sombre sur fond clair et blanc sur fond
   assert.equal(logic.contrastTextColor('lisible'), '#fff');
 });
 
-test('thermorStatus affiche la température, la consigne et le niveau hors chauffe', () => {
+test('thermorStatus garde seulement l’état hors chauffe et expose le niveau', () => {
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 38.5,
     targetTemperature: 50,
-    heatPercent: 67,
+    heatPercent: 59,
     heatingState: false,
     absenceMode: false,
   }), {
     value: '38,5 °C',
-    status: '≈ 67 % · consigne 50,0 °C',
-    levelPercent: 67,
+    status: '—',
+    levelPercent: 59,
   });
 
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 38.5,
     targetTemperature: 50,
-    heatPercent: 67,
+    heatPercent: 59,
     heatingState: false,
     absenceMode: true,
     nextHeatingSlot: 'demain 00:00',
   }), {
     value: '38,5 °C',
-    status: '≈ 67 % · consigne 50,0 °C · Inactif · prochaine chauffe demain 00:00',
-    levelPercent: 67,
+    status: 'Inactif · prochaine chauffe demain 00:00',
+    levelPercent: 59,
   });
 });
 
-test('thermorStatus conserve le niveau pendant la chauffe sans afficher la consigne', () => {
+test('thermorStatus garde seulement l’état pendant la chauffe', () => {
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 50,
     targetTemperature: 50,
@@ -260,7 +260,7 @@ test('thermorStatus conserve le niveau pendant la chauffe sans afficher la consi
     heatingState: true,
   }), {
     value: '50,0 °C',
-    status: '≈ 100 % · en chauffe',
+    status: 'en chauffe',
     levelPercent: 100,
   });
 });

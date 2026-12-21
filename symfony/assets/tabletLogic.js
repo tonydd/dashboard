@@ -135,7 +135,7 @@
     return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(number)} °C`;
   }
 
-  /** Texte et niveau du widget chauffe-eau, sans dépendre du DOM. */
+  /** État texte et niveau du widget chauffe-eau, sans dépendre du DOM. */
   function thermorStatus(data) {
     const source = data && typeof data === 'object' ? data : {};
     const rawLevel = source.heatPercent;
@@ -144,31 +144,15 @@
       && typeof rawLevel !== 'boolean' && Number.isFinite(numericLevel)
       ? Math.max(0, Math.min(100, Math.round(numericLevel)))
       : null;
-    const parts = [];
+    const status = source.heatingState
+      ? 'en chauffe'
+      : source.absenceMode
+        ? `Inactif${source.nextHeatingSlot ? ` · prochaine chauffe ${source.nextHeatingSlot}` : ''}`
+        : source.nextHeatingSlot
+          ? `chauffe à ${source.nextHeatingSlot}`
+          : '—';
 
-    if (levelPercent !== null) parts.push(`≈ ${levelPercent} %`);
-
-    if (source.heatingState) {
-      parts.push('en chauffe');
-    } else {
-      const rawTarget = source.targetTemperature;
-      const target = Number(rawTarget);
-      if (rawTarget !== null && rawTarget !== undefined && rawTarget !== ''
-        && typeof rawTarget !== 'boolean' && Number.isFinite(target) && target > 15) {
-        parts.push(`consigne ${thermorValue(target)}`);
-      }
-      if (source.absenceMode) {
-        parts.push(`Inactif${source.nextHeatingSlot ? ` · prochaine chauffe ${source.nextHeatingSlot}` : ''}`);
-      } else if (source.nextHeatingSlot) {
-        parts.push(`chauffe à ${source.nextHeatingSlot}`);
-      }
-    }
-
-    return {
-      value: thermorValue(source.waterTemperature),
-      status: parts.length > 0 ? parts.join(' · ') : '—',
-      levelPercent,
-    };
+    return { value: thermorValue(source.waterTemperature), status, levelPercent };
   }
 
   return {

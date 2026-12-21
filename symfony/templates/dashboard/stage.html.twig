@@ -75,28 +75,7 @@
           <div>
             <small>Chauffe-eau</small>
             <p data-thermor-value>{% if thermor.waterTemperature is defined and thermor.waterTemperature is not null %}{{ thermor.waterTemperature|number_format(1, ',', ' ') ~ ' °C' }}{% else %}—{% endif %}</p>
-            {% set thermorStatusParts = [] %}
-            {% if thermorLevel is not null %}
-              {% set thermorStatusParts = thermorStatusParts|merge(['≈ ' ~ thermorLevel ~ ' %']) %}
-            {% endif %}
-            {% if thermor.heatingState|default(false) %}
-              {% set thermorStatusParts = thermorStatusParts|merge(['en chauffe']) %}
-            {% else %}
-              {% set thermorTarget = thermor.targetTemperature is defined ? thermor.targetTemperature : null %}
-              {% if thermorTarget is not null and thermorTarget > 15 %}
-                {% set thermorStatusParts = thermorStatusParts|merge(['consigne ' ~ (thermorTarget|number_format(1, ',', ' ')) ~ ' °C']) %}
-              {% endif %}
-              {% if thermor.absenceMode|default(false) %}
-                {% set thermorAbsenceStatus = 'Inactif' %}
-                {% if thermor.nextHeatingSlot|default %}
-                  {% set thermorAbsenceStatus = thermorAbsenceStatus ~ ' · prochaine chauffe ' ~ thermor.nextHeatingSlot %}
-                {% endif %}
-                {% set thermorStatusParts = thermorStatusParts|merge([thermorAbsenceStatus]) %}
-              {% elseif thermor.nextHeatingSlot|default %}
-                {% set thermorStatusParts = thermorStatusParts|merge(['chauffe à ' ~ thermor.nextHeatingSlot]) %}
-              {% endif %}
-            {% endif %}
-            <small data-thermor-status>{{ thermorStatusParts is empty ? '—' : (thermorStatusParts|join(' · ')) }}</small>
+            <small data-thermor-status>{% if thermor.heatingState|default(false) %}en chauffe{% elseif thermor.absenceMode|default(false) %}Inactif{% if thermor.nextHeatingSlot|default %} · prochaine chauffe {{ thermor.nextHeatingSlot }}{% endif %}{% elseif thermor.nextHeatingSlot|default %}chauffe à {{ thermor.nextHeatingSlot }}{% else %}—{% endif %}</small>
           </div>
         </div>
         <span data-thermor-heating{% if not thermor.heatingState|default(false) %} hidden{% endif %}>en chauffe</span>

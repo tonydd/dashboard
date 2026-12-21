@@ -140,9 +140,9 @@ final class HomeControllerTest extends WebTestCase
 
             self::assertResponseIsSuccessful();
             self::assertSelectorExists('[data-thermor-tank][data-level="known"]');
-            self::assertSelectorTextContains('[data-thermor-status]', '≈ 67 %');
+            self::assertSelectorTextContains('[data-thermor-status]', '—');
             self::assertStringContainsString(
-                '--thermor-level: 67%',
+                '--thermor-level: 59%',
                 $client->getCrawler()->filter('[data-thermor-tank]')->attr('style') ?? '',
             );
         } finally {

@@ -1677,7 +1677,7 @@ Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterSt
   "waterTemperature": 56.4,
   "targetTemperature": 60.0,
   "bottomTemperature": 31.2,
-  "heatPercent": 92,
+  "heatPercent": 91,
   "absenceMode": true,
   "nextHeatingSlot": "demain 00:00"
 }
@@ -1693,7 +1693,7 @@ Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterSt
 | `waterTemperature` | float\|null | Température d'eau mesurée en °C (`modbuslink:MiddleWaterTemperatureState`) ; `null` seulement si la colonne a été vidée, l'ingestion n'écrit que des valeurs numériques. C'est la valeur principale affichée par le widget tablette. |
 | `targetTemperature` | float\|null | Consigne de chauffe en °C (`core:TargetDHWTemperatureState`, repli `core:WaterTargetTemperatureState`). |
 | `bottomTemperature` | float\|null | Température mesurée au fond de cuve en °C (`core:BottomTankWaterTemperatureState`) ; informative pour la stratification. |
-| `heatPercent` | int\|null | Estimation calculée par le dashboard : `arrondi((waterTemperature - 15) / (targetTemperature - 15) * 100)`, borné entre 0 et 100. Si `targetTemperature` est `null`, la cible par défaut est 50 °C ; `null` si `waterTemperature` est absent ou si la cible est ≤ 15 °C. Le widget l'affiche avec le symbole `≈` et l'utilise comme hauteur du rond : la consigne représente 100 %. Hors chauffe, la consigne est également affichée ; le niveau est une approximation thermique, pas un volume en litres. |
+| `heatPercent` | int\|null | Estimation calculée par le dashboard : `arrondi((waterTemperature - 22) / (targetTemperature - 22) * 100)`, borné entre 0 et 100. Si `targetTemperature` est `null`, la cible par défaut est 50 °C ; `null` si `waterTemperature` est absent ou si la cible est ≤ 22 °C. Le widget utilise cette valeur pour la hauteur du rond, sans l'afficher dans le statut texte : la consigne représente 100 %. Le niveau est une approximation thermique, pas un volume en litres. |
 | `absenceMode` | bool | Mode absence actif (`modbuslink:DHWAbsenceModeState`). La colonne est nullable en base mais le getter renvoie toujours un booléen. |
 | `nextHeatingSlot` | string\|null | **Présent uniquement si `absenceMode` vaut `true`** ; libellé calculé du prochain début de plage creuse strictement futur : `aujourd'hui HH:MM`, `demain HH:MM` ou `<jour> HH:MM` (jour en français minuscule, ex. `jeudi 00:00`). `null` si le planning ne contient aucune plage future sur 7 jours. La clé est absente quand `absenceMode` est `false`. |
 
