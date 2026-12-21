@@ -410,8 +410,7 @@
   white-space: nowrap;
 }
 
-/* Pas d'icônes de chauffe la nuit/soir ni sur une pièce inactive. */
-.dashboard-stage[data-mode='evening'] .heat,
+/* Les pièces inactives n'ont pas d'icône de chauffe, y compris le soir. */
 .dashboard-stage .heating-row:not(.on) .heat {
   display: none;
 }
@@ -470,7 +469,7 @@
 }
 
 .dashboard-stage[data-mode='evening'] .live {
-  display: block;
+  display: flex;
 }
 
 .dashboard-stage .heating-row.on small {
@@ -546,29 +545,29 @@
   );
 }
 
-/* Animations (§4.6) : uniquement en mode actif et seulement pour l'état
- * réel correspondant (data-heating / data-state des widgets). */
-.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path {
+/* Animations (§4.6) : visibles en mode actif comme en mode soir, mais
+ * uniquement pour l'état réel correspondant (data-heating / data-state). */
+.dashboard-stage .heating-row[data-heating='true'] .heat path {
   animation: tablet-heat-up 1.6s linear infinite;
 }
 
-.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path:nth-child(2) {
+.dashboard-stage .heating-row[data-heating='true'] .heat path:nth-child(2) {
   animation-delay: -0.5s;
 }
 
-.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path:nth-child(3) {
+.dashboard-stage .heating-row[data-heating='true'] .heat path:nth-child(3) {
   animation-delay: -1s;
 }
 
-.dashboard-stage[data-mode='active'] [data-widget='thermor'][data-state='alert'] .tank i {
+.dashboard-stage [data-widget='thermor'][data-state='alert'] .tank i {
   animation: tablet-turn 5s linear infinite;
 }
 
-.dashboard-stage[data-mode='active'] [data-widget='solar'][data-state='ok'] .rays {
+.dashboard-stage [data-widget='solar'][data-state='ok'] .rays {
   animation: tablet-turn 14s linear infinite;
 }
 
-.dashboard-stage[data-mode='active'] [data-widget='solar'][data-state='ok'] .flow {
+.dashboard-stage [data-widget='solar'][data-state='ok'] .flow {
   animation: tablet-flow-go 1s linear infinite;
 }
 

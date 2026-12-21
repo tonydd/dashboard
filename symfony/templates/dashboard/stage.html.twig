@@ -70,7 +70,7 @@
     <div class="status-strip">
       <div class="status-item thermor-status" data-widget="thermor"{% if thermor.available40Degrees is defined %} data-state="{{ thermor.absenceMode|default(false) ? 'off' : (thermor.heatingState|default(false) ? 'alert' : '') }}"{% endif %}>
         <div class="live">
-          <div class="tank mode-active" aria-hidden="true"><i></i></div>
+          <div class="tank" aria-hidden="true"><i></i></div>
           <div>
             <small>Chauffe-eau</small>
             <p data-thermor-value>{% if thermor.available40Degrees is defined %}{{ ((thermor.available40Degrees * 100) / 200)|round(0) }} %{% else %}—{% endif %}</p>
@@ -82,19 +82,22 @@
       </div>
 
       <div class="status-item solar-status" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok"{% endif %}>
-        <div class="live mode-active">
+        <div class="live">
           <svg class="sun" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="12"></circle><g class="rays"><path d="M32 4v8" transform="rotate(0 32 32)"></path><path d="M32 4v8" transform="rotate(45 32 32)"></path><path d="M32 4v8" transform="rotate(90 32 32)"></path><path d="M32 4v8" transform="rotate(135 32 32)"></path><path d="M32 4v8" transform="rotate(180 32 32)"></path><path d="M32 4v8" transform="rotate(225 32 32)"></path><path d="M32 4v8" transform="rotate(270 32 32)"></path><path d="M32 4v8" transform="rotate(315 32 32)"></path></g></svg>
           <div>
-            <small>Solaire</small>
-            <p data-solar-production>{% if solar.available is defined and solar.available == false %}Indisponible{% elseif solar.production is defined and solar.production is not null %}{{ (solar.production / 1000)|number_format(1, ',') }} kW{% else %}—{% endif %}</p>
-            <div class="flow" aria-hidden="true"></div>
-            <small data-solar-production-status>{% if solar.production is defined and solar.production > 0 %}en production{% else %}—{% endif %}</small>
+            <div class="mode-active">
+              <small>Solaire</small>
+              <p data-solar-production>{% if solar.available is defined and solar.available == false %}Indisponible{% elseif solar.production is defined and solar.production is not null %}{{ (solar.production / 1000)|number_format(1, ',') }} kW{% else %}—{% endif %}</p>
+              <div class="flow" aria-hidden="true"></div>
+              <small data-solar-production-status>{% if solar.production is defined and solar.production > 0 %}en production{% else %}—{% endif %}</small>
+            </div>
+            <div class="mode-evening">
+              <small>Solaire hier</small>
+              <p data-solar-yesterday>{% if advice.yesterday is defined and advice.yesterday.date == yesterday %}{{ advice.yesterday.kwh|number_format(1, ',') }} kWh{% else %}—{% endif %}</p>
+              <div class="flow" aria-hidden="true"></div>
+              <small data-solar-today>{% if adviceToday %}prévu ce jour {{ adviceToday.kwh|number_format(1, ',') }}{% elseif solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined and solarForecast.daily[today] is defined %}prévu ce jour {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }}{% else %}prévu ce jour —{% endif %}</small>
+            </div>
           </div>
-        </div>
-        <div class="mode-evening">
-          <small>Solaire hier</small>
-          <p data-solar-yesterday>{% if advice.yesterday is defined and advice.yesterday.date == yesterday %}{{ advice.yesterday.kwh|number_format(1, ',') }} kWh{% else %}—{% endif %}</p>
-          <small data-solar-today>{% if adviceToday %}prévu ce jour {{ adviceToday.kwh|number_format(1, ',') }}{% elseif solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined and solarForecast.daily[today] is defined %}prévu ce jour {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }}{% else %}prévu ce jour —{% endif %}</small>
         </div>
       </div>
 

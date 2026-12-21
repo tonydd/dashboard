@@ -484,3 +484,7 @@ For sequence tests, record `data-phase` mutations and computed opacities, and se
 **Revision confidence: Good.** Both current pages, image flows, camera side effects, settings, notification consumers and tests were traced, and the fixed-clock decision is explicit. Remaining uncertainty is limited to real-browser animation timing, physical-tablet readability and WebRTC behavior, all covered by required validation.
 
 The complete plan remains at `.vibe/plans/20261221-190215-tablet-graphic-refactor-plan.md` (`/home/anthony/Workspace/dashboard/.vibe/plans/20261221-190215-tablet-graphic-refactor-plan.md`). No implementation has started; the next agent must read the original plan and this revision together, recheck the worktree, and stop on any material mismatch.
+
+## Revision — 2026-12-21: equipment animations in evening/night mode
+
+The operator explicitly requested that the equipment animations also remain visible in evening/night mode. This supersedes the mode restriction in original §4.6 only: heating, water-heater and solar icons remain visible in both presentations, while their animations still depend on the corresponding real equipment state (`data-heating` / `data-state`). The solar evening presentation retains its `Solaire hier` content and includes the animated flow. Reduced-motion behavior is unchanged. `e2e/tests/stage-animations.spec.js` covers this behavior.
