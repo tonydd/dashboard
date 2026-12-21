@@ -52,7 +52,7 @@
   --t-active: #ffc59a;
   --t-heat: #ffab73;
   --t-solar: #ffd27a;
-  --header-text-stroke: 0px;
+  --header-text-shadow: none;
 
   /* Fond dynamique : halo radial + dégradé 170deg (nuit = mockup exact). */
   --tablet-glow: radial-gradient(ellipse 80% 45% at 60% 108%, rgb(226 132 92 / 45%), transparent);
@@ -235,27 +235,35 @@
   text-shadow: none;
 }
 
-/* Sur une image claire, le contour porte sur la police elle-même, pas sur
- * un rectangle autour de l'en-tête. La largeur est pilotée par la vue et les
- * phases pour que l'horloge et la météo restent lisibles pendant le fondu. */
+/* Sur une image claire, simuler le contour avec des ombres plutôt qu'avec
+ * -webkit-text-stroke : les vieux navigateurs peuvent dessiner celui-ci par-
+ * dessus le remplissage et déformer les lettres fines. La variable est pilotée
+ * par la vue et les phases pour suivre le fondu sans rectangle autour du texte. */
 .dashboard-stage .stage-header .clock-time,
 .dashboard-stage .stage-header .clock-date,
 .dashboard-stage .stage-header .stage-weather .weather-current p,
 .dashboard-stage .stage-header .stage-weather .weather-current span,
 .dashboard-stage .stage-header .stage-weather .weather-current small {
-  -webkit-text-stroke-width: var(--header-text-stroke);
-  -webkit-text-stroke-color: #000;
-  paint-order: stroke fill;
+  text-shadow: var(--header-text-shadow);
 }
 
 .dashboard-stage[data-view='slideshow'],
 .dashboard-stage[data-phase='background-in'] {
-  --header-text-stroke: 3px;
+  --header-text-shadow:
+    1px 0 0 #000,
+    -1px 0 0 #000,
+    0 1px 0 #000,
+    0 -1px 0 #000,
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    0 0 3px rgb(0 0 0 / 75%);
 }
 
 .dashboard-stage[data-phase='background-out'],
 .dashboard-stage[data-phase='content-in'] {
-  --header-text-stroke: 0px;
+  --header-text-shadow: none;
 }
 
 .dashboard-stage .stage-header .stage-weather {

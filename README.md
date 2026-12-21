@@ -31,7 +31,7 @@ docker compose exec php sh -c 'cd /var/www/html && php bin/console app:dashboard
 ## Tablette et diaporama
 
 - `/tablet` et `/slideshow` rendent une même scène (`stage.html.twig`) dans le même document : les bascules sont animées en place, dans les deux sens, sans rechargement ni navigation (fondu du contenu 500 ms, fondu du fond 800 ms).
-- L'en-tête (horloge, date, météo) reste fixe pendant les transitions ; sur le diaporama, l'horloge et la météo reçoivent un contour noir sur la police pour rester lisibles par-dessus une image claire.
+- L'en-tête (horloge, date, météo) reste fixe pendant les transitions ; sur le diaporama, l'horloge et la météo reçoivent un contour noir simulé par des ombres de texte multicouches, compatible avec les anciens navigateurs, pour rester lisibles par-dessus une image claire.
 - Le fond de `/tablet` est un dégradé CSS dynamique dérivé de l'heure (aube/jour/crépuscule/nuit) et de la météo courante ; l'image tablette enregistrée (`KeyValueKey::TabletBackground`) n'est ni lue ni affichée par `/tablet` (sa page d'administration et son API restent fonctionnelles).
 - Police Outfit auto-hébergée (`symfony/public/fonts/`, licence OFL) ; aucun appel à Google Fonts à l'exécution.
 - Les délais d'affichage existants sont conservés : retour automatique tablette → diaporama 900 s par défaut (`POST /api/dashboard/settings/slideshow-return`) et durée du diaporama 1200 s par défaut (`POST /api/dashboard/settings/slideshow-duration`), réglables de 60 à 86 400 secondes avec un compte `ROLE_ADMIN`.

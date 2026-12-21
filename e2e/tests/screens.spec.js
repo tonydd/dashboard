@@ -278,13 +278,13 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page).toHaveURL(/\/slideshow$/);
   await expectRecordedPhases(page, ['content-out', 'background-in'], clockBefore);
 
-  // The fixed header persists and the clock and weather receive a black text
-  // stroke on the slideshow only (not a rectangular outline).
+  // The fixed header persists and the clock and weather receive a black
+  // shadow-based text outline on the slideshow only (not a rectangular outline).
   await expect(page.locator('.stage-header')).toHaveCSS('opacity', '1');
-  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-width', '3px');
-  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-color', 'rgb(0, 0, 0)');
-  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-width', '3px');
-  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-color', 'rgb(0, 0, 0)');
+  await expect(page.locator('.stage-header .clock-time')).not.toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('text-shadow', /rgb\(0, 0, 0\)/);
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).not.toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('text-shadow', /rgb\(0, 0, 0\)/);
 
   // Content switched: tablet region inert, slideshow layer active.
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'true');
@@ -292,7 +292,7 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page.locator('.slideshow-image')).toBeVisible();
 });
 
-test('slideshow to tablet reverses the phase order and removes the text stroke', async ({ page }) => {
+test('slideshow to tablet reverses the phase order and removes the text outline', async ({ page }) => {
   await page.route('**/api/slideshow/image**', mockSlideshowImage);
   await page.goto('/slideshow?name=Cuisine');
   await installStageProbe(page);
@@ -304,8 +304,8 @@ test('slideshow to tablet reverses the phase order and removes the text stroke',
   await expect(stage).toHaveAttribute('data-view', 'tablet');
   await expect(page).toHaveURL('/tablet?name=Cuisine');
   await expectRecordedPhases(page, ['background-out', 'content-in'], clockBefore);
-  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-width', '0px');
-  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-width', '0px');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('text-shadow', 'none');
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'false');
 });
 
