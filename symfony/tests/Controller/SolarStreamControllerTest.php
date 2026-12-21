@@ -76,7 +76,7 @@ final class SolarStreamControllerTest extends WebTestCase
         $count = static::getContainer()->get('doctrine')->getRepository(SolarStat::class)->count([]);
         $client->loginUser($this->persistViewer('solar-availability-test'));
         $client->request('GET', '/tablet');
-        self::assertSelectorTextContains('[data-widget="solar"] strong', '123 W');
+        self::assertSelectorTextContains('[data-solar-production]', '0,1 kW');
 
         $client->request('POST', '/api/solar/measurements', server: [
             'CONTENT_TYPE' => 'application/json',
@@ -104,7 +104,7 @@ final class SolarStreamControllerTest extends WebTestCase
         self::assertEquals($state, json_decode(substr($chunks[0], strlen("event: solar\ndata: ")), true, flags: JSON_THROW_ON_ERROR));
 
         $client->request('GET', '/tablet');
-        self::assertSelectorTextContains('[data-widget="solar"] strong', 'Indisponible');
+        self::assertSelectorTextContains('[data-solar-production]', 'Indisponible');
 
         $client->request('POST', '/api/solar/measurements', server: $headers, content: '{"available":true,"ac_power":0}');
         self::assertResponseStatusCodeSame(202);
@@ -119,7 +119,7 @@ final class SolarStreamControllerTest extends WebTestCase
         self::assertArrayNotHasKey('available', $state);
 
         $client->request('GET', '/tablet');
-        self::assertSelectorTextContains('[data-widget="solar"] strong', '0 W');
+        self::assertSelectorTextContains('[data-solar-production]', '0,0 kW');
     }
 
     private function persistViewer(string $username): DashboardUser

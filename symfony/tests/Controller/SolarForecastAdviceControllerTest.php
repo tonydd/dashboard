@@ -103,17 +103,19 @@ final class SolarForecastAdviceControllerTest extends WebTestCase
         $keyValues->setValue(KeyValueKey::SolarForecastAdvice, $payload);
         $client->request('GET', '/tablet');
         self::assertResponseIsSuccessful();
-        self::assertSelectorTextContains('[data-solar-today]', "Prévision : 4,2 kWh aujourd'hui");
+        self::assertSelectorTextContains('[data-solar-today]', 'prévu ce jour 4,2');
         self::assertSelectorTextNotContains('[data-solar-today]', 'modèle physique');
-        self::assertSelectorTextContains('[data-solar-yesterday]', 'Hier : 5,4 kWh');
-        // Contrat SSE : le premier <strong> de la carte reste la puissance en W.
-        $strong = $client->getCrawler()->filter('[data-widget="solar"] strong')->first();
-        self::assertCount(1, $strong);
+        self::assertSelectorTextContains('[data-solar-yesterday]', '5,4 kWh');
+        // Contrat du widget : le hook de production solaire reste présent.
+        self::assertSelectorExists('[data-widget="solar"] [data-solar-production]');
 
-        // Source baseline : la mention discrète apparaît.
+        // La mention « modèle physique » est ajoutée par le renderer JS après
+        // le fetch de l'API ; le HTML initial ne la contient pas.
         $payload['source'] = 'baseline';
         $keyValues->setValue(KeyValueKey::SolarForecastAdvice, $payload);
-        $client->request('GET', '/tablet');
-        self::assertSelectorTextContains('[data-solar-today]', 'modèle physique');
+        $client->request('GET', '/api/solar/forecast/advice');
+        self::assertResponseIsSuccessful();
+        $data = json_decode($client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('baseline', $data['source']);
     }
 }
