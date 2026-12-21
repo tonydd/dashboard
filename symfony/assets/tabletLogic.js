@@ -127,11 +127,38 @@
     return Math.round((aUtc - bUtc) / DAY_MS);
   }
 
+  /** Valeur principale du widget chauffe-eau, avec une décimale française. */
+  function thermorValue(waterTemperature) {
+    if (waterTemperature === null || waterTemperature === undefined || waterTemperature === '') return '—';
+    const number = Number(waterTemperature);
+    if (!Number.isFinite(number)) return '—';
+    return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(number)} °C`;
+  }
+
+  /** Texte du widget chauffe-eau : température mesurée et estimation de chauffe. */
+  function thermorStatus(data) {
+    const source = data && typeof data === 'object' ? data : {};
+    let status = source.heatingState
+      ? 'en chauffe'
+      : source.absenceMode
+        ? `Inactif${source.nextHeatingSlot ? ` · prochaine chauffe ${source.nextHeatingSlot}` : ''}`
+        : source.nextHeatingSlot
+          ? `chauffe à ${source.nextHeatingSlot}`
+          : '—';
+    const heatPercent = Number(source.heatPercent);
+    if (source.heatPercent !== null && source.heatPercent !== undefined && source.heatPercent !== '' && Number.isFinite(heatPercent)) {
+      status = `≈ ${Math.round(heatPercent)} % · ${status}`;
+    }
+
+    return { value: thermorValue(source.waterTemperature), status };
+  }
+
   return {
     weatherCategory,
     dayPeriod,
     modeForDaypart,
     contrastTextColor,
     calendarDaysBetween,
+    thermorStatus,
   };
 });

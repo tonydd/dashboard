@@ -9,6 +9,7 @@ use App\Repository\KeyValueRepository;
 use App\Repository\WaterHeaterStatRepository;
 use App\Service\ThermorScheduleService;
 use App\Service\ThermorService;
+use App\Service\WaterHeaterLevel;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -24,9 +25,6 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 final class WaterHeaterAdminController extends AbstractController
 {
     private const HISTORY_LIMIT = 24;
-
-    /** The tablet widget also scales the remaining hot water on 200 L of water at 40 °C. */
-    private const V40_FULL_LITERS = 200;
 
     /** Canonical week order: the stored schedule keeps its days sorted alphabetically. */
     private const DAY_LABELS = [
@@ -104,8 +102,10 @@ final class WaterHeaterAdminController extends AbstractController
      *     heating: bool,
      *     absence: bool,
      *     waterTemperature: ?float,
+     *     targetTemperature: ?float,
+     *     bottomTemperature: ?float,
+     *     heatPercent: ?int,
      *     v40Liters: ?int,
-     *     v40Percent: ?int,
      *     consumptionKwh: ?float,
      *     readAt: ?\DateTimeImmutable,
      *     readAgeSeconds: ?int,
@@ -120,8 +120,10 @@ final class WaterHeaterAdminController extends AbstractController
                 'heating' => false,
                 'absence' => false,
                 'waterTemperature' => null,
+                'targetTemperature' => null,
+                'bottomTemperature' => null,
+                'heatPercent' => null,
                 'v40Liters' => null,
-                'v40Percent' => null,
                 'consumptionKwh' => null,
                 'readAt' => null,
                 'readAgeSeconds' => null,
@@ -130,16 +132,22 @@ final class WaterHeaterAdminController extends AbstractController
 
         $readAt = $this->parseDate($data['ts'] ?? null);
         $v40Liters = is_numeric($data['available40Degrees'] ?? null) ? (int) $data['available40Degrees'] : null;
+        $waterTemperature = is_numeric($data['waterTemperature'] ?? null) ? (float) $data['waterTemperature'] : null;
+        $targetTemperature = is_numeric($data['targetTemperature'] ?? null) ? (float) $data['targetTemperature'] : null;
+        $bottomTemperature = is_numeric($data['bottomTemperature'] ?? null) ? (float) $data['bottomTemperature'] : null;
+        $heatPercent = is_numeric($data['heatPercent'] ?? null)
+            ? (int) $data['heatPercent']
+            : WaterHeaterLevel::heatPercent($waterTemperature, $targetTemperature);
 
         return [
             'available' => true,
             'heating' => (bool) ($data['heatingState'] ?? false),
             'absence' => (bool) ($data['absenceMode'] ?? false),
-            'waterTemperature' => is_numeric($data['waterTemperature'] ?? null) ? (float) $data['waterTemperature'] : null,
+            'waterTemperature' => $waterTemperature,
+            'targetTemperature' => $targetTemperature,
+            'bottomTemperature' => $bottomTemperature,
+            'heatPercent' => $heatPercent,
             'v40Liters' => $v40Liters,
-            'v40Percent' => $v40Liters === null
-                ? null
-                : max(0, min(100, (int) round($v40Liters * 100 / self::V40_FULL_LITERS))),
             'consumptionKwh' => is_numeric($data['wh'] ?? null) ? ((int) $data['wh']) / 1000 : null,
             'readAt' => $readAt,
             'readAgeSeconds' => $readAt === null ? null : max(0, time() - $readAt->getTimestamp()),

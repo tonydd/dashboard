@@ -1675,6 +1675,9 @@ Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterSt
   "available40Degrees": 132,
   "heatingState": false,
   "waterTemperature": 56.4,
+  "targetTemperature": 60.0,
+  "bottomTemperature": 31.2,
+  "heatPercent": 92,
   "absenceMode": true,
   "nextHeatingSlot": "demain 00:00"
 }
@@ -1682,12 +1685,15 @@ Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterSt
 
 | Champ | Type | Description |
 |---|---|---|
-| `id` | int | Identifiant de la ligne `WaterHeaterStat` en base ; une nouvelle ligne est créée dès qu'une des cinq mesures change. |
+| `id` | int | Identifiant de la ligne `WaterHeaterStat` en base ; une nouvelle ligne est créée dès qu'une des mesures suitantes change. |
 | `ts` | string | Date RFC 3339 (`Y-m-d\TH:i:sP`) de la dernière collecte, fuseau du processus PHP (UTC en conteneur). Rafraîchie toutes les 60 s. |
 | `wh` | int | Compteur **cumulé** d'énergie électrique en **wattheures** (`core:ElectricEnergyConsumptionState`). Dépassera un `Int` 32 bits : lire en `Long`. |
-| `available40Degrees` | int | Volume d'eau chaude disponible ramené à 40 °C, en **litres** (`core:RemainingHotWaterState`) ; 0 à ~200 pour la cuve installée. |
+| `available40Degrees` | int | Estimation appareil du volume d'eau chaude disponible ramené à 40 °C, en **litres** (`core:RemainingHotWaterState`, métrique V40 écodesign). Sur les Thermor Malicio cette estimation est connue pour être fausse et peut tomber à `0` sous ~40 °C de température milieu ; elle n'alimente plus le pourcentage du widget tablette. |
 | `heatingState` | bool | `true` si la résistance chauffe (`core:HeatingStatusState` différent de `off`). |
-| `waterTemperature` | float\|null | Température d'eau mesurée en °C (`modbuslink:MiddleWaterTemperatureState`) ; `null` seulement si la colonne a été vidée, l'ingestion n'écrit que des valeurs numériques. |
+| `waterTemperature` | float\|null | Température d'eau mesurée en °C (`modbuslink:MiddleWaterTemperatureState`) ; `null` seulement si la colonne a été vidée, l'ingestion n'écrit que des valeurs numériques. C'est la valeur principale affichée par le widget tablette. |
+| `targetTemperature` | float\|null | Consigne de chauffe en °C (`core:TargetDHWTemperatureState`, repli `core:WaterTargetTemperatureState`). |
+| `bottomTemperature` | float\|null | Température mesurée au fond de cuve en °C (`core:BottomTankWaterTemperatureState`) ; informative pour la stratification. |
+| `heatPercent` | int\|null | Estimation calculée par le dashboard : `arrondi((waterTemperature - 15) / (targetTemperature - 15) * 100)`, borné entre 0 et 100. Si `targetTemperature` est `null`, la cible par défaut est 50 °C ; `null` si `waterTemperature` est absent ou si la cible est ≤ 15 °C. Le widget l'affiche avec le symbole `≈`. |
 | `absenceMode` | bool | Mode absence actif (`modbuslink:DHWAbsenceModeState`). La colonne est nullable en base mais le getter renvoie toujours un booléen. |
 | `nextHeatingSlot` | string\|null | **Présent uniquement si `absenceMode` vaut `true`** ; libellé calculé du prochain début de plage creuse strictement futur : `aujourd'hui HH:MM`, `demain HH:MM` ou `<jour> HH:MM` (jour en français minuscule, ex. `jeudi 00:00`). `null` si le planning ne contient aucune plage future sur 7 jours. La clé est absente quand `absenceMode` est `false`. |
 

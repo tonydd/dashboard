@@ -841,14 +841,11 @@ if (stage) {
 
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
     if (data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
+    const thermor = TabletLogic.thermorStatus(data);
     const value = document.querySelector('[data-thermor-value]');
-    if (value) value.textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    if (value) value.textContent = thermor.value;
     const status = document.querySelector('[data-thermor-status]');
-    if (status) status.textContent = data.heatingState
-      ? 'en chauffe'
-      : data.absenceMode
-        ? `Inactif${data.nextHeatingSlot ? ` · prochaine chauffe ${data.nextHeatingSlot}` : ''}`
-        : data.nextHeatingSlot ? `chauffe à ${data.nextHeatingSlot}` : '—';
+    if (status) status.textContent = thermor.status;
     const heatingLabel = document.querySelector('[data-thermor-heating]');
     const absenceLabel = document.querySelector('[data-thermor-absence]');
     if (heatingLabel) heatingLabel.hidden = true;

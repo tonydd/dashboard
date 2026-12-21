@@ -23,7 +23,7 @@ cd symfony
 node --test tests/Frontend/notifications.test.cjs tests/Frontend/notification-worker.test.cjs tests/Frontend/reminders.test.cjs tests/Frontend/rule-status.test.cjs tests/Frontend/tablet-logic.test.cjs tests/Frontend/camera-publisher.test.cjs
 ```
 
-`tablet-logic.test.cjs` couvre les fonctions pures de `tabletLogic.js` (catégorie météo OpenWeather, période du jour aube/jour/crépuscule/nuit, mode actif/soir, choix du contraste du header, différences de jours calendaires sûres DST). `camera-publisher.test.cjs` couvre le partage caméra de la scène partagée `/tablet` + `/slideshow` (partage automatique au slideshow sans écraser la préférence manuelle, retour tablette).
+`tablet-logic.test.cjs` couvre les fonctions pures de `tabletLogic.js` (catégorie météo OpenWeather, période du jour aube/jour/crépuscule/nuit, mode actif/soir, choix du contraste du header, différences de jours calendaires sûres DST, température et niveau de chauffe du chauffe-eau). `camera-publisher.test.cjs` couvre le partage caméra de la scène partagée `/tablet` + `/slideshow` (partage automatique au slideshow sans écraser la préférence manuelle, retour tablette).
 
 Ils sont exécutés en CI et simulent les API navigateur ; ils ne prouvent pas la réception d'une notification par le système.
 
@@ -55,7 +55,7 @@ Les overlays de notifications de `/tablet` et `/slideshow` sont testés pour leu
 | Écran / domaine | Couverture |
 |---|---|
 | Connexion, session et accès API | PHPUnit (session, refus sans session, authentification réussie); Playwright (connexion, erreur d’identifiants) |
-| Tablette / dashboard | Node (`tablet-logic.test.cjs` : catégorie météo, période du jour, mode, jours calendaires); WebTestCase (accès anonyme, image de fond stockée ignorée); Playwright (scène partagée `/tablet` + `/slideshow`, fond CSS dynamique heure/météo, transitions, header fixe, minuteur, carrousel des actus) |
+| Tablette / dashboard | Node (`tablet-logic.test.cjs` : catégorie météo, période du jour, mode, jours calendaires, température/niveau du chauffe-eau); WebTestCase (accès anonyme, image de fond stockée ignorée); Playwright (scène partagée `/tablet` + `/slideshow`, fond CSS dynamique heure/météo, transitions, header fixe, minuteur, carrousel des actus) |
 | Chauffage Home Assistant (Wiser) | WebTestCase (ingestion 401/503/400/202, synthèse, SSE, lecture /api/heating); Playwright (rejet sans token, push 202, mise à jour du widget Chauffage par SSE) |
 | Slideshow | Document partagé avec `/tablet` (`stage.html.twig`) ; WebTestCase (accès anonyme) ; Playwright (rendu, image externe simulée, transitions animées dans les deux sens, mouvements réduits, échec d'image, historique) |
 | Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Node (`camera-publisher.test.cjs` : partage automatique slideshow sans persistance, retour tablette); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |

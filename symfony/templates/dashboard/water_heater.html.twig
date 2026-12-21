@@ -25,9 +25,10 @@
     {% if reading.available %}
       <div class="water-heater-hero-head">
         <div class="water-heater-hero-value">
-          <strong>{{ reading.v40Percent is null ? '—' : reading.v40Percent ~ ' %' }}</strong>
+          <strong>{{ reading.waterTemperature is null ? '—' : reading.waterTemperature|number_format(1, ',', ' ') ~ ' °C' }}</strong>
           <span class="status-detail">
-            eau chaude disponible{% if reading.v40Liters is not null %} · {{ reading.v40Liters }} L à 40 °C{% endif %}
+            {% if reading.heatPercent is not null %}chauffe ≈ {{ reading.heatPercent }} %{% else %}niveau de chauffe indisponible{% endif %}
+            {%- if reading.v40Liters is not null %} · {{ reading.v40Liters }} L à 40 °C (estimation appareil){% endif %}
           </span>
         </div>
         <p class="water-heater-flags">
@@ -39,6 +40,14 @@
         <div>
           <dt>Température de l’eau</dt>
           <dd>{{ reading.waterTemperature is null ? '—' : reading.waterTemperature|number_format(1, ',', ' ') ~ ' °C' }}</dd>
+        </div>
+        <div>
+          <dt>Température cible</dt>
+          <dd>{{ reading.targetTemperature is null ? '—' : reading.targetTemperature|number_format(1, ',', ' ') ~ ' °C' }}</dd>
+        </div>
+        <div>
+          <dt>Fond de cuve</dt>
+          <dd>{{ reading.bottomTemperature is null ? '—' : reading.bottomTemperature|number_format(1, ',', ' ') ~ ' °C' }}</dd>
         </div>
         <div>
           <dt>Consommation cumulée</dt>

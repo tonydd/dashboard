@@ -350,6 +350,8 @@ final readonly class ThermorService
             && $waterHeaterStat->getAvailable40Degrees() === $out['V40Capacity']
             && $waterHeaterStat->isHeatingState() === $out['heatingState']
             && $waterHeaterStat->isAbsenceMode() === $out['absenceMode']
+            && $waterHeaterStat->getTargetTemperature() === $out['targetTemperature']
+            && $waterHeaterStat->getBottomTemperature() === $out['bottomTemperature']
         ) {
             $waterHeaterStat->setTs(new \DateTime());
         } else {
@@ -360,6 +362,8 @@ final readonly class ThermorService
             $waterHeaterStat->setWh($out['electricalConsumption']);
             $waterHeaterStat->setTs(new \DateTime());
             $waterHeaterStat->setAbsenceMode($out['absenceMode']);
+            $waterHeaterStat->setTargetTemperature($out['targetTemperature']);
+            $waterHeaterStat->setBottomTemperature($out['bottomTemperature']);
             $this->entityManager->persist($waterHeaterStat);
         }
 

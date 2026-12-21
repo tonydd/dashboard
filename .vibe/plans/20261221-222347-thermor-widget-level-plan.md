@@ -1,0 +1,209 @@
+# Plan — Widget chauffe-eau tablette : température + niveau de chauffe recalculé
+
+- **Timestamp :** 2026-12-21 22:23 UTC
+- **Project root :** `/home/anthony/Workspace/dashboard` (registry id `dashboard`)
+- **Branch :** `main` — worktree : `symfony/assets/styles/tablet.css` modifié (non commité, ne pas toucher)
+- **Status :** Draft — awaiting user approval
+- **Choix utilisateur validé :** valeur principale = température mesurée, jauge de chauffe recalculée en % depuis les températures (fini le « 0 % » trompeur). Le V40 appareil reste visible sur la page admin comme estimation.
+
+## 1. Objective and scope
+
+### Desired outcome
+Sur la tablette (`/tablet`), le widget chauffe-eau affiche aujourd'hui `round(V40 * 100 / 200)` : quand la température de l'eau passe sous ~40 °C, l'appareil Thermor rapporte `core:RemainingHotWaterState = 0` et le widget affiche « 0 % », donnant l'impression que le ballon est vide alors qu'il contient encore ~150-200 L d'eau à 38-40 °C (utilisable pour une douche).
+
+Comportement cible :
+- Valeur principale du widget = **température d'eau mesurée** (ex. « 38,5 °C »).
+- Ligne de statut = **niveau de chauffe recalculé en %** à partir des températures (`heatPercent`), préfixé à l'état existant (en chauffe / Inactif / prochaine chauffe).
+- Page admin `/ornithorynque/chauffe-eau` : affiche température, % recalculé, température cible, température de fond de cuve ; le V40 appareil est conservé mais présenté comme estimation.
+
+### Non-goals
+- Ne pas modifier la collecte Overkiz elle-même (fréquence, authentification, rate limiting).
+- Ne pas utiliser `core:V40WaterVolumeEstimationState` (compteur cumulatif de consommation, `total_increasing`, déborde à 65536 — vérifié via pyoverkiz/HA) ni `core:NumberOfShowerRemainingState` (estimation appareil tout aussi conservative que le V40).
+- Ne pas faire confiance à `modbuslink:DHWCapacityState` (150) comme dénominateur : sur les Thermor Malicio les états capacité/V40 rapportés sont connus pour être faux (Home Assistant issue #126948 : modèle 65 L rapporté 140 L). Le dénominateur 200 en dur disparaît au profit du calcul par températures.
+- Pas de refactoring du reste du widget tablette ni des autres widgets.
+
+### Acceptance criteria (observables)
+1. Avec les données prod actuelles (milieu 38,5 °C, cible 50 °C), le widget tablette affiche « 38,5 °C » et un statut du type « ≈ 67 % · Inactif · … » au lieu de « 0 % ».
+2. `GET /api/thermor` expose `waterTemperature`, `targetTemperature`, `bottomTemperature`, `heatPercent` (en plus des champs existants, inchangés).
+3. Plus aucune occurrence du dénominateur 200 en dur pour le chauffe-eau (dashboard.js, stage.html.twig, WaterHeaterAdminController).
+4. `heatPercent` vaut 100 quand la température atteinte la cible, 0 sous la référence froide, et n'est jamais affiché comme « 0 % » tant que l'eau est tiède (> ~20 °C).
+
+## 2. Repository context and state
+
+- Symfony 7 / PHP 8.4 (`symfony/`), templates Twig, JS vanilla (AssetMapper, pas de build Vite pour ces fichiers), tests PHPUnit + tests Node (`node --test`, fichiers `.cjs`).
+- Instructions : `AGENTS.md` racine (règles critiques : KeyValue pour l'état, pas de secrets, doc maintenance), `docs/CONVENTIONS.md`, `docs/TESTING.md`.
+- Worktree : `symfony/assets/styles/tablet.css` modifié non commité (travail utilisateur — à préserver, ne pas écraser).
+- Chaîne de données vérifiée de bout en bout :
+  `ScheduleProvider` (cron `*/15 * * * *`, `ThermorMessage`) → `ThermorHandler` → `ThermorService::update()` → `ThermorStateParser::extract()` → entité `WaterHeaterStat` → normalisée dans KeyValue `thermor` → `GET /api/thermor` (`ThermorController::__invoke`, session ROLE_VIEWER) → widget tablette (`stage.html.twig` + `dashboard.js:842-856`, rafraîchi toutes les 120 s) ; page admin via `WaterHeaterAdminController::currentReading()` qui relit la même KeyValue.
+
+## 3. Existing implementation (verified facts)
+
+### Mesures produit (prod, relevé 2026-12-21 21:15 UTC, lecture seule)
+- KeyValue `thermor` : `waterTemperature: 38.5`, `available40Degrees: 0`, `heatingState: false`, `absenceMode: true`, `wh: 1943573`.
+- Historique `water_heater_stat` (40 dernières lignes) : le V40 suit la température milieu et **s'effondre à 0 sous ~39,5-40 °C** (46 °C → 180 L ; 44 °C → 140 L ; 40,0 °C → 109 L ; 39,5 °C → 0 L ; 38,5 °C → 0 L).
+- États Overkiz bruts du ballon (`thermorData.json` du conteneur scheduler, appareil `modbuslink:AtlanticDomesticHotWaterProductionMBLComponent`, NameState = MALICIO) :
+  - parsés aujourd'hui : `core:HeatingStatusState`, `modbuslink:MiddleWaterTemperatureState` (38,5), `core:RemainingHotWaterState` (0), `modbuslink:DHWAbsenceModeState`, `core:ElectricEnergyConsumptionState` (device capteur séparé) ;
+  - **non parsés mais disponibles** : `core:BottomTankWaterTemperatureState` (31), `core:TargetDHWTemperatureState` / `core:WaterTargetTemperatureState` (50), `modbuslink:DHWCapacityState` (150), `core:NumberOfShowerRemainingState` (0), `core:V40WaterVolumeEstimationState` (47726, compteur cumulatif — à ne pas utiliser).
+
+### Code existant (fichiers et lignes)
+- `symfony/src/Service/ThermorStateParser.php` — `extract()` retourne `heatingState`, `waterTemperature`, `V40Capacity`, `absenceMode`, `electricalConsumption` ;retourne `null` si un état requis manque.
+- `symfony/src/Entity/WaterHeaterStat.php` — colonnes `ts`, `wh`, `available40Degrees`, `heatingState`, `waterTemperature`, `absenceMode` ; `currentValueKey()` = `KeyValueKey::Thermor`.
+- `symfony/src/Service/ThermorService.php:336-372` — `update()` : dédoublonnage (compare les 5 mesures, sinon nouvelle ligne), persist, puis `keyValueRepository->setValue(..., $this->serializer->normalize($waterHeaterStat))`. Le serializer injecté est le serializer framework par défaut (ObjectNormalizer) : les getters de l'entité deviennent des clés JSON (vérifié : les clés normalisées actuelles correspondent aux getters).
+- `symfony/assets/dashboard.js:842-856` — `refreshThermor` : `value.textContent = ${Math.round(data.available40Degrees * 100 / 200)} %` ; statut = en chauffe / Inactif · prochaine chauffe / chauffe à HH:MM / —.
+- `symfony/templates/dashboard/stage.html.twig:71-83` — bloc `thermor-status` : `<p data-thermor-value>{{ ((thermor.available40Degrees * 100) / 200)|round }} %</p>` + `<small data-thermor-status>` (même logique côté serveur pour le premier rendu).
+- `symfony/src/Controller/WaterHeaterAdminController.php:29,106-146` — `V40_FULL_LITERS = 200`, `currentReading()` calcule `v40Percent = round(v40Liters * 100 / 200)` borné 0-100.
+- `symfony/templates/dashboard/water_heater.html.twig:28-30` — hero admin : `reading.v40Percent ~ ' %'` + « eau chaude disponible · X L à 40 °C » ; facts : température de l'eau, consommation, heures creuses, prochaine levée ; table d'historique (Date/Eau/V40/Cumul/Chauffe/Absence).
+- `symfony/assets/dashboard.js:46-50` — helpers `formatNumber` / `formatTemperature` (`formatTemperature` produit « 38,5° », sans « C »).
+- `symfony/assets/tabletLogic.js` — module UMD (`globalThis.TabletLogic`, require-able en Node) pour la logique pure testable ; `dashboard.js` l'importe (ligne 1) ; testé par `symfony/tests/Frontend/tablet-logic.test.cjs`.
+- Consommateurs à ne pas casser : `NotificationSources.php:127` lit `waterTemperature` de la KeyValue `thermor` (règles de notification) ; `StatusController` expose l'âge de la clé.
+- Docs : `docs/API_BACKEND.md` § `GET /api/thermor` (ligne ~1660) documente les champs, dont `available40Degrees` (« 0 à ~200 pour la cuve installée » — à corriger). Aucun contrat `~/Workspace/architecture/interfaces/*` ne référence les champs thermor (vérifié par rg) .
+- Déploiement : `scripts/deploy-prod.sh:117` exécute `doctrine:migrations:migrate --no-interaction --allow-no-migration --env=prod` → une nouvelle migration sera appliquée automatiquement au prochain déploiement manuel par le propriétaire.
+
+### Inferences (à valider en implémentation)
+- Le serializer injecté dans `ThermorService` est bien un ObjectNormalizer qui inclura un nouveau getter calculé `getHeatPercent()` dans le JSON normalisé. **Vérification obligatoire en dev** (dump de la KeyValue après `update()`) ; sinon, fallback : ajouter explicitement `heatPercent` dans le tableau normalisé dans `ThermorService::update()`.
+
+## 4. Recommended technical design
+
+### principe
+Ne plus afficher le V40 appareil en pourcentage (métrique écodesign « litres d'eau mélangée à 40 °C », non fiable sur ce modèle Malicio et qui s'effondre à 0 sous 40 °C). Afficher la **température mesurée** (fiable, déjà collectée) et un **niveau de chauffe recalculé** depuis les températures.
+
+### Formule `heatPercent` (source unique, côté PHP)
+```
+heatPercent = clamp(round((T_mid - T_COLD) / (T_target - T_COLD) * 100), 0, 100)
+```
+- `T_mid` = `waterTemperature` (sonde milieu de cuve) ; si null → `heatPercent` null.
+- `T_target` = `targetTemperature` (nouveau champ) ; si null → défaut **50,0 °C** (constante documentée, correspond au réglage actuel de l'appareil et au minimum mode manuel).
+- `T_COLD` = **15,0 °C** (constante de référence « eau froide », documentée ; assumption utilisateur-validée implicitement via le choix d'option).
+- Exemples : 50 °C/50 → 100 % ; 38,5/50 → 67 % ; 32,5/50 → 50 % ; ≤15 °C → 0 %.
+
+### Placement (single source of truth)
+- **NEW FILE** `symfony/src/Service/WaterHeaterLevel.php` : `final class` avec méthodes statiques pures `heatPercent(?float $middleTemp, ?float $targetTemp): ?int` + constantes `COLD_REFERENCE_C = 15.0`, `DEFAULT_TARGET_C = 50.0`. Logique métier dans un service, convention du projet.
+- `WaterHeaterStat` : nouveau getter calculé `getHeatPercent(): ?int` qui délègue à `WaterHeaterLevel::heatPercent($this->waterTemperature, $this->targetTemperature)`. Grâce à l'ObjectNormalizer, `heatPercent` apparaît automatiquement dans le JSON de la KeyValue `thermor`, donc dans `GET /api/thermor`, dans le `thermor` de `stage.html.twig` (DashboardController:132) et dans `WaterHeaterAdminController::currentReading()` — zéro câblage supplémentaire, et la valeur est toujours recalculée depuis les colonnes (jamais stockée, donc jamais périmée).
+
+### Nouveaux champs collectés (mesures fiables, actuellement ignorées)
+- `targetTemperature` (float nullable) ← `core:TargetDHWTemperatureState` (fallback `core:WaterTargetTemperatureState`).
+- `bottomTemperature` (float nullable) ← `core:BottomTankWaterTemperatureState`.
+- Ces deux états sont **optionnels** dans le parser : leur absence ne doit pas faire échouer `extract()` (contrairement aux 5 états requis actuels). Colonnes nullable en base ; les lignes historiques existantes auront null → `heatPercent` utilise le défaut 50 °C, affichage dégradé propre.
+- `bottomTemperature` n'entre pas dans la formule (pas de sonde haut de cuve ; la sonde milieu reste le proxy principal) mais est stockée et affichée sur la page admin (stratification).
+
+### Affichage tablette (choix utilisateur)
+- Valeur principale : « 38,5 °C » (température milieu, format fr-FR 1 décimale).
+- Ligne de statut : « ≈ 67 % · » préfixé au texte de statut existant (en chauffe / Inactif · prochaine chauffe … / chauffe à … / —). Si `heatPercent` null → statut existant inchangé.
+- L'icône `.tank` et son animation (rotation quand `data-state='alert'`) restent inchangées.
+
+### Alternatives rejected
+- **Corriger seulement le dénominateur (200 → 150)** : ne résout pas le « 0 % » sous 40 °C, et la capacité rapportée est elle-même douteuse sur Malicio.
+- **Pourcentage basé sur le V40 avec plancher** : conserve une métrique appareil non fiable.
+- **Stocker `heatPercent` en colonne** : donnée dérivée qui périme si la formule change ; préfère le getter calculé.
+- **`V40WaterVolumeEstimationState` / `NumberOfShowerRemainingState`** : compteur cumulatif / estimation conservative, inadaptés (vérifié via pyoverkiz et issues Home Assistant).
+
+## 5. Ordered implementation steps
+
+### Step 1 — Parser : extraire les deux nouveaux états (optionnels)
+- **Target :** `symfony/src/Service/ThermorStateParser.php`, méthode `extract()`.
+- **Change :** lire `core:TargetDHWTemperatureState` (fallback `core:WaterTargetTemperatureState`) et `core:BottomTankWaterTemperatureState` sur le device heater ; ajouter au tableau retourné les clés `targetTemperature` (?float) et `bottomTemperature` (?float). Ne **pas** les ajouter aux conditions de nullité (états optionnels).
+- **Reuse :** helper privé existant `stateValue()`.
+- **Validation :** étendre `symfony/tests/Service/ThermorStateParserTest.php` — fixture enrichie (assert des nouvelles clés), + cas « états optionnels absents → extract() retourne quand même un tableau avec null ».
+
+### Step 2 — Entité + migration
+- **Target :** `symfony/src/Entity/WaterHeaterStat.php`.
+- **Change :** ajouter propriétés `?float $targetTemperature = null` et `?float $bottomTemperature = null` (colonnes `target_temperature`, `bottom_temperature`, nullable) avec getters/setters ; ajouter le getter calculé `getHeatPercent(): ?int` déléguant à `WaterHeaterLevel::heatPercent($this->waterTemperature, $this->targetTemperature)`.
+- **NEW FILE** migration générée via `docker compose -f compose.yml exec php php bin/console make:migration` (vérifier que le SQL ne fait qu'ajouter les deux colonnes nullable).
+- **Validation :** `docker compose -f compose.yml exec php php bin/console doctrine:schema:validate` ; **NEW FILE** `symfony/tests/Entity/WaterHeaterStatTest.php` (getter `getHeatPercent` : délégation, null si température null, défaut cible 50).
+
+### Step 3 — NEW FILE service de calcul
+- **Target :** `symfony/src/Service/WaterHeaterLevel.php` (**NEW FILE**).
+- **Change :** `final class WaterHeaterLevel` avec `public const COLD_REFERENCE_C = 15.0;`, `public const DEFAULT_TARGET_C = 50.0;`, `public static function heatPercent(?float $middleTemp, ?float $targetTemp): ?int` implémentant la formule bornée (retour null si `$middleTemp === null` ; cible null → `DEFAULT_TARGET_C` ; `round` puis `max(0, min(100, …))`).
+- **Validation :** **NEW FILE** `symfony/tests/Service/WaterHeaterLevelTest.php` — cas limites : temp ≥ cible → 100 ; temp ≤ 15 → 0 ; 38,5/50 → 67 ; 32,5/50 → 50 ; temp null → null ; cible null → défaut 50 ; au-dessus de 100 borné.
+
+### Step 4 — ThermorService::update() : persister les nouveaux champs
+- **Target :** `symfony/src/Service/ThermorService.php`, méthode `update()` (lignes ~336-372).
+- **Change :** sur nouvelle ligne, `setTargetTemperature($out['targetTemperature'])` / `setBottomTemperature($out['bottomTemperature'])` (setters acceptant null) ; ajouter les deux champs à la comparaison de dédoublonnage (même style `===` que l'existant).
+- **Impact :** les lignes d'historique distinctes apparaîtront aussi quand cible/fond changent — comportement cohérent avec l'existant.
+- **Validation :** vérifier en dev que la KeyValue `thermor` normalisée contient bien `heatPercent`, `targetTemperature`, `bottomTemperature` (dump via `dbal:run-sql` sur `key_value` après un `app:thermor` / `ThermorCommand`) — **c'est la vérification de l'inférence serializer** ; si `heatPercent` manque, ajouter explicitement la clé dans le tableau passé à `setValue()`.
+- **Tests :** étendre `symfony/tests/Service/ThermorServiceTest.php` si `update()` y est couvert (à vérifier à l'implémentation).
+
+### Step 5 — Widget tablette : température + % recalculé
+- **Target :** `symfony/templates/dashboard/stage.html.twig` (bloc `thermor-status`, lignes 71-83) et `symfony/assets/dashboard.js` (`refreshThermor`, lignes 842-856).
+- **Change :**
+  - Twig : `<p data-thermor-value>` affiche `thermor.waterTemperature|number_format(1, ',', ' ') ~ ' °C'` (ou « — » si absent) au lieu du pourcentage V40 ; `<small data-thermor-status>` préfixe `≈ {{ thermor.heatPercent }} % · ` au texte de statut existant quand `heatPercent` est défini.
+  - JS : `value.textContent = formatNumber(data.waterTemperature) + ' °C'` (helper `formatNumber` existant, dashboard.js:41) ; statut = `` `${data.heatPercent} % · ${statutExistant}` `` quand `data.heatPercent` est un nombre, sinon statut existant. Supprimer le calcul `available40Degrees * 100 / 200`.
+  - La construction du texte de statut (préfixe % + en chauffe/Inactif/prochaine chauffe) est de la logique pure : la placer dans `symfony/assets/tabletLogic.js` (ex. `thermorStatus(data)` retournant `{ value, status }`) pour la tester en Node, et l'utiliser depuis `dashboard.js` via `globalThis.TabletLogic` (pattern UMD existant). Le rendu Twig initial duplique minimalement le même formatage (pattern déjà existant aujourd'hui).
+- **Validation :** étendre `symfony/tests/Frontend/tablet-logic.test.cjs` (cas : heatPercent présent/absent, heatingState, absenceMode + nextHeatingSlot, températures null) ; `node --test tests/Frontend/tablet-logic.test.cjs` depuis `symfony/` ; `docker compose -f compose.yml exec php php bin/console lint:twig templates/dashboard/stage.html.twig`.
+
+### Step 6 — Page admin
+- **Target :** `symfony/src/Controller/WaterHeaterAdminController.php` (`currentReading()`, constante `V40_FULL_LITERS`) et `symfony/templates/dashboard/water_heater.html.twig`.
+- **Change :**
+  - `currentReading()` : supprimer `V40_FULL_LITERS` et `v40Percent` ; ajouter à le tableau `reading` : `heatPercent` (depuis `$data['heatPercent']`), `targetTemperature`, `bottomTemperature` ; conserver `v40Liters`.
+  - Twig hero : valeur principale = `reading.waterTemperature` en °C ; ligne de détail = « chauffe ≈ X % » + « · Y L à 40 °C (estimation appareil) » quand `v40Liters` disponible. Facts : ajouter « Température cible » et « Fond de cuve » (— si null). Conserver les badges absence/chauffe et le reste de la page.
+  - Table d'historique : inchangée (le V40 y reste comme colonne informative).
+- **Validation :** `lint:twig` sur le template ; vérification visuelle en dev (`/ornithorynque/chauffe-eau`).
+
+### Step 7 — Documentation
+- **Target :** `docs/API_BACKEND.md` § `GET /api/thermor` (~ligne 1660) .
+- **Change :** mettre à jour l'exemple JSON et la table des champs : ajouter `targetTemperature` (float|null, `core:TargetDHWTemperatureState`), `bottomTemperature` (float|null, `core:BottomTankWaterTemperatureState`), `heatPercent` (int|null, **calculé** dashboard : `(T_mid − 15) / (T_cible − 15)` borné 0-100, cible défaut 50 °C) ; réécrire la description de `available40Degrees` : estimation de l'appareil (V40 écodesign), non fiable sur Thermor Malicio, vaut 0 sous ~40 °C de température milieu — n'est plus utilisé pour le pourcentage du widget. Chercher aussi dans `docs/BACKLOG.md` et autres docs toute mention du « 200 L »/pourcentage du widget chauffe-eau et aligner.
+- **Contrats/registry :** aucun fichier `~/Workspace/architecture/interfaces/*` ne couvre `/api/thermor` (vérifié) ; passer `sync-docs` en fin de session pour confirmation + `registry/validate.sh`.
+
+### Order & dependencies
+1 → 2/3 (indépendants entre eux) → 4 (dépend de 1-3) → 5/6 (dépendent de 4 pour les données, mais le code frontend peut être écrit en parallèle) → 7 (après stabilisation). La migration (step 2) doit exister avant tout déploiement.
+
+## 6. Acceptance criteria and validation
+
+### Functional
+- [ ] Widget tablette : « 38,5 °C » + « ≈ 67 % · … » avec les données prod actuelles (plus jamais « 0 % » avec une eau à 38 °C).
+- [ ] `GET /api/thermor` contient `heatPercent`, `targetTemperature`, `bottomTemperature` en plus des champs existants inchangés (compatibilité ascendante : seuls des champs s'ajoutent).
+- [ ] `NotificationSources` (règles `water_heater` sur `waterTemperature`) inchangé et fonctionnel.
+- [ ] Page admin : température, % recalculé, cible, fond de cuve visibles ; V40 présenté comme estimation appareil.
+
+### Commands (targeted only — full suites = CI)
+```bash
+# PHP (depuis la racine du repo)
+docker compose -f compose.yml exec php php bin/phpunit tests/Service/ThermorStateParserTest.php
+docker compose -f compose.yml exec php php bin/phpunit tests/Service/WaterHeaterLevelTest.php
+docker compose -f compose.yml exec php php bin/phpunit tests/Entity/WaterHeaterStatTest.php
+docker compose -f compose.yml exec php php bin/phpunit tests/Service/ThermorServiceTest.php
+docker compose -f compose.yml exec php php bin/console doctrine:schema:validate
+docker compose -f compose.yml exec php php bin/console lint:twig templates/dashboard/stage.html.twig templates/dashboard/water_heater.html.twig
+# Frontend (depuis symfony/)
+node --test tests/Frontend/tablet-logic.test.cjs
+# Après modif de code, selon AGENTS.md (dev)
+docker compose restart messenger scheduler
+docker compose -f compose.yml exec php php bin/console asset-map:compile
+```
+Résultats attendus : tous verts ; `doctrine:schema:validate` OK (mapping + base synchronisée après `doctrine:migrations:migrate` en dev).
+
+### Non exécuté localement
+Suites PHPUnit complètes et E2E Playwright (CI GitHub Actions uniquement, selon AGENTS.md).
+
+### Post-déploiement prod (propriétaire, manuel)
+- La migration s'appliquera toute seule via `deploy-prod.sh` (`doctrine:migrations:migrate --allow-no-migration`).
+- Vérification lecture seule : `docker exec dashboard-prod-php-1 php bin/console dbal:run-sql "SELECT value FROM key_value WHERE key_name='thermor'"` doit montrer les nouveaux champs ; `/tablet` affiche la température.
+
+## 7. Risks, assumptions, and open questions
+
+| Risque | Impact | Probabilité | Mitigation |
+|---|---|---|---|
+| Le serializer injecté n'inclut pas le getter calculé `heatPercent` dans le JSON KeyValue | `heatPercent` absent de `/api/thermor` | Faible-moyen | Vérification explicite en dev (step 4) ; fallback documenté : ajout manuel de la clé dans `ThermorService::update()` |
+| Sémantique de `heatPercent` (référence froide 15 °C arbitraire) | Métrique synthetic perfectible | Moyen (assumption assumée) | Constantes documentées dans le code + `docs/API_BACKEND.md` ; ajustement ultérieur trivial (une constante) |
+| États optionnels absents un jour de la réponse Overkiz | `targetTemperature`/`bottomTemperature` null | Faible | Parser tolérant (null, pas d'échec) ; défaut cible 50 °C |
+| Migration en prod | Colonnes manquantes si deploy sans migrate | Faible | `deploy-prod.sh` exécute déjà `doctrine:migrations:migrate --allow-no-migration` |
+| Régression d'affichage tablette (CSS) | Widget cassé visuellement | Faible | `tablet.css` est en cours de modification par l'utilisateur — coordinate : ne pas y toucher sauf nécessité, vérifier le rendu |
+
+**Assumptions explicites :** référence eau froide = 15 °C ; cible par défaut = 50 °C ; la sonde milieu est le proxy de température affiché (pas de moyenne avec le fond) ; le libellé « ≈ » signale que le % est une estimation.
+
+**Open questions :** aucune bloquante. (Personnalisation fine du libellé « ≈ X % » possible en follow-up.)
+
+## 8. Confidence and handoff
+
+**Confidence : Good** — chaîne de données tracée de bout en bout dans le code, données prod réelles inspectées (lecture seule), états Overkiz bruts inventoriés, choix d'affichage validé par l'utilisateur. Reste une inférence à vérifier en implémentation (comportement exact du serializer pour le getter calculé) avec fallback prévu, et la métrique `heatPercent` repose sur une constante de référence froide assumée.
+
+### Handoff
+- Plan sauvegardé : `.vibe/plans/20261221-222347-thermor-widget-level-plan.md` (relatif) / `/home/anthony/Workspace/dashboard/.vibe/plans/20261221-222347-thermor-widget-level-plan.md` (absolu) — existence vérifiée par relecture.
+- **Aucun fichier d'implémentation n'a été modifié ; l'implémentation n'a pas commencé.** Seuls fichiers écrits : ce plan + scripts temporaires dans `/tmp` (nettoyés).
+- Le prochain agent doit : lire ce plan avant d'agir, vérifier que le repo n'a pas matériellement changé depuis (notamment `symfony/assets/styles/tablet.css` modifié par l'utilisateur — ne pas l'écraser), puis suivre les steps dans l'ordre. Ne pas inventer de décisions manquantes ; s'arrêter et signaler si un blocker ou une divergence matérielle apparaît (en particulier si la vérification serializer du step 4 échoue sans que le fallback ne suffise).
+
+## Revision — 2026-12-21: implementation
+
+Implémentation réalisée après approbation de l’opérateur selon les 7 steps. Le widget tablette affiche la température mesurée et le pourcentage recalculé ; la page admin expose aussi la cible, le fond de cuve et conserve le V40 comme estimation appareil. La migration `Version20261221223000` ajoute les deux colonnes nullable.
+
+Validations ciblées réussies : PHPUnit parser/calcul/entité/service/controller/scheduler, tests Node 24 `tablet-logic.test.cjs`, lint Twig, mapping Doctrine et normalisation du serializer du kernel (`heatPercent: 67`). `doctrine:schema:validate --env=test` valide le mapping mais signale un écart de synchronisation préexistant hors `water_heater_stat` ; `doctrine:schema:update --dump-sql --env=test` ne propose aucune différence sur cette entité. Registry : `RESULT: PASS`.

@@ -4,6 +4,7 @@ namespace App\Entity;
 
 use App\Enum\KeyValueKey;
 use App\Repository\WaterHeaterStatRepository;
+use App\Service\WaterHeaterLevel;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -29,6 +30,12 @@ class WaterHeaterStat
 
     #[ORM\Column]
     private ?float $waterTemperature = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?float $targetTemperature = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?float $bottomTemperature = null;
 
     #[ORM\Column(type: Types::BOOLEAN, nullable: true)]
     private ?bool $absenceMode = null;
@@ -94,6 +101,35 @@ class WaterHeaterStat
     {
         $this->waterTemperature = $waterTemperature;
         return $this;
+    }
+
+    public function getTargetTemperature(): ?float
+    {
+        return $this->targetTemperature;
+    }
+
+    public function setTargetTemperature(?float $targetTemperature): static
+    {
+        $this->targetTemperature = $targetTemperature;
+
+        return $this;
+    }
+
+    public function getBottomTemperature(): ?float
+    {
+        return $this->bottomTemperature;
+    }
+
+    public function setBottomTemperature(?float $bottomTemperature): static
+    {
+        $this->bottomTemperature = $bottomTemperature;
+
+        return $this;
+    }
+
+    public function getHeatPercent(): ?int
+    {
+        return WaterHeaterLevel::heatPercent($this->waterTemperature, $this->targetTemperature);
     }
 
     public function isAbsenceMode(): bool

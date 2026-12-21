@@ -47,6 +47,9 @@ final class WaterHeaterAdminControllerTest extends WebTestCase
             'available40Degrees' => 150,
             'heatingState' => true,
             'waterTemperature' => 55.4,
+            'targetTemperature' => 60.0,
+            'bottomTemperature' => 32.5,
+            'heatPercent' => 90,
             'absenceMode' => false,
         ]);
         $restoreBudget = $this->seedKeyValue(KeyValueKey::ThermorApiRateLimit, [
@@ -64,10 +67,14 @@ final class WaterHeaterAdminControllerTest extends WebTestCase
             $client->request('GET', '/ornithorynque/chauffe-eau');
 
             self::assertResponseIsSuccessful();
-            self::assertSelectorTextContains('.water-heater-hero-value strong', '75 %');
+            self::assertSelectorTextContains('.water-heater-hero-value strong', '55,4 °C');
+            self::assertSelectorTextContains('.water-heater-hero-value', 'chauffe ≈ 90 %');
+            self::assertSelectorTextContains('.water-heater-hero-value', '150 L à 40 °C (estimation appareil)');
             self::assertSelectorTextContains('.water-heater-flags', 'Mode normal');
             self::assertSelectorTextContains('.water-heater-flags', 'En chauffe');
             self::assertSelectorTextContains('.thermor-facts', '55,4 °C');
+            self::assertSelectorTextContains('.thermor-facts', '60,0 °C');
+            self::assertSelectorTextContains('.thermor-facts', '32,5 °C');
             self::assertSelectorTextContains('.thermor-facts', '1 234,5 kWh');
             self::assertSelectorExists('.water-heater-actions input[name="enabled"][value="1"]');
             self::assertSelectorTextContains('.water-heater-actions button', 'Activer le mode absence');

@@ -14,6 +14,8 @@ final class ThermorStateParser
         $waterCapacity = null;
         $absenceMode = null;
         $electricalConsumption = null;
+        $targetTemperature = null;
+        $bottomTemperature = null;
 
         $devices = $setup['devices'] ?? [];
         if (!is_array($devices)) {
@@ -35,6 +37,11 @@ final class ThermorStateParser
                 $waterTemperature = $this->stateValue($states, 'modbuslink:MiddleWaterTemperatureState');
                 $waterCapacity = $this->stateValue($states, 'core:RemainingHotWaterState');
                 $absenceMode = $this->stateValue($states, 'modbuslink:DHWAbsenceModeState');
+                $targetTemperature = $this->stateValue($states, 'core:TargetDHWTemperatureState');
+                if (!is_numeric($targetTemperature)) {
+                    $targetTemperature = $this->stateValue($states, 'core:WaterTargetTemperatureState');
+                }
+                $bottomTemperature = $this->stateValue($states, 'core:BottomTankWaterTemperatureState');
             } elseif (($device['controllableName'] ?? null) === self::ENERGY_DEVICE) {
                 $electricalConsumption = $this->stateValue($states, 'core:ElectricEnergyConsumptionState');
             }
@@ -55,6 +62,8 @@ final class ThermorStateParser
             'V40Capacity' => (int) $waterCapacity,
             'absenceMode' => $absenceMode === 'off' ? 0 : 1,
             'electricalConsumption' => (int) $electricalConsumption,
+            'targetTemperature' => is_numeric($targetTemperature) ? (float) $targetTemperature : null,
+            'bottomTemperature' => is_numeric($bottomTemperature) ? (float) $bottomTemperature : null,
         ];
     }
 

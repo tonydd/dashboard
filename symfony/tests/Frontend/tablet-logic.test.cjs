@@ -224,3 +224,33 @@ test('contrastTextColor choisit le texte sombre sur fond clair et blanc sur fond
   assert.equal(logic.contrastTextColor(undefined), '#fff');
   assert.equal(logic.contrastTextColor('lisible'), '#fff');
 });
+
+test('thermorStatus affiche la température mesurée et le pourcentage recalculé', () => {
+  assert.deepEqual(logic.thermorStatus({
+    waterTemperature: 38.5,
+    heatPercent: 67,
+    heatingState: false,
+    absenceMode: true,
+    nextHeatingSlot: 'demain 00:00',
+  }), {
+    value: '38,5 °C',
+    status: '≈ 67 % · Inactif · prochaine chauffe demain 00:00',
+  });
+
+  assert.deepEqual(logic.thermorStatus({ waterTemperature: 50, heatPercent: 100, heatingState: true }), {
+    value: '50,0 °C',
+    status: '≈ 100 % · en chauffe',
+  });
+});
+
+test('thermorStatus conserve le statut existant sans pourcentage et gère les valeurs absentes', () => {
+  assert.deepEqual(logic.thermorStatus({ waterTemperature: null, absenceMode: false }), {
+    value: '—',
+    status: '—',
+  });
+  assert.deepEqual(logic.thermorStatus({ waterTemperature: '38.5', heatPercent: null, nextHeatingSlot: 'demain 01:00' }), {
+    value: '38,5 °C',
+    status: 'chauffe à demain 01:00',
+  });
+  assert.equal(logic.thermorStatus({ heatPercent: 'invalid' }).status, '—');
+});
