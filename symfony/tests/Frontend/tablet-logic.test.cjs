@@ -225,32 +225,59 @@ test('contrastTextColor choisit le texte sombre sur fond clair et blanc sur fond
   assert.equal(logic.contrastTextColor('lisible'), '#fff');
 });
 
-test('thermorStatus affiche la température mesurée et le pourcentage recalculé', () => {
+test('thermorStatus affiche la température, la consigne et le niveau hors chauffe', () => {
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 38.5,
+    targetTemperature: 50,
+    heatPercent: 67,
+    heatingState: false,
+    absenceMode: false,
+  }), {
+    value: '38,5 °C',
+    status: '≈ 67 % · consigne 50,0 °C',
+    levelPercent: 67,
+  });
+
+  assert.deepEqual(logic.thermorStatus({
+    waterTemperature: 38.5,
+    targetTemperature: 50,
     heatPercent: 67,
     heatingState: false,
     absenceMode: true,
     nextHeatingSlot: 'demain 00:00',
   }), {
     value: '38,5 °C',
-    status: '≈ 67 % · Inactif · prochaine chauffe demain 00:00',
-  });
-
-  assert.deepEqual(logic.thermorStatus({ waterTemperature: 50, heatPercent: 100, heatingState: true }), {
-    value: '50,0 °C',
-    status: '≈ 100 % · en chauffe',
+    status: '≈ 67 % · consigne 50,0 °C · Inactif · prochaine chauffe demain 00:00',
+    levelPercent: 67,
   });
 });
 
-test('thermorStatus conserve le statut existant sans pourcentage et gère les valeurs absentes', () => {
+test('thermorStatus conserve le niveau pendant la chauffe sans afficher la consigne', () => {
+  assert.deepEqual(logic.thermorStatus({
+    waterTemperature: 50,
+    targetTemperature: 50,
+    heatPercent: 100,
+    heatingState: true,
+  }), {
+    value: '50,0 °C',
+    status: '≈ 100 % · en chauffe',
+    levelPercent: 100,
+  });
+});
+
+test('thermorStatus borne le niveau et gère les valeurs absentes ou invalides', () => {
   assert.deepEqual(logic.thermorStatus({ waterTemperature: null, absenceMode: false }), {
     value: '—',
     status: '—',
+    levelPercent: null,
   });
   assert.deepEqual(logic.thermorStatus({ waterTemperature: '38.5', heatPercent: null, nextHeatingSlot: 'demain 01:00' }), {
     value: '38,5 °C',
     status: 'chauffe à demain 01:00',
+    levelPercent: null,
   });
   assert.equal(logic.thermorStatus({ heatPercent: 'invalid' }).status, '—');
+  assert.equal(logic.thermorStatus({ heatPercent: 'invalid' }).levelPercent, null);
+  assert.equal(logic.thermorStatus({ heatPercent: 120 }).levelPercent, 100);
+  assert.equal(logic.thermorStatus({ heatPercent: -10 }).levelPercent, 0);
 });

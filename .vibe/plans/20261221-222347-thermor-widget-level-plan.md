@@ -207,3 +207,150 @@ Suites PHPUnit complètes et E2E Playwright (CI GitHub Actions uniquement, selon
 Implémentation réalisée après approbation de l’opérateur selon les 7 steps. Le widget tablette affiche la température mesurée et le pourcentage recalculé ; la page admin expose aussi la cible, le fond de cuve et conserve le V40 comme estimation appareil. La migration `Version20261221223000` ajoute les deux colonnes nullable.
 
 Validations ciblées réussies : PHPUnit parser/calcul/entité/service/controller/scheduler, tests Node 24 `tablet-logic.test.cjs`, lint Twig, mapping Doctrine et normalisation du serializer du kernel (`heatPercent: 67`). `doctrine:schema:validate --env=test` valide le mapping mais signale un écart de synchronisation préexistant hors `water_heater_stat` ; `doctrine:schema:update --dump-sql --env=test` ne propose aucune différence sur cette entité. Registry : `RESULT: PASS`.
+
+## Revision — 2026-12-21: Thermor tank level and idle target
+
+- **Timestamp:** 2026-12-21 21:35 UTC
+- **Project root:** `/home/anthony/Workspace/dashboard` (registry id `dashboard`)
+- **Branch/state:** `main`, clean and synchronized with `origin/main`; commit `24b26a4` contains the previous temperature implementation.
+- **Status:** Draft — awaiting user approval
+- **Operator decision:** the heating setpoint (`targetTemperature`, currently 50 °C) is the 100% reference for the small tank. “Fixe” is interpreted as `heatingState === false`, including absence mode.
+
+### 1. Objective and scope
+
+#### Desired outcome
+On `/tablet` and `/slideshow`, the Thermor widget must show both the measured water temperature and a truthful temperature-based level in the small circular tank:
+
+- When the heater is not heating, the status explicitly includes the setpoint at which it is expected to heat the water, for example `consigne 50,0 °C`.
+- The tank fill height is proportional to the measured middle-tank temperature over the existing thermal range, with the target/setpoint representing 100%.
+- When the heater is heating, the same fill height is retained and the heating animation is applied to that fill; the animation must not rotate or translate the water level away from the measured temperature.
+
+#### Scope and non-goals
+- Reuse the existing `waterTemperature`, `targetTemperature`, and calculated `heatPercent` API fields. No new Overkiz state, database column, migration, API field, or admin-page change is required.
+- Do not change `WaterHeaterLevel::heatPercent()`: its existing formula already uses the target as the upper reference, a 15 °C cold reference, a 50 °C fallback target, rounding, and 0–100 clamping.
+- Do not use `available40Degrees`/V40 for the tank or percentage.
+- Do not change collection frequency, Thermor authentication, rate limiting, notifications, or production deployment.
+
+#### Observable acceptance criteria
+1. Idle payload with `waterTemperature: 38.5`, `targetTemperature: 50`, `heatPercent: 67`, `heatingState: false`, `absenceMode: false` renders `38,5 °C`, status `≈ 67 % · consigne 50,0 °C`, and a 67% tank fill without the heating animation.
+2. The same temperatures with `heatingState: true` renders `≈ 67 % · en chauffe`, keeps the 67% fill, and applies the new tank heating animation.
+3. A measured temperature equal to the target gives 100%; values above the target remain clamped at 100%; values at or below 15 °C give 0%. Missing/invalid level data produces no percentage label and an unknown/empty tank, never a fabricated V40-based 0%.
+4. Existing absence and next-heating-slot information remains present when applicable.
+
+### 2. Repository context and state
+
+- Symfony 7 / PHP 8.4, Twig, vanilla JavaScript with AssetMapper, CSS in `symfony/assets/styles/`.
+- The current worktree is clean. The previous plan and implementation are committed; this revision must preserve them.
+- Relevant instructions are the root `AGENTS.md`, `docs/CONVENTIONS.md`, and `docs/TESTING.md`. French is used for user-visible labels.
+- No cross-project interface contract covers `/api/thermor`; this revision does not change its schema.
+
+### 3. Existing implementation (verified)
+
+- Data flow: `ThermorService::update()` → `WaterHeaterStat` normalization in KeyValue `thermor` → `GET /api/thermor` and `DashboardController::dashboardData()` → `stage.html.twig` / `dashboard.js`.
+- `symfony/src/Service/WaterHeaterLevel.php:10-26` computes:
+  `round((middleTemp - 15) / (targetTemp - 15) * 100)`, clamped to 0–100; null target uses 50 °C, and null middle temperature or target ≤15 °C returns null.
+- `symfony/src/Entity/WaterHeaterStat.php:130-132` exposes that calculation as `getHeatPercent()`, so the normalized KeyValue and `/api/thermor` already carry `heatPercent` and `targetTemperature` after the previous implementation.
+- `symfony/assets/tabletLogic.js:131-154` currently returns only `{ value, status }` from `thermorStatus()`; it does not expose a tank level.
+- `symfony/assets/dashboard.js:842-854` updates the value, status, and `data-state`, but never updates the tank. Its guard still requires `available40Degrees`, even though V40 is no longer used for display.
+- `symfony/templates/dashboard/stage.html.twig:71-83` renders the initial value/status and `<div class="tank"><i></i></div>`.
+- `symfony/assets/styles/tablet.css:510-529` currently makes `.tank i` a large rotating blob; `:569-570` applies `tablet-turn` only when the widget has `data-state="alert"` (heating). There is no fill-height binding.
+- `e2e/tests/stage-animations.spec.js:23-24,65-66` mocks only V40/heating state and expects `tablet-turn` on the tank; it must be updated with temperature fields and the new animation expectation.
+
+### 4. Recommended technical design
+
+#### Single source of truth
+Use the existing API `heatPercent` as `levelPercent`; do not duplicate the PHP formula in JavaScript. The frontend only validates, rounds, and clamps a finite numeric value for defensive rendering. If the field is absent or invalid, return `null` and render the unknown state. The next Thermor collection will normalize the entity again; old payloads must degrade gracefully rather than inventing a level.
+
+#### Pure frontend contract
+Extend `TabletLogic.thermorStatus(data)` in `symfony/assets/tabletLogic.js` to return:
+
+```text
+{ value: string, status: string, levelPercent: number | null }
+```
+
+`levelPercent` is a finite numeric `heatPercent`, rounded and clamped to 0–100, otherwise null. `value` remains the existing measured-temperature formatter.
+
+Build `status` by joining non-empty parts with ` · `:
+1. `≈ N %` when `levelPercent` is non-null.
+2. If `heatingState` is true: `en chauffe` (do not add the setpoint in this state).
+3. If not heating and `targetTemperature` is a finite number greater than 15: `consigne ` followed by the existing one-decimal `thermorValue(targetTemperature)` formatter (for example `consigne 50,0 °C`).
+4. In the non-heating branch only, append the existing status information in its current form: `Inactif` and optional `prochaine chauffe …` for absence mode, or `chauffe à …` for a next slot. Do not append a second `en chauffe` label in the heating branch. If no parts remain, use `—`.
+
+Thus an idle reading with a target and no other state is `≈ 67 % · consigne 50,0 °C`; an idle absence reading retains both the setpoint and `Inactif · prochaine chauffe …`. A missing target is not displayed as though it were a measured setpoint, although the existing backend fallback can still calculate `heatPercent`.
+
+#### Initial render and refresh
+- In `stage.html.twig`, mirror the same status-part ordering and French formatting for the server-rendered first paint. Add a tank hook such as `data-thermor-tank` and an inline custom property `--thermor-level: N%`; use `0%` plus `data-level="unknown"` when the level is null. Keep the existing measured-temperature value and status hooks.
+- In `dashboard.js`, use the object returned by `thermorStatus()` to update value, status, and the scoped tank’s `--thermor-level` property and `data-level` state. Continue updating `data-state` from `absenceMode`/`heatingState`. Remove the V40-only availability guard; validate that the payload is an object instead, so a temperature-only payload can render.
+
+#### Tank CSS and animation
+- Change `.tank i` from the oversized rotating blob to a bottom-anchored fill: `left: 0`, `bottom: 0`, `width: 100%`, `height: var(--thermor-level, 0%)`, with a short height transition. The circle’s `overflow: hidden` remains the clipping boundary.
+- Replace only the Thermor heating selector’s `tablet-turn` animation with `tablet-tank-heat`. Keep `tablet-turn` for the solar rays.
+- Define `tablet-tank-heat` as a subtle brightness/surface pulse on the fill (for example brightness 1 → 1.18 → 1). It must animate the fill’s appearance, not its `height`, `top`, or `transform`, so the displayed level always remains the temperature-derived level in both idle and heating states.
+- `data-level="unknown"` disables the heating animation and uses no fill; a known 0% remains a known empty level. The existing `prefers-reduced-motion` rule already targets `.tank i` and must continue to disable the new animation.
+
+### 5. Ordered implementation steps
+
+1. **Pure logic and unit tests** — `symfony/assets/tabletLogic.js:139-154`, `symfony/tests/Frontend/tablet-logic.test.cjs:228-256`.
+   Add `levelPercent` to the return contract, implement the status-part algorithm above, and update existing deep-equal expectations. Add idle-target, heating, missing-target, missing/invalid-level, and absence/next-slot cases. No PHP changes are needed in this step.
+   Validation: `cd symfony && node --test tests/Frontend/tablet-logic.test.cjs` — expected all tests pass.
+
+2. **Initial Twig rendering** — `symfony/templates/dashboard/stage.html.twig:71-83`.
+   Add the tank level hook/custom property and mirror the pure-logic status ordering for the first render. Reuse the existing Twig number formatting and null handling; do not introduce a second temperature calculation.
+   Validation: `docker compose -f compose.yml exec php php bin/console lint:twig templates/dashboard/stage.html.twig` — expected exit 0.
+
+3. **Live refresh** — `symfony/assets/dashboard.js:842-854`.
+   Consume `levelPercent`, update the tank custom property and `data-level`, retain the existing widget state updates, and remove the V40-only guard.
+   Validation: rerun the Node test and compile assets with `docker compose -f compose.yml exec php php bin/console asset-map:compile` — expected exit 0.
+
+4. **Tank presentation** — `symfony/assets/styles/tablet.css:510-529,569-570,587-591`.
+   Implement the bottom-anchored fill and `tablet-tank-heat`; leave the solar `tablet-turn` rule and reduced-motion behavior intact.
+   Validation: compile assets again and inspect the computed custom property/animation in the targeted Playwright coverage below.
+
+5. **E2E and documentation** — `e2e/tests/stage-animations.spec.js`, `docs/API_BACKEND.md` (`GET /api/thermor`, around lines 1660-1700), `docs/TESTING.md` (tablet logic and `stage-animations` descriptions).
+   Mock `waterTemperature`, `targetTemperature`, and `heatPercent`; assert the 67% custom property and `tablet-tank-heat` while heating, and add/check an idle case showing `consigne 50,0 °C` without that animation. Document that target = 100%, the fill is temperature-based rather than liters, and missing level data is unknown.
+   Validation: run the targeted Playwright spec if the E2E environment is available; otherwise CI must run it. Run `snip -- bash ~/Workspace/architecture/registry/validate.sh` after documentation updates and require `RESULT: PASS`.
+
+### 6. Acceptance criteria and validation
+
+- [ ] Node tests cover both idle and heating statuses, the `levelPercent` return value, and null/invalid data.
+- [ ] Twig lint passes and the initial HTML contains the same level/status information as the refreshed widget.
+- [ ] The tank at 38.5 °C with a 50 °C target has a 67% fill in both states; heating changes only the animation, not the fill height.
+- [ ] Target 50 °C gives 100%; over-target values clamp to 100%; ≤15 °C gives 0%; missing data does not display a fabricated percentage.
+- [ ] Existing absence/next-slot text is preserved.
+- [ ] Targeted existing PHPUnit regression checks, if run, remain green:
+  `docker compose -f compose.yml exec php php bin/phpunit tests/Service/WaterHeaterLevelTest.php tests/Entity/WaterHeaterStatTest.php tests/Service/ThermorStateParserTest.php`.
+- [ ] Full PHPUnit and Playwright suites are left to CI, per repository policy; no production deployment or server call is part of this task.
+
+### 7. Risks, assumptions, and open questions
+
+| Risk/assumption | Impact | Mitigation |
+|---|---|---|
+| An old KeyValue payload lacks `heatPercent` until the next collection | Tank is unknown briefly | Explicit null/unknown rendering; no V40 fallback or fabricated 0%. |
+| “Fixe” could mean a distinct device mode rather than `heatingState=false` | Wrong state classification | The current API exposes only the boolean; this plan explicitly uses `heatingState === false`. No new raw-state parsing is introduced. |
+| The target is a thermal reference, not a measured water volume | Tank is approximate | Keep the `≈` label and document that it is not liters. |
+| Long idle status with setpoint + absence + next slot | Possible wrapping in the status strip | Preserve all information and verify the targeted tablet rendering; do not remove existing status details. |
+
+No blocking open question remains: the operator selected the heating setpoint, not `MaximalTemperatureManualModeState`, as the 100% reference.
+
+### 8. Confidence and handoff
+
+**Confidence: Good** — the required fields and calculation already exist and their call sites were inspected. The remaining work is confined to the existing pure-JS/Twig/CSS rendering path and its tests; no schema or external API verification is needed.
+
+- Plan path: `.vibe/plans/20261221-222347-thermor-widget-level-plan.md`
+- Absolute path: `/home/anthony/Workspace/dashboard/.vibe/plans/20261221-222347-thermor-widget-level-plan.md`
+- Saving is verified by reading the appended revision back after writing.
+- No implementation files were changed and implementation has not started in this planning revision; only this plan artifact was updated.
+- The next agent must read this revision, verify that the repository has not materially changed since planning, and follow steps 1–5 in order. It must not invent a new formula, API field, migration, or deployment step; stop and report if the current code no longer matches the inspected contracts.
+
+## Revision — 2026-12-21: implementation of tank level
+
+Implemented the approved revision: idle readings now include the heating setpoint, `thermorStatus()` exposes `levelPercent`, the initial and refreshed tank use `--thermor-level`, and the heating animation is a brightness pulse on the temperature-derived fill. No backend, schema, API-field, or deployment changes were made. `docs/API_BACKEND.md`, `docs/TESTING.md`, the Node tests, and the Playwright scenario were updated.
+
+Validation completed:
+- Docker Node 24 `tablet-logic.test.cjs`: 15 tests passed, exit 0.
+- Twig lint for `stage.html.twig`: exit 0.
+- Targeted PHPUnit `WaterHeaterLevelTest`, `WaterHeaterStatTest`, and `ThermorStateParserTest`: 9 tests / 24 assertions, exit 0.
+- Filtered authenticated `/tablet` rendering in `HomeControllerTest`: 1 test / 3 assertions, exit 0.
+- `asset-map:compile`: exit 0; JavaScript syntax checks for `dashboard.js` and the Playwright spec: exit 0; `git diff --check`: exit 0.
+
+Not run locally: Playwright. `docker compose -f compose.e2e.yml ps` returned exit 1 because `php-e2e` depends on an undefined `valkey` service. Full PHPUnit and Playwright suites remain for CI after push; no production deployment was performed.

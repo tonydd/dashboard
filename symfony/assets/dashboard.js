@@ -840,12 +840,17 @@ if (stage) {
   };
 
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
-    if (data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('État du chauffe-eau indisponible.');
     const thermor = TabletLogic.thermorStatus(data);
     const value = document.querySelector('[data-thermor-value]');
     if (value) value.textContent = thermor.value;
     const status = document.querySelector('[data-thermor-status]');
     if (status) status.textContent = thermor.status;
+    const tank = document.querySelector('[data-widget="thermor"] [data-thermor-tank]');
+    if (tank) {
+      tank.style.setProperty('--thermor-level', `${thermor.levelPercent ?? 0}%`);
+      tank.dataset.level = thermor.levelPercent === null ? 'unknown' : 'known';
+    }
     const heatingLabel = document.querySelector('[data-thermor-heating]');
     const absenceLabel = document.querySelector('[data-thermor-absence]');
     if (heatingLabel) heatingLabel.hidden = true;

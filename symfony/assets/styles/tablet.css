@@ -520,12 +520,18 @@
 
 .dashboard-stage .tank i {
   position: absolute;
-  top: calc(var(--tablet-u) * 24 / 12.8);
-  left: calc(var(--tablet-u) * -48 / 12.8);
-  width: calc(var(--tablet-u) * 160 / 12.8);
-  height: calc(var(--tablet-u) * 160 / 12.8);
-  border-radius: 42%;
+  bottom: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: var(--thermor-level, 0%);
+  border-radius: 0;
   background: rgb(255 150 90 / 80%);
+  transition: height 450ms ease;
+}
+
+.dashboard-stage .tank[data-level='unknown'] i {
+  display: none;
 }
 
 .dashboard-stage .sun {
@@ -566,8 +572,8 @@
   animation-delay: -1s;
 }
 
-.dashboard-stage [data-widget='thermor'][data-state='alert'] .tank i {
-  animation: tablet-turn 5s linear infinite;
+.dashboard-stage [data-widget='thermor'][data-state='alert'] .tank[data-level='known'] i {
+  animation: tablet-tank-heat 2s ease-in-out infinite;
 }
 
 .dashboard-stage [data-widget='solar'][data-state='ok'] .rays {
@@ -587,6 +593,17 @@
 @keyframes tablet-turn {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes tablet-tank-heat {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+
+  50% {
+    filter: brightness(1.18);
   }
 }
 

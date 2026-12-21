@@ -135,22 +135,40 @@
     return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(number)} °C`;
   }
 
-  /** Texte du widget chauffe-eau : température mesurée et estimation de chauffe. */
+  /** Texte et niveau du widget chauffe-eau, sans dépendre du DOM. */
   function thermorStatus(data) {
     const source = data && typeof data === 'object' ? data : {};
-    let status = source.heatingState
-      ? 'en chauffe'
-      : source.absenceMode
-        ? `Inactif${source.nextHeatingSlot ? ` · prochaine chauffe ${source.nextHeatingSlot}` : ''}`
-        : source.nextHeatingSlot
-          ? `chauffe à ${source.nextHeatingSlot}`
-          : '—';
-    const heatPercent = Number(source.heatPercent);
-    if (source.heatPercent !== null && source.heatPercent !== undefined && source.heatPercent !== '' && Number.isFinite(heatPercent)) {
-      status = `≈ ${Math.round(heatPercent)} % · ${status}`;
+    const rawLevel = source.heatPercent;
+    const numericLevel = Number(rawLevel);
+    const levelPercent = rawLevel !== null && rawLevel !== undefined && rawLevel !== ''
+      && typeof rawLevel !== 'boolean' && Number.isFinite(numericLevel)
+      ? Math.max(0, Math.min(100, Math.round(numericLevel)))
+      : null;
+    const parts = [];
+
+    if (levelPercent !== null) parts.push(`≈ ${levelPercent} %`);
+
+    if (source.heatingState) {
+      parts.push('en chauffe');
+    } else {
+      const rawTarget = source.targetTemperature;
+      const target = Number(rawTarget);
+      if (rawTarget !== null && rawTarget !== undefined && rawTarget !== ''
+        && typeof rawTarget !== 'boolean' && Number.isFinite(target) && target > 15) {
+        parts.push(`consigne ${thermorValue(target)}`);
+      }
+      if (source.absenceMode) {
+        parts.push(`Inactif${source.nextHeatingSlot ? ` · prochaine chauffe ${source.nextHeatingSlot}` : ''}`);
+      } else if (source.nextHeatingSlot) {
+        parts.push(`chauffe à ${source.nextHeatingSlot}`);
+      }
     }
 
-    return { value: thermorValue(source.waterTemperature), status };
+    return {
+      value: thermorValue(source.waterTemperature),
+      status: parts.length > 0 ? parts.join(' · ') : '—',
+      levelPercent,
+    };
   }
 
   return {

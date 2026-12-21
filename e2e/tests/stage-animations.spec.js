@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 
-test('equipment animations remain visible in evening mode', async ({ page }) => {
+test('equipment animations and thermor level remain visible in evening mode', async ({ page }) => {
   const sunrise = new Date('2026-12-01T08:00:00+01:00');
   const sunset = new Date('2026-12-01T18:00:00+01:00');
   const night = new Date(sunset.getTime() + 60 * 60 * 1000);
@@ -21,7 +21,14 @@ test('equipment animations remain visible in evening mode', async ({ page }) => 
     },
   }));
   await page.route('**/api/thermor', (route) => route.fulfill({
-    json: { available40Degrees: 100, heatingState: true, absenceMode: false },
+    json: {
+      available40Degrees: 100,
+      waterTemperature: 38.5,
+      targetTemperature: 50,
+      heatPercent: 67,
+      heatingState: true,
+      absenceMode: false,
+    },
   }));
   await page.addInitScript(() => {
     const NativeEventSource = window.EventSource;
@@ -61,8 +68,11 @@ test('equipment animations remain visible in evening mode', async ({ page }) => 
 
   const thermor = page.locator('[data-widget="thermor"]');
   await expect(thermor).toHaveAttribute('data-state', 'alert');
-  await expect(thermor.locator('.tank')).toBeVisible();
-  await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'tablet-turn');
+  const tank = thermor.locator('.tank');
+  await expect(tank).toBeVisible();
+  await expect(tank).toHaveAttribute('data-level', 'known');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('67%');
+  await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'tablet-tank-heat');
 
   const solar = page.locator('[data-widget="solar"]');
   await expect(solar).toHaveAttribute('data-state', 'ok');
@@ -71,4 +81,21 @@ test('equipment animations remain visible in evening mode', async ({ page }) => 
   await expect(solar.locator('.mode-evening')).toBeVisible();
   await expect(solar.locator('.mode-evening .flow')).toHaveCSS('animation-name', 'tablet-flow-go');
   await expect(solar.locator('.mode-active')).not.toBeVisible();
+
+  await page.unroute('**/api/thermor');
+  await page.route('**/api/thermor', (route) => route.fulfill({
+    json: {
+      available40Degrees: 100,
+      waterTemperature: 38.5,
+      targetTemperature: 50,
+      heatPercent: 67,
+      heatingState: false,
+      absenceMode: false,
+    },
+  }));
+  await page.reload();
+  await expect(thermor.locator('[data-thermor-status]')).toHaveText('≈ 67 % · consigne 50,0 °C');
+  await expect(tank).toHaveAttribute('data-level', 'known');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('67%');
+  await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'none');
 });
