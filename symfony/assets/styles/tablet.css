@@ -52,7 +52,8 @@
   --t-active: #ffc59a;
   --t-heat: #ffab73;
   --t-solar: #ffd27a;
-  --header-text-shadow: none;
+  --header-clock-color: #fff;
+  --header-weather-color: #fff;
 
   /* Fond dynamique : halo radial + dégradé 170deg (nuit = mockup exact). */
   --tablet-glow: radial-gradient(ellipse 80% 45% at 60% 108%, rgb(226 132 92 / 45%), transparent);
@@ -210,14 +211,14 @@
 
 .dashboard-stage .stage-header .clock-link {
   display: block;
-  color: inherit;
+  color: var(--header-clock-color);
   text-decoration: none;
 }
 
 .dashboard-stage .stage-header .clock-time {
   margin: 0;
   padding: 0;
-  color: #fff;
+  color: var(--header-clock-color);
   font-size: calc(var(--tablet-u) * 168 / 12.8);
   font-weight: 200;
   font-variant-numeric: tabular-nums;
@@ -228,42 +229,11 @@
 
 .dashboard-stage .stage-header .clock-date {
   margin: calc(var(--tablet-u) * 8 / 12.8) 0 0;
-  color: #fff;
+  color: var(--header-clock-color);
   font-size: calc(var(--tablet-u) * 34 / 12.8);
   font-weight: 200;
   letter-spacing: normal;
   text-shadow: none;
-}
-
-/* Sur une image claire, simuler le contour avec des ombres plutôt qu'avec
- * -webkit-text-stroke : les vieux navigateurs peuvent dessiner celui-ci par-
- * dessus le remplissage et déformer les lettres fines. La variable est pilotée
- * par la vue et les phases pour suivre le fondu sans rectangle autour du texte. */
-.dashboard-stage .stage-header .clock-time,
-.dashboard-stage .stage-header .clock-date,
-.dashboard-stage .stage-header .stage-weather .weather-current p,
-.dashboard-stage .stage-header .stage-weather .weather-current span,
-.dashboard-stage .stage-header .stage-weather .weather-current small {
-  text-shadow: var(--header-text-shadow);
-}
-
-.dashboard-stage[data-view='slideshow'],
-.dashboard-stage[data-phase='background-in'] {
-  --header-text-shadow:
-    1px 0 0 #000,
-    -1px 0 0 #000,
-    0 1px 0 #000,
-    0 -1px 0 #000,
-    1px 1px 0 #000,
-    -1px -1px 0 #000,
-    1px -1px 0 #000,
-    -1px 1px 0 #000,
-    0 0 3px rgb(0 0 0 / 75%);
-}
-
-.dashboard-stage[data-phase='background-out'],
-.dashboard-stage[data-phase='content-in'] {
-  --header-text-shadow: none;
 }
 
 .dashboard-stage .stage-header .stage-weather {
@@ -273,9 +243,10 @@
   padding: 0;
   border: 0;
   background: none;
-  color: #fff;
+  color: var(--header-weather-color);
   font: inherit;
   text-align: right;
+  text-shadow: none;
   cursor: pointer;
 }
 
@@ -286,7 +257,7 @@
 .dashboard-stage .stage-header .stage-weather .weather-current p {
   display: block;
   margin: 0;
-  color: #fff;
+  color: var(--header-weather-color);
   font-size: calc(var(--tablet-u) * 96 / 12.8);
   font-weight: 200;
   font-variant-numeric: tabular-nums;
@@ -295,13 +266,14 @@
 
 .dashboard-stage .stage-header .stage-weather .weather-current span {
   display: block;
-  color: #fff;
+  color: var(--header-weather-color);
   font-size: calc(var(--tablet-u) * 22 / 12.8);
 }
 
 .dashboard-stage .stage-header .stage-weather .weather-current [data-weather-humidity] {
-  color: var(--t-muted);
+  color: var(--header-weather-color);
   font-size: calc(var(--tablet-u) * 16 / 12.8);
+  opacity: 0.75;
 }
 
 /* ------------------------------- Zone principale ------------------------------- */

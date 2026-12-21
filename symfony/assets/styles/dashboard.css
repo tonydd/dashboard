@@ -274,24 +274,57 @@ textarea:focus-visible {
   transform: translateX(-50%);
 }
 
-.notification-overlay {
+/* Overlays de notification push (button.widget.notification-overlay
+ * [data-state="notification"]) : ajoutés à document.body par
+ * notification-overlay.js, hors du .dashboard-stage. Ils ne peuvent donc
+ * pas hériter des variables du thème sombre du stage : couleurs explicites,
+ * palette chaude assortie à tablet.css. Sélecteur .widget.notification-overlay
+ * (spécificité égale à .widget[data-state], déclaré plus loin) pour reprendre
+ * la main sur la bordure d'état générique. */
+.widget.notification-overlay {
   display: grid;
   gap: 6px;
   width: 100%;
   padding: 14px 16px;
-  border: 1px solid var(--border);
+  border: 1px solid rgb(255 180 120 / 45%);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow);
-  color: var(--text);
+  box-shadow: 0 0 0 1px rgb(255 180 120 / 20%), 0 10px 30px rgb(2 6 23 / 55%);
+  color: #f8fafc;
   font: inherit;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
-  background: var(--surface);
+  background: rgb(13 20 36 / 88%);
+  animation: notification-pulse 4s ease-in-out infinite;
+}
+
+/* Un seul highlight animé : on désactive l'anneau conique générique
+ * (.widget[data-state='notification']::after dans le @supports ci-dessus)
+ * avec un sélecteur plus spécifique. */
+.widget.notification-overlay[data-state='notification']::after {
+  content: none;
+  animation: none;
 }
 
 .notification-overlay strong {
+  color: #ffffff;
   font-size: 1.1em;
+}
+
+.notification-overlay span {
+  color: #b6c2d2;
+}
+
+/* Pulsation discrète du halo chaud (ombre + anneau de bordure). */
+@keyframes notification-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgb(255 180 120 / 20%), 0 10px 30px rgb(2 6 23 / 55%);
+  }
+
+  50% {
+    box-shadow: 0 0 0 3px rgb(255 180 120 / 45%), 0 10px 34px rgb(2 6 23 / 65%);
+  }
 }
 
 .status-grid .widget {
@@ -1618,6 +1651,10 @@ form[data-thermor-schedule] > button[type='submit']:disabled {
   .widget[data-state='ok']::after,
   .widget[data-state='alert']::after,
   .widget[data-state='notification']::after {
+    animation: none;
+  }
+
+  .widget.notification-overlay {
     animation: none;
   }
 

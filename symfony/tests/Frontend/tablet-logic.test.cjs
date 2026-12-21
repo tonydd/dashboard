@@ -213,3 +213,14 @@ test('calendarDaysBetween rejette strictement les dates malformées (NaN)', () =
   assert.ok(Number.isNaN(logic.calendarDaysBetween(valid, null)));
   assert.ok(Number.isNaN(logic.calendarDaysBetween(valid, undefined)));
 });
+
+test('contrastTextColor choisit le texte sombre sur fond clair et blanc sur fond sombre', () => {
+  assert.equal(logic.contrastTextColor(0), '#fff');
+  assert.equal(logic.contrastTextColor(159), '#fff');
+  assert.equal(logic.contrastTextColor(160), '#111');
+  assert.equal(logic.contrastTextColor(255), '#111');
+  assert.equal(logic.contrastTextColor('200'), '#111');
+  assert.equal(logic.contrastTextColor(NaN), '#fff');
+  assert.equal(logic.contrastTextColor(undefined), '#fff');
+  assert.equal(logic.contrastTextColor('lisible'), '#fff');
+});

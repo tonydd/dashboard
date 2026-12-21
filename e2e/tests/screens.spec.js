@@ -278,13 +278,13 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page).toHaveURL(/\/slideshow$/);
   await expectRecordedPhases(page, ['content-out', 'background-in'], clockBefore);
 
-  // The fixed header persists and the clock and weather receive a black
-  // shadow-based text outline on the slideshow only (not a rectangular outline).
+  // The fixed header stays without a text border or shadow. The dark test
+  // image keeps both header regions white.
   await expect(page.locator('.stage-header')).toHaveCSS('opacity', '1');
-  await expect(page.locator('.stage-header .clock-time')).not.toHaveCSS('text-shadow', 'none');
-  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('text-shadow', /rgb\(0, 0, 0\)/);
-  await expect(page.locator('.stage-header .stage-weather .weather-current p')).not.toHaveCSS('text-shadow', 'none');
-  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('text-shadow', /rgb\(0, 0, 0\)/);
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('color', 'rgb(255, 255, 255)');
 
   // Content switched: tablet region inert, slideshow layer active.
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'true');
@@ -292,7 +292,7 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page.locator('.slideshow-image')).toBeVisible();
 });
 
-test('slideshow to tablet reverses the phase order and removes the text outline', async ({ page }) => {
+test('slideshow to tablet reverses the phase order and restores white header text', async ({ page }) => {
   await page.route('**/api/slideshow/image**', mockSlideshowImage);
   await page.goto('/slideshow?name=Cuisine');
   await installStageProbe(page);
@@ -305,8 +305,40 @@ test('slideshow to tablet reverses the phase order and removes the text outline'
   await expect(page).toHaveURL('/tablet?name=Cuisine');
   await expectRecordedPhases(page, ['background-out', 'content-in'], clockBefore);
   await expect(page.locator('.stage-header .clock-time')).toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('text-shadow', 'none');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'false');
+});
+
+test('slideshow header contrast follows the clock and weather background regions', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/api/slideshow/image**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="640" height="800" fill="#111"/><rect x="640" width="640" height="800" fill="#fff"/></svg>',
+  }));
+  await page.goto('/slideshow');
+  const stage = page.locator('.dashboard-stage');
+  const clock = page.locator('.stage-header .clock-time');
+  const weather = page.locator('.stage-header .stage-weather .weather-current p');
+  await expect(stage).toHaveAttribute('data-image-unavailable', 'false');
+
+  // The left half is dark for the clock; the right half is light for weather.
+  await expect(clock).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(weather).toHaveCSS('color', 'rgb(17, 17, 17)');
+  await expect(clock).toHaveCSS('text-shadow', 'none');
+  await expect(weather).toHaveCSS('text-shadow', 'none');
+
+  await page.locator('.stage-header [data-stage-toggle]').click();
+  await expect(stage).toHaveAttribute('data-view', 'tablet');
+  await expect(clock).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(weather).toHaveCSS('color', 'rgb(255, 255, 255)');
+
+  await page.locator('.stage-header [data-stage-toggle]').click();
+  await expect(stage).toHaveAttribute('data-view', 'slideshow');
+  await expect(clock).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(weather).toHaveCSS('color', 'rgb(17, 17, 17)');
 });
 
 test('manual and popstate transitions preserve the query string', async ({ page }) => {

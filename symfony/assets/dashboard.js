@@ -140,6 +140,94 @@ let imageAvailable = false;
 let fallbackUsed = false;
 const slideshowImage = stage?.querySelector('[data-slideshow-image]');
 const primarySlideshowSource = slideshowImage?.getAttribute('src') || '/api/slideshow/image';
+const DEFAULT_HEADER_COLOR = '#fff';
+let headerColors = { clock: DEFAULT_HEADER_COLOR, weather: DEFAULT_HEADER_COLOR };
+
+function applyHeaderColors() {
+  if (!stage) return;
+  const phase = stage.dataset.phase;
+  const useImageColors = stage.dataset.imageUnavailable !== 'true' && (phase
+    ? phase === 'background-in' || phase === 'background-out'
+    : currentView === 'slideshow');
+  stage.style.setProperty('--header-clock-color', useImageColors ? headerColors.clock : DEFAULT_HEADER_COLOR);
+  stage.style.setProperty('--header-weather-color', useImageColors ? headerColors.weather : DEFAULT_HEADER_COLOR);
+}
+
+function updateHeaderContrast() {
+  if (!stage || !slideshowImage) return;
+  const naturalWidth = slideshowImage.naturalWidth;
+  const naturalHeight = slideshowImage.naturalHeight;
+  if (!naturalWidth || !naturalHeight) {
+    headerColors = { clock: DEFAULT_HEADER_COLOR, weather: DEFAULT_HEADER_COLOR };
+    applyHeaderColors();
+    return;
+  }
+
+  try {
+    const imageRect = slideshowImage.getBoundingClientRect();
+    const displayScale = Math.min(imageRect.width / naturalWidth, imageRect.height / naturalHeight);
+    if (!Number.isFinite(displayScale) || displayScale <= 0) throw new Error('Invalid slideshow bounds');
+    const displayedWidth = naturalWidth * displayScale;
+    const displayedHeight = naturalHeight * displayScale;
+    const displayedLeft = imageRect.left + (imageRect.width - displayedWidth) / 2;
+    const displayedTop = imageRect.top + (imageRect.height - displayedHeight) / 2;
+
+    // Sampling a small canvas keeps old tablets from allocating a full-size
+    // bitmap while preserving enough resolution for the header regions.
+    const canvasScale = Math.min(1, 320 / Math.max(naturalWidth, naturalHeight));
+    const canvasWidth = Math.max(1, Math.round(naturalWidth * canvasScale));
+    const canvasHeight = Math.max(1, Math.round(naturalHeight * canvasScale));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasWidth;
+    canvas.height = canvasHeight;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas 2D unavailable');
+    context.drawImage(slideshowImage, 0, 0, canvasWidth, canvasHeight);
+
+    const sampleRegion = (selector) => {
+      const element = stage.querySelector(selector);
+      if (!element) return DEFAULT_HEADER_COLOR;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return DEFAULT_HEADER_COLOR;
+      const left = (rect.left - displayedLeft) / displayedWidth;
+      const top = (rect.top - displayedTop) / displayedHeight;
+      const right = (rect.right - displayedLeft) / displayedWidth;
+      const bottom = (rect.bottom - displayedTop) / displayedHeight;
+      // object-fit: contain leaves a light layer around the image.
+      if (right <= 0 || bottom <= 0 || left >= 1 || top >= 1) return '#111';
+      const x = Math.max(0, Math.floor(left * canvasWidth));
+      const y = Math.max(0, Math.floor(top * canvasHeight));
+      const x2 = Math.min(canvasWidth, Math.ceil(right * canvasWidth));
+      const y2 = Math.min(canvasHeight, Math.ceil(bottom * canvasHeight));
+      if (x2 <= x || y2 <= y) return DEFAULT_HEADER_COLOR;
+      const pixels = context.getImageData(x, y, x2 - x, y2 - y).data;
+      let luminance = 0;
+      let count = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        const alpha = pixels[index + 3] / 255;
+        // Composite transparency over the slideshow layer's light background.
+        const red = pixels[index] * alpha + 223 * (1 - alpha);
+        const green = pixels[index + 1] * alpha + 229 * (1 - alpha);
+        const blue = pixels[index + 2] * alpha + 236 * (1 - alpha);
+        luminance += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        count += 1;
+      }
+      const average = count ? luminance / count : NaN;
+      return TabletLogic?.contrastTextColor
+        ? TabletLogic.contrastTextColor(average)
+        : (average >= 160 ? '#111' : DEFAULT_HEADER_COLOR);
+    };
+
+    headerColors = {
+      clock: sampleRegion('.stage-header .clock-link'),
+      weather: sampleRegion('.stage-header .stage-weather'),
+    };
+  } catch (error) {
+    logClientFailure('Header background contrast', error);
+    headerColors = { clock: DEFAULT_HEADER_COLOR, weather: DEFAULT_HEADER_COLOR };
+  }
+  applyHeaderColors();
+}
 
 function loadSlideshowSource(source) {
   return new Promise((resolve, reject) => {
@@ -185,6 +273,7 @@ function prepareSlideshowImage() {
       imageAvailable = true;
       fallbackUsed = false;
       stage.dataset.imageUnavailable = 'false';
+      updateHeaderContrast();
       return true;
     } catch (error) {
       if (!fallbackUsed) {
@@ -193,6 +282,7 @@ function prepareSlideshowImage() {
           await loadSlideshowSource('/api/background');
           imageAvailable = true;
           stage.dataset.imageUnavailable = 'false';
+          updateHeaderContrast();
           return true;
         } catch (fallbackError) {
           logClientFailure('Slideshow local fallback', fallbackError);
@@ -200,6 +290,8 @@ function prepareSlideshowImage() {
       }
       imageAvailable = false;
       stage.dataset.imageUnavailable = 'true';
+      headerColors = { clock: DEFAULT_HEADER_COLOR, weather: DEFAULT_HEADER_COLOR };
+      applyHeaderColors();
       console.error('The slideshow image and its local fallback could not be loaded.');
       return false;
     } finally {
@@ -255,6 +347,7 @@ function writeHistory(view, mode) {
 async function animatePhase(phase, animations) {
   if (!stage) return;
   stage.dataset.phase = phase;
+  applyHeaderColors();
   if (reduceMotion() || typeof Element === 'undefined' || typeof Element.prototype.animate !== 'function') return;
   const running = animations.map(({ selector, from, to, duration }) => {
     const element = stage.querySelector(selector);
@@ -333,6 +426,7 @@ async function requestView(view, { history = 'none', automatic = false } = {}) {
   stage.dataset.view = view;
   stage.classList.toggle('slideshow-page', view === 'slideshow');
   delete stage.dataset.phase;
+  applyHeaderColors();
   setViewAccessibility(view);
   stage.removeAttribute('aria-busy');
   delete stage.dataset.transitioning;
@@ -349,7 +443,9 @@ async function requestView(view, { history = 'none', automatic = false } = {}) {
 
 if (stage) {
   setViewAccessibility(currentView);
+  applyHeaderColors();
   prepareSlideshowImage();
+  window.addEventListener('resize', updateHeaderContrast);
   scheduleDwell();
   document.addEventListener('click', (event) => {
     const link = event.target.closest('[data-stage-toggle]');
@@ -609,6 +705,7 @@ function renderWeather(data) {
   humidity.dataset.weatherHumidity = '';
   humidity.textContent = Number.isFinite(Number(data.current.humidity)) ? `Humidité ${data.current.humidity} %` : '';
   target.append(temperature, description, humidity);
+  updateHeaderContrast();
 }
 
 // ---------------------------------------------------------------------------

@@ -82,6 +82,13 @@
     return period === 'dawn' || period === 'day' ? 'active' : 'evening';
   }
 
+  /** Choisit une couleur de texte lisible pour une luminance moyenne 0–255. */
+  function contrastTextColor(luminance) {
+    const value = Number(luminance);
+    if (!Number.isFinite(value)) return '#fff';
+    return value >= 160 ? '#111' : '#fff';
+  }
+
   /**
    * Valide strictement une date calendaire 'YYYY-MM-DD' et renvoie
    * [année, indexMois, jour] ou null si invalide.
@@ -124,6 +131,7 @@
     weatherCategory,
     dayPeriod,
     modeForDaypart,
+    contrastTextColor,
     calendarDaysBetween,
   };
 });

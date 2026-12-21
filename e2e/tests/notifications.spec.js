@@ -100,6 +100,20 @@ test('tablet and slideshow keep push overlays until individually dismissed', asy
   await expect(overlays).toHaveCount(2);
   await expect(overlays.first()).toContainText('<b>Texte</b>');
   await expect(overlays.first().locator('b')).toHaveCount(0);
+  const overlayStyle = await overlays.first().evaluate((element) => ({
+    color: getComputedStyle(element).color,
+    backgroundColor: getComputedStyle(element).backgroundColor,
+    animationName: getComputedStyle(element).animationName,
+    ringContent: getComputedStyle(element, '::after').content,
+  }));
+  expect(overlayStyle.color).toBe('rgb(248, 250, 252)');
+  expect(overlayStyle.backgroundColor).toContain('13, 20, 36');
+  expect(overlayStyle.animationName).toBe('notification-pulse');
+  expect(overlayStyle.ringContent).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(overlays.first()).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(overlays.first()).toHaveCSS('animation-name', 'notification-pulse');
 
   await page.evaluate(() => { window.__notificationDocumentMarker = 'same-document'; });
   await page.locator('.stage-header [data-stage-toggle]').click();
