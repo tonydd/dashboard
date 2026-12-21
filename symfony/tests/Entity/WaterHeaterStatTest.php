@@ -15,7 +15,7 @@ final class WaterHeaterStatTest extends TestCase
         $stat->setTargetTemperature(50.0);
         $stat->setBottomTemperature(31.0);
 
-        self::assertSame(59, $stat->getHeatPercent());
+        self::assertSame(43, $stat->getHeatPercent());
         self::assertSame(50.0, $stat->getTargetTemperature());
         self::assertSame(31.0, $stat->getBottomTemperature());
     }
@@ -25,7 +25,7 @@ final class WaterHeaterStatTest extends TestCase
         $stat = new WaterHeaterStat();
         $stat->setWaterTemperature(38.5);
 
-        self::assertSame(59, $stat->getHeatPercent());
+        self::assertSame(43, $stat->getHeatPercent());
 
         $stat->setWaterTemperature(null);
 
@@ -41,7 +41,7 @@ final class WaterHeaterStatTest extends TestCase
         $normalized = (new ObjectNormalizer())->normalize($stat);
 
         self::assertIsArray($normalized);
-        self::assertSame(59, $normalized['heatPercent']);
+        self::assertSame(43, $normalized['heatPercent']);
         self::assertSame(50.0, $normalized['targetTemperature']);
         self::assertNull($normalized['bottomTemperature']);
     }

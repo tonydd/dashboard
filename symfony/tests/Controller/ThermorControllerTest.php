@@ -28,7 +28,7 @@ final class ThermorControllerTest extends WebTestCase
 
             self::assertResponseIsSuccessful();
             $body = json_decode($client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
-            self::assertSame(59, $body['heatPercent']);
+            self::assertSame(42, $body['heatPercent']);
             self::assertArrayNotHasKey('targetTemperature', $body);
         } finally {
             if ($previous === null) {

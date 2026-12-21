@@ -4,7 +4,7 @@ namespace App\Service;
 
 final class WaterHeaterLevel
 {
-    public const COLD_REFERENCE_C = 22.0;
+    public const COLD_REFERENCE_C = 30.0;
     public const DEFAULT_TARGET_C = 50.0;
 
     public static function heatPercent(?float $middleTemp, ?float $targetTemp): ?int

@@ -229,26 +229,26 @@ test('thermorStatus garde seulement l’état hors chauffe et expose le niveau',
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 38.5,
     targetTemperature: 50,
-    heatPercent: 59,
+    heatPercent: 43,
     heatingState: false,
     absenceMode: false,
   }), {
     value: '38,5 °C',
     status: '—',
-    levelPercent: 59,
+    levelPercent: 43,
   });
 
   assert.deepEqual(logic.thermorStatus({
     waterTemperature: 38.5,
     targetTemperature: 50,
-    heatPercent: 59,
+    heatPercent: 43,
     heatingState: false,
     absenceMode: true,
     nextHeatingSlot: 'demain 00:00',
   }), {
     value: '38,5 °C',
     status: 'Inactif · prochaine chauffe demain 00:00',
-    levelPercent: 59,
+    levelPercent: 43,
   });
 });
 

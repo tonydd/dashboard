@@ -25,7 +25,7 @@ test('equipment animations and thermor level remain visible in evening mode', as
       available40Degrees: 100,
       waterTemperature: 38.5,
       targetTemperature: 50,
-      heatPercent: 59,
+      heatPercent: 43,
       heatingState: true,
       absenceMode: false,
     },
@@ -72,7 +72,7 @@ test('equipment animations and thermor level remain visible in evening mode', as
   const tank = thermor.locator('.tank');
   await expect(tank).toBeVisible();
   await expect(tank).toHaveAttribute('data-level', 'known');
-  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('59%');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('43%');
   await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'tablet-tank-heat');
 
   const solar = page.locator('[data-widget="solar"]');
@@ -89,7 +89,7 @@ test('equipment animations and thermor level remain visible in evening mode', as
       available40Degrees: 100,
       waterTemperature: 38.5,
       targetTemperature: 50,
-      heatPercent: 59,
+      heatPercent: 43,
       heatingState: false,
       absenceMode: true,
       nextHeatingSlot: 'demain 00:00',
@@ -98,6 +98,6 @@ test('equipment animations and thermor level remain visible in evening mode', as
   await page.reload();
   await expect(thermor.locator('[data-thermor-status]')).toHaveText('Inactif · prochaine chauffe demain 00:00');
   await expect(tank).toHaveAttribute('data-level', 'known');
-  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('59%');
+  expect(await tank.evaluate((element) => element.style.getPropertyValue('--thermor-level'))).toBe('43%');
   await expect(thermor.locator('.tank i')).toHaveCSS('animation-name', 'none');
 });
