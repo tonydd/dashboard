@@ -77,6 +77,36 @@
     return 'day';
   }
 
+  /** Seuil de vent en m/s (unités OpenWeather « metric ») au-delà duquel des
+   * traînées de vent sont animées sur le fond tablette. Si les unités prod
+   * passent en « imperial » (mph), convertir le seuil (~22 mph). */
+  const WIND_SPEED_THRESHOLD = 10;
+
+  /**
+   * Jetons d'effets animés pour le fond tablette, à partir du bloc `current`
+   * OpenWeather et de la période du jour ('dawn' | 'day' | 'dusk' | 'night').
+   * Renvoie un tableau de jetons parmi 'storm', 'drizzle', 'rain',
+   * 'rain-heavy', 'snow', 'fog', 'sun' et 'wind' (composable avec les autres).
+   * L'intensité pluie/neige suit les ids OpenWeather ; le soleil n'apparaît
+   * que ciel dégagé en aube/jour. Ne lève jamais d'exception.
+   */
+  function weatherEffects(current, daypart) {
+    const effects = [];
+    const id = weatherId(current);
+    if (Number.isFinite(id)) {
+      if (id >= 200 && id <= 299) effects.push('storm');
+      else if (id >= 300 && id <= 399) effects.push('drizzle');
+      else if (id >= 500 && id <= 531) {
+        effects.push(id === 502 || id === 503 || id === 504 || id === 522 ? 'rain-heavy' : 'rain');
+      } else if (id >= 600 && id <= 699) effects.push('snow');
+      else if (id >= 700 && id <= 799) effects.push('fog');
+      else if (id === 800 && (daypart === 'dawn' || daypart === 'day')) effects.push('sun');
+    }
+    const wind = Number(current && current.wind && current.wind.speed);
+    if (Number.isFinite(wind) && wind >= WIND_SPEED_THRESHOLD) effects.push('wind');
+    return effects;
+  }
+
   /** Mode de présentation : 'dawn'/'day' -> 'active', sinon 'evening'. */
   function modeForDaypart(period) {
     return period === 'dawn' || period === 'day' ? 'active' : 'evening';
@@ -157,6 +187,7 @@
 
   return {
     weatherCategory,
+    weatherEffects,
     dayPeriod,
     modeForDaypart,
     contrastTextColor,

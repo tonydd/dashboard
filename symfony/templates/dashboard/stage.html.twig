@@ -11,12 +11,23 @@
   data-view="{{ initialView }}"
   data-daypart="night"
   data-weather="unknown"
+  data-fx=""
   data-mode="evening"
   data-auto-slideshow="{{ slideshowReturnSeconds * 1000 }}"
   data-auto-tablet="{{ slideshowDurationSeconds * 1000 }}"
   data-slideshow-duration="{{ slideshowDurationSeconds * 1000 }}"
 >
   <div class="weather-background" aria-hidden="true"></div>
+  <div class="weather-fx" aria-hidden="true">
+    <div class="fx-drizzle"></div>
+    <div class="fx-rain"></div>
+    <div class="fx-rain-heavy"></div>
+    <div class="fx-snow"></div>
+    <div class="fx-storm"></div>
+    <div class="fx-fog"></div>
+    <div class="fx-wind"></div>
+    <div class="fx-sun"></div>
+  </div>
 
   <div class="slideshow-layer"{% if initialView == 'tablet' %} inert aria-hidden="true"{% endif %}>
     <a class="slideshow-target" href="{{ path('dashboard_tablet') }}" data-stage-toggle aria-label="Afficher la tablette"></a>

@@ -79,9 +79,11 @@ function applyTabletContext() {
   const daypart = TabletLogic.dayPeriod(Date.now(), current);
   const weather = TabletLogic.weatherCategory(current);
   const mode = TabletLogic.modeForDaypart(daypart);
+  const fx = TabletLogic.weatherEffects(current, daypart).join(' ');
   if (stage.dataset.daypart !== daypart) stage.dataset.daypart = daypart;
   if (stage.dataset.weather !== weather) stage.dataset.weather = weather;
   if (stage.dataset.mode !== mode) stage.dataset.mode = mode;
+  if (stage.dataset.fx !== fx) stage.dataset.fx = fx;
   document.querySelectorAll('[data-heating-room]').forEach((row) => {
     if (!row.roomData) {
       row.roomData = {
@@ -409,6 +411,7 @@ async function requestView(view, { history = 'none', automatic = false } = {}) {
     ]);
     await animatePhase('background-in', [
       { selector: '.weather-background', from: 1, to: 0, duration: BACKGROUND_FADE_MS },
+      { selector: '.weather-fx', from: 1, to: 0, duration: BACKGROUND_FADE_MS },
       { selector: '.slideshow-layer', from: 0, to: 1, duration: BACKGROUND_FADE_MS },
     ]);
   } else if (previousView === 'slideshow' && view === 'tablet') {
@@ -416,6 +419,7 @@ async function requestView(view, { history = 'none', automatic = false } = {}) {
     await animatePhase('background-out', [
       { selector: '.slideshow-layer', from: 1, to: 0, duration: BACKGROUND_FADE_MS },
       { selector: '.weather-background', from: 0, to: 1, duration: BACKGROUND_FADE_MS },
+      { selector: '.weather-fx', from: 0, to: 1, duration: BACKGROUND_FADE_MS },
     ]);
     await animatePhase('content-in', [
       { selector: '.tablet-fade', from: 0, to: 1, duration: CONTENT_FADE_MS },

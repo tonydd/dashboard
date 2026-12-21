@@ -3,8 +3,9 @@
  *
  * Contrat DOM (stage.html.twig + dashboard.js) :
  *   main.tablet-page.dashboard-stage[data-view][data-daypart][data-weather]
- *     [data-mode][data-phase]
- *   .weather-background, .slideshow-layer > .slideshow-target + .slideshow-image,
+ *     [data-fx][data-mode][data-phase]
+ *   .weather-background, .weather-fx > .fx-* (effets animés, un div par
+ *     jeton de data-fx), .slideshow-layer > .slideshow-target + .slideshow-image,
  *   .stage-header > a.clock-link > .clock-time/.clock-date + button.stage-weather,
  *   .tablet-fade > .tablet-main (sections .tablet-section > .rs >
  *     .r), .status-strip (six .status-item à largeur naturelle),
@@ -148,6 +149,25 @@
   pointer-events: none;
 }
 
+/* Effets météo animés (plan .vibe/plans/20261221-220428) : même couche que
+ * .weather-background, peinte au-dessus grâce à l'ordre du DOM. Chaque
+ * .fx-* reste display:none sauf si son jeton est présent dans data-fx.
+ * Les divs débordent de 20 % pour que les translations d'animation ne
+ * dévoilent jamais de bord. */
+.dashboard-stage .weather-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dashboard-stage .weather-fx > div {
+  position: absolute;
+  inset: -20%;
+  display: none;
+}
+
 .dashboard-stage .slideshow-layer {
   position: absolute;
   inset: 0;
@@ -176,8 +196,144 @@
   object-fit: contain;
 }
 
-.dashboard-stage[data-view='slideshow'] .weather-background {
+.dashboard-stage[data-view='slideshow'] .weather-background,
+.dashboard-stage[data-view='slideshow'] .weather-fx {
   opacity: 0;
+}
+
+/* --------------------- Effets météo animés (data-fx) --------------------- */
+/* Chaque animation translate d'une période exacte du dégradé pour boucler
+ * sans saut ; seules des propriétés composées (transform/opacity) sont
+ * animées. Angles choisi pour que la période verticale soit simple :
+ * un dégradé 120deg a sa normale à (0.866, 0.5), donc une translation
+ * verticale de 2 × période boucle à l'identique. */
+
+/* Bruine : traînées fines, espacées et lentes. */
+.dashboard-stage[data-fx~='drizzle'] .fx-drizzle {
+  display: block;
+  background: repeating-linear-gradient(120deg, transparent 0 26px, rgb(190 215 235 / 12%) 26px 28px);
+  animation: fx-rain-fall-drizzle 2.8s linear infinite;
+}
+
+/* Pluie modérée. */
+.dashboard-stage[data-fx~='rain'] .fx-rain {
+  display: block;
+  background: repeating-linear-gradient(120deg, transparent 0 18px, rgb(190 215 235 / 18%) 18px 20px);
+  animation: fx-rain-fall 1.2s linear infinite;
+}
+
+/* Grosse pluie : traînées denses et rapides. */
+.dashboard-stage[data-fx~='rain-heavy'] .fx-rain-heavy,
+.dashboard-stage[data-fx~='storm'] .fx-storm {
+  display: block;
+  background: repeating-linear-gradient(120deg, transparent 0 10px, rgb(190 215 235 / 25%) 10px 12px);
+  animation: fx-rain-heavy-fall 0.5s linear infinite;
+}
+
+/* Neige : deux nappes de flocons à des vitesses et trajectoires différentes. */
+.dashboard-stage[data-fx~='snow'] .fx-snow {
+  display: block;
+  background: radial-gradient(circle, rgb(255 255 255 / 75%) 0 1.5px, transparent 1.6px);
+  background-size: 70px 70px;
+  animation: fx-snow-fall 5s linear infinite;
+}
+
+.dashboard-stage .fx-snow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, rgb(255 255 255 / 85%) 0 2.5px, transparent 2.6px);
+  background-size: 130px 130px;
+  animation: fx-snow-drift 9s linear infinite;
+}
+
+/* Orage : grosse pluie + éclair double bref, période longue et opacity
+ * faible pour limiter la photosensibilité. */
+.dashboard-stage .fx-storm::after {
+  content: '';
+  position: absolute;
+  inset: 20%; /* compense le débordement du parent pour couvrir le stage */
+  background: rgb(228 232 255);
+  opacity: 0;
+  animation: fx-lightning 9s linear infinite;
+}
+
+/* Brume : nappes verticales très translucides qui dérivent lentement. */
+.dashboard-stage[data-fx~='fog'] .fx-fog {
+  display: block;
+  background: repeating-linear-gradient(90deg, rgb(220 230 240 / 6%) 0 80px, transparent 80px 240px);
+  animation: fx-fog-drift 40s linear infinite;
+}
+
+/* Vent : fines traînées quasi horizontales balayant l'écran. */
+.dashboard-stage[data-fx~='wind'] .fx-wind {
+  display: block;
+  background: repeating-linear-gradient(170deg, transparent 0 16px, rgb(255 255 255 / 10%) 16px 17px);
+  animation: fx-wind-sweep 0.9s linear infinite;
+}
+
+/* Gros soleil (ciel dégagé en aube/jour) : halo pulsé + rayons coniques
+ * lents centrés en haut à droite. */
+.dashboard-stage[data-fx~='sun'] .fx-sun {
+  display: block;
+  inset: 0; /* repères en coordonnées du stage pour le soleil */
+  background: radial-gradient(circle at 85% 12%, rgb(255 214 140 / 30%), transparent 45%);
+  animation: fx-sun-pulse 7s ease-in-out infinite;
+}
+
+.dashboard-stage .fx-sun::before {
+  content: '';
+  position: absolute;
+  left: 85%;
+  top: 12%;
+  width: 140%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: repeating-conic-gradient(rgb(255 220 150 / 12%) 0 6deg, transparent 6deg 30deg);
+  animation: fx-sun-rays 90s linear infinite;
+}
+
+@keyframes fx-rain-fall-drizzle {
+  to { transform: translateY(56px); } /* 2 × 28px */
+}
+
+@keyframes fx-rain-fall {
+  to { transform: translateY(40px); } /* 2 × 20px */
+}
+
+@keyframes fx-rain-heavy-fall {
+  to { transform: translateY(24px); } /* 2 × 12px */
+}
+
+@keyframes fx-snow-fall {
+  to { transform: translateY(70px); }
+}
+
+@keyframes fx-snow-drift {
+  to { transform: translate(130px, 130px); }
+}
+
+@keyframes fx-fog-drift {
+  to { transform: translateX(240px); }
+}
+
+@keyframes fx-wind-sweep {
+  to { transform: translateX(98px); } /* 17px / sin(170deg) ≈ 98px */
+}
+
+@keyframes fx-lightning {
+  0%, 41%, 43%, 45%, 100% { opacity: 0; }
+  42% { opacity: 0.16; }
+  44% { opacity: 0.1; }
+}
+
+@keyframes fx-sun-pulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+@keyframes fx-sun-rays {
+  to { transform: rotate(360deg); }
 }
 
 /* Zone qui fond entre tablette et diaporama (main + status + footer). */
@@ -754,11 +910,15 @@
 
 .dashboard-stage[data-phase='content-out'] .weather-background,
 .dashboard-stage[data-phase='background-out'] .weather-background,
-.dashboard-stage[data-phase='content-in'] .weather-background {
+.dashboard-stage[data-phase='content-in'] .weather-background,
+.dashboard-stage[data-phase='content-out'] .weather-fx,
+.dashboard-stage[data-phase='background-out'] .weather-fx,
+.dashboard-stage[data-phase='content-in'] .weather-fx {
   opacity: 1;
 }
 
-.dashboard-stage[data-phase='background-in'] .weather-background {
+.dashboard-stage[data-phase='background-in'] .weather-background,
+.dashboard-stage[data-phase='background-in'] .weather-fx {
   opacity: 0;
 }
 
@@ -775,7 +935,8 @@
 }
 
 /* Un diaporama direct sans image utilisable retombe sur le fond météo. */
-.dashboard-stage[data-view='slideshow'][data-image-unavailable='true'] .weather-background {
+.dashboard-stage[data-view='slideshow'][data-image-unavailable='true'] .weather-background,
+.dashboard-stage[data-view='slideshow'][data-image-unavailable='true'] .weather-fx {
   opacity: 1;
 }
 
@@ -801,8 +962,14 @@
     animation: none;
   }
 
+  /* Les effets animés sont masqués : la teinte météo statique suffit. */
+  .dashboard-stage .weather-fx {
+    display: none;
+  }
+
   .dashboard-stage .news-carousel > a,
   .dashboard-stage .weather-background,
+  .dashboard-stage .weather-fx,
   .dashboard-stage .slideshow-layer,
   .dashboard-stage .tablet-fade {
     transition: none;
