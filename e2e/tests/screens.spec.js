@@ -26,6 +26,7 @@ async function installStageProbe(page) {
     const stage = document.querySelector('.dashboard-stage');
     const header = stage.querySelector('.stage-header');
     const clock = stage.querySelector('[data-clock-time]');
+    const opacity = (selector) => getComputedStyle(stage.querySelector(selector)).opacity;
     new MutationObserver(() => {
       const phase = stage.dataset.phase;
       if (!phase) return;
@@ -33,6 +34,9 @@ async function installStageProbe(page) {
       window.__phases.push({
         phase,
         headerOpacity: getComputedStyle(header).opacity,
+        tabletOpacity: opacity('.tablet-fade'),
+        weatherOpacity: opacity('.weather-background'),
+        slideshowOpacity: opacity('.slideshow-layer'),
         clockRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       });
     }).observe(stage, { attributes: true, attributeFilter: ['data-phase'] });
@@ -42,11 +46,22 @@ async function installStageProbe(page) {
 async function expectRecordedPhases(page, expectedPhases, clockBefore) {
   const phases = await page.evaluate(() => window.__phases);
   expect(phases.map((entry) => entry.phase)).toEqual(expectedPhases);
+  const stableLayersByPhase = {
+    'content-out': { weatherOpacity: '1', slideshowOpacity: '0' },
+    'background-in': { tabletOpacity: '0' },
+    'background-out': { tabletOpacity: '0' },
+    'content-in': { weatherOpacity: '1', slideshowOpacity: '0' },
+  };
   for (const entry of phases) {
     // The header is outside the fading layers: it stays opaque and the clock
     // never moves during either transition direction.
     expect(entry.headerOpacity).toBe('1');
     expect(entry.clockRect).toEqual(clockBefore);
+    // Layers not animated by the current phase must keep their endpoint
+    // opacity; this catches the old snap between WAAPI phases.
+    for (const [property, value] of Object.entries(stableLayersByPhase[entry.phase] || {})) {
+      expect(entry[property]).toBe(value);
+    }
   }
   // Same document: no reload and no location.replace navigation.
   expect(await page.evaluate(() => window.__stageMarker)).toBe('same-document');
@@ -263,12 +278,13 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page).toHaveURL(/\/slideshow$/);
   await expectRecordedPhases(page, ['content-out', 'background-in'], clockBefore);
 
-  // The fixed header persists and the clock receives its black outline on the
-  // slideshow only.
+  // The fixed header persists and the clock and weather receive a black text
+  // stroke on the slideshow only (not a rectangular outline).
   await expect(page.locator('.stage-header')).toHaveCSS('opacity', '1');
-  await expect(page.locator('.stage-header .clock-link')).toHaveCSS('outline-style', 'solid');
-  await expect(page.locator('.stage-header .clock-link')).toHaveCSS('outline-color', 'rgb(0, 0, 0)');
-  await expect(page.locator('.stage-header .clock-link')).toHaveCSS('outline-width', '3px');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-width', '3px');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-color', 'rgb(0, 0, 0)');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-width', '3px');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-color', 'rgb(0, 0, 0)');
 
   // Content switched: tablet region inert, slideshow layer active.
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'true');
@@ -276,7 +292,7 @@ test('tablet to slideshow animates content-out then background-in with a fixed h
   await expect(page.locator('.slideshow-image')).toBeVisible();
 });
 
-test('slideshow to tablet reverses the phase order and removes the clock outline', async ({ page }) => {
+test('slideshow to tablet reverses the phase order and removes the text stroke', async ({ page }) => {
   await page.route('**/api/slideshow/image**', mockSlideshowImage);
   await page.goto('/slideshow?name=Cuisine');
   await installStageProbe(page);
@@ -288,7 +304,8 @@ test('slideshow to tablet reverses the phase order and removes the clock outline
   await expect(stage).toHaveAttribute('data-view', 'tablet');
   await expect(page).toHaveURL('/tablet?name=Cuisine');
   await expectRecordedPhases(page, ['background-out', 'content-in'], clockBefore);
-  await expect(page.locator('.stage-header .clock-link')).toHaveCSS('outline-style', 'none');
+  await expect(page.locator('.stage-header .clock-time')).toHaveCSS('-webkit-text-stroke-width', '0px');
+  await expect(page.locator('.stage-header .stage-weather .weather-current p')).toHaveCSS('-webkit-text-stroke-width', '0px');
   await expect(page.locator('.tablet-fade')).toHaveAttribute('aria-hidden', 'false');
 });
 

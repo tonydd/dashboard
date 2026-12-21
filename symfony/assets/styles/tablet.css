@@ -52,6 +52,7 @@
   --t-active: #ffc59a;
   --t-heat: #ffab73;
   --t-solar: #ffd27a;
+  --header-text-stroke: 0px;
 
   /* Fond dynamique : halo radial + dégradé 170deg (nuit = mockup exact). */
   --tablet-glow: radial-gradient(ellipse 80% 45% at 60% 108%, rgb(226 132 92 / 45%), transparent);
@@ -234,16 +235,27 @@
   text-shadow: none;
 }
 
-/* Sur le diaporama, l'horloge reçoit un contour noir qui ne affecte pas la
- * mise en page (R3.5) ; la météo reçoit une ombre de texte (pas de bordure). */
-.dashboard-stage[data-view='slideshow'] .stage-header .clock-link {
-  outline: 3px solid #000;
-  outline-offset: 8px;
-  border-radius: 14px;
+/* Sur une image claire, le contour porte sur la police elle-même, pas sur
+ * un rectangle autour de l'en-tête. La largeur est pilotée par la vue et les
+ * phases pour que l'horloge et la météo restent lisibles pendant le fondu. */
+.dashboard-stage .stage-header .clock-time,
+.dashboard-stage .stage-header .clock-date,
+.dashboard-stage .stage-header .stage-weather .weather-current p,
+.dashboard-stage .stage-header .stage-weather .weather-current span,
+.dashboard-stage .stage-header .stage-weather .weather-current small {
+  -webkit-text-stroke-width: var(--header-text-stroke);
+  -webkit-text-stroke-color: #000;
+  paint-order: stroke fill;
 }
 
-.dashboard-stage[data-view='slideshow'] .stage-header .stage-weather {
-  text-shadow: 0 2px 16px rgb(0 0 0 / 75%);
+.dashboard-stage[data-view='slideshow'],
+.dashboard-stage[data-phase='background-in'] {
+  --header-text-stroke: 3px;
+}
+
+.dashboard-stage[data-phase='background-out'],
+.dashboard-stage[data-phase='content-in'] {
+  --header-text-stroke: 0px;
 }
 
 .dashboard-stage .stage-header .stage-weather {
@@ -722,34 +734,41 @@
 }
 
 /* Phases transitoires : l'état stable reste sur l'ancienne vue pendant que
- * WAAPI anime explicitement les opacités. Ces règles fixent l'état final
- * après l'annulation de l'animation, sans styles inline accumulés. */
+ * WAAPI anime explicitement les opacités. Chaque phase doit aussi décrire
+ * l'état final des trois couches : après l'annulation d'une animation, les
+ * couches non animées dans la phase suivante ne doivent pas ressurgir. */
 .dashboard-stage[data-phase='content-out'] .tablet-fade,
-.dashboard-stage[data-phase='background-out'] .slideshow-layer {
+.dashboard-stage[data-phase='background-in'] .tablet-fade,
+.dashboard-stage[data-phase='background-out'] .tablet-fade {
   opacity: 0;
   pointer-events: none;
 }
 
-.dashboard-stage[data-phase='background-in'] .weather-background,
-.dashboard-stage[data-phase='background-out'] .slideshow-layer {
-  opacity: 0;
-}
-
-.dashboard-stage[data-phase='background-in'] .slideshow-layer,
-.dashboard-stage[data-phase='background-out'] .weather-background,
 .dashboard-stage[data-phase='content-in'] .tablet-fade {
   opacity: 1;
   pointer-events: auto;
 }
 
-.dashboard-stage[data-phase='background-in'] .stage-header .clock-link {
-  outline: 3px solid #000;
-  outline-offset: 8px;
-  border-radius: 14px;
+.dashboard-stage[data-phase='content-out'] .weather-background,
+.dashboard-stage[data-phase='background-out'] .weather-background,
+.dashboard-stage[data-phase='content-in'] .weather-background {
+  opacity: 1;
 }
 
-.dashboard-stage[data-phase='background-out'] .stage-header .clock-link {
-  outline: none;
+.dashboard-stage[data-phase='background-in'] .weather-background {
+  opacity: 0;
+}
+
+.dashboard-stage[data-phase='content-out'] .slideshow-layer,
+.dashboard-stage[data-phase='background-out'] .slideshow-layer,
+.dashboard-stage[data-phase='content-in'] .slideshow-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dashboard-stage[data-phase='background-in'] .slideshow-layer {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Un diaporama direct sans image utilisable retombe sur le fond météo. */
