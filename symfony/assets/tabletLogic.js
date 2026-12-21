@@ -85,20 +85,19 @@
   /**
    * Jetons d'effets animés pour le fond tablette, à partir du bloc `current`
    * OpenWeather et de la période du jour ('dawn' | 'day' | 'dusk' | 'night').
-   * Renvoie un tableau de jetons parmi 'storm', 'drizzle', 'rain',
-   * 'rain-heavy', 'snow', 'fog', 'sun' et 'wind' (composable avec les autres).
-   * L'intensité pluie/neige suit les ids OpenWeather ; le soleil n'apparaît
-   * que ciel dégagé en aube/jour. Ne lève jamais d'exception.
+   * Renvoie un tableau de jetons parmi 'storm' (éclair seul), 'snow', 'fog',
+   * 'sun' et 'wind' (composable avec les autres). La pluie (bruine comprise)
+   * n'a volontairement pas de jeton : ses barres obliques animées au premier
+   * plan sont retirées, seules les barres grises statiques du fond restent.
+   * Le soleil n'apparaît que ciel dégagé en aube/jour. Ne lève jamais
+   * d'exception.
    */
   function weatherEffects(current, daypart) {
     const effects = [];
     const id = weatherId(current);
     if (Number.isFinite(id)) {
       if (id >= 200 && id <= 299) effects.push('storm');
-      else if (id >= 300 && id <= 399) effects.push('drizzle');
-      else if (id >= 500 && id <= 531) {
-        effects.push(id === 502 || id === 503 || id === 504 || id === 522 ? 'rain-heavy' : 'rain');
-      } else if (id >= 600 && id <= 699) effects.push('snow');
+      else if (id >= 600 && id <= 699) effects.push('snow');
       else if (id >= 700 && id <= 799) effects.push('fog');
       else if (id === 800 && (daypart === 'dawn' || daypart === 'day')) effects.push('sun');
     }

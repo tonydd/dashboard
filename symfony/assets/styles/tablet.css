@@ -202,33 +202,15 @@
 }
 
 /* --------------------- Effets météo animés (data-fx) --------------------- */
-/* Chaque animation translate d'une période exacte du dégradé pour boucler
- * sans saut ; seules des propriétés composées (transform/opacity) sont
- * animées. Angles choisi pour que la période verticale soit simple :
- * un dégradé 120deg a sa normale à (0.866, 0.5), donc une translation
- * verticale de 2 × période boucle à l'identique. */
+/* Chaque animation translate d'une période exacte de son dégradé pour
+ * boucler sans saut ; seules des propriétés composées (transform/opacity)
+ * sont animées. La pluie (bruine comprise) n'a volontairement aucune
+ * couche animée : seules les barres grises statiques du fond
+ * (.weather-background) restent, à toutes intensités. */
 
-/* Bruine : traînées aussi discrètes que les barres grises statiques du
- * fond (1 px, 7 %), lentes pour rester une animation d'ambiance. */
-.dashboard-stage[data-fx~='drizzle'] .fx-drizzle {
-  display: block;
-  background: repeating-linear-gradient(120deg, transparent 0 26px, rgb(190 215 235 / 7%) 26px 27px);
-  animation: fx-rain-fall-drizzle 2.8s linear infinite;
-}
-
-/* Pluie modérée. */
-.dashboard-stage[data-fx~='rain'] .fx-rain {
-  display: block;
-  background: repeating-linear-gradient(120deg, transparent 0 18px, rgb(190 215 235 / 18%) 18px 20px);
-  animation: fx-rain-fall 1.2s linear infinite;
-}
-
-/* Grosse pluie : traînées denses et rapides. */
-.dashboard-stage[data-fx~='rain-heavy'] .fx-rain-heavy,
+/* Orage : éclair seul (la pluie animée est retirée). */
 .dashboard-stage[data-fx~='storm'] .fx-storm {
   display: block;
-  background: repeating-linear-gradient(120deg, transparent 0 10px, rgb(190 215 235 / 25%) 10px 12px);
-  animation: fx-rain-heavy-fall 0.5s linear infinite;
 }
 
 /* Neige : deux nappes de flocons à des vitesses et trajectoires différentes. */
@@ -248,8 +230,8 @@
   animation: fx-snow-drift 9s linear infinite;
 }
 
-/* Orage : grosse pluie + éclair double bref, période longue et opacity
- * faible pour limiter la photosensibilité. */
+/* Éclair double bref, période longue et opacity faible pour limiter la
+ * photosensibilité. */
 .dashboard-stage .fx-storm::after {
   content: '';
   position: absolute;
@@ -292,18 +274,6 @@
   translate: -50% -50%;
   background: repeating-conic-gradient(rgb(255 220 150 / 12%) 0 6deg, transparent 6deg 30deg);
   animation: fx-sun-rays 90s linear infinite;
-}
-
-@keyframes fx-rain-fall-drizzle {
-  to { transform: translateY(54px); } /* 2 × 27px */
-}
-
-@keyframes fx-rain-fall {
-  to { transform: translateY(40px); } /* 2 × 20px */
-}
-
-@keyframes fx-rain-heavy-fall {
-  to { transform: translateY(24px); } /* 2 × 12px */
 }
 
 @keyframes fx-snow-fall {

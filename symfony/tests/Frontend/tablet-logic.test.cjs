@@ -58,20 +58,13 @@ test('weatherCategory renvoie unknown hors plages et pour données manquantes ou
 });
 
 test('weatherEffects mappe les ids OpenWeather aux jetons d’effets et leurs bornes', () => {
-  // Orage : 200–299
+  // Orage : 200–299 (éclair seul, sans pluie animée)
   assert.deepEqual(logic.weatherEffects(currentWith(200), 'day'), ['storm']);
   assert.deepEqual(logic.weatherEffects(currentWith(299), 'night'), ['storm']);
-  // Bruine : 300–399
-  assert.deepEqual(logic.weatherEffects(currentWith(300), 'day'), ['drizzle']);
-  assert.deepEqual(logic.weatherEffects(currentWith(321), 'day'), ['drizzle']);
-  assert.deepEqual(logic.weatherEffects(currentWith(399), 'day'), ['drizzle']);
-  // Pluie modérée
-  for (const id of [500, 501, 510, 511, 520, 521, 530, 531]) {
-    assert.deepEqual(logic.weatherEffects(currentWith(id), 'day'), ['rain'], `id ${id}`);
-  }
-  // Grosse pluie
-  for (const id of [502, 503, 504, 522]) {
-    assert.deepEqual(logic.weatherEffects(currentWith(id), 'day'), ['rain-heavy'], `id ${id}`);
+  // Bruine et pluie : aucun jeton, seules les barres grises statiques du
+  // fond restent affichées (choix assumé, pas d'animation au premier plan)
+  for (const id of [300, 321, 399, 500, 501, 502, 503, 504, 510, 511, 520, 521, 522, 530, 531]) {
+    assert.deepEqual(logic.weatherEffects(currentWith(id), 'day'), [], `id ${id}`);
   }
   // Neige : 600–699
   assert.deepEqual(logic.weatherEffects(currentWith(600), 'day'), ['snow']);
@@ -104,15 +97,16 @@ test('weatherEffects renvoie [] pour données manquantes ou malformées sans lev
 
 test('weatherEffects ajoute le jeton vent au-delà du seuil et se compose avec les autres', () => {
   const windy = (speed) => currentWith(500, { wind: { speed } });
-  assert.deepEqual(logic.weatherEffects(windy(9.9), 'day'), ['rain'], 'sous le seuil');
-  assert.deepEqual(logic.weatherEffects(windy(10), 'day'), ['rain', 'wind'], 'au seuil exact');
-  assert.deepEqual(logic.weatherEffects(windy(25), 'day'), ['rain', 'wind']);
+  assert.deepEqual(logic.weatherEffects(windy(9.9), 'day'), [], 'sous le seuil');
+  assert.deepEqual(logic.weatherEffects(windy(10), 'day'), ['wind'], 'au seuil exact');
+  assert.deepEqual(logic.weatherEffects(windy(25), 'day'), ['wind']);
   assert.deepEqual(logic.weatherEffects(currentWith(800, { wind: { speed: 12 } }), 'day'), ['sun', 'wind']);
   assert.deepEqual(logic.weatherEffects(currentWith(800, { wind: { speed: 12 } }), 'night'), ['wind']);
+  assert.deepEqual(logic.weatherEffects(currentWith(600, { wind: { speed: 12 } }), 'day'), ['snow', 'wind']);
   // Vent absent ou non numérique : pas de jeton, pas d’exception
-  assert.deepEqual(logic.weatherEffects(currentWith(500), 'day'), ['rain']);
-  assert.deepEqual(logic.weatherEffects(currentWith(500, { wind: {} }), 'day'), ['rain']);
-  assert.deepEqual(logic.weatherEffects(currentWith(500, { wind: { speed: 'abc' } }), 'day'), ['rain']);
+  assert.deepEqual(logic.weatherEffects(currentWith(500), 'day'), []);
+  assert.deepEqual(logic.weatherEffects(currentWith(500, { wind: {} }), 'day'), []);
+  assert.deepEqual(logic.weatherEffects(currentWith(500, { wind: { speed: 'abc' } }), 'day'), []);
   assert.deepEqual(logic.weatherEffects(null, 'day'), []);
 });
 
