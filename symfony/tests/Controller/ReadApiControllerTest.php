@@ -34,6 +34,15 @@ final class ReadApiControllerTest extends WebTestCase
         self::assertResponseIsSuccessful();
         self::assertSelectorExists('[data-widget="waste"] [data-waste-list]');
         self::assertSelectorExists('[data-widget="trains"] [data-trains-list]');
+        self::assertSelectorExists('main.dashboard-stage[data-view="tablet"]');
+        $content = $client->getResponse()->getContent();
+        self::assertStringNotContainsString('tablet-background/image', $content);
+        self::assertStringNotContainsString('background-image', $content);
+
+        $client->request('GET', '/slideshow?name=cuisine');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('main.dashboard-stage[data-view="slideshow"]');
+        self::assertSelectorExists('[data-slideshow-image]');
     }
 
     private function persistViewer(string $username): DashboardUser

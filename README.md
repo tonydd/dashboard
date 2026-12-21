@@ -28,15 +28,23 @@ docker compose exec php sh -c 'cd /var/www/html && php bin/console app:dashboard
 - Le délai de retour automatique tablette → diaporama se règle via `POST /api/dashboard/settings/slideshow-return` avec `{"seconds": 900}`, un compte `ROLE_ADMIN` et le jeton CSRF de `/api/session`. Valeurs autorisées : 60 à 86 400 secondes; défaut : 900 secondes.
 - En production, expose l'interface et l'API uniquement en HTTPS pour protéger le cookie de session.
 
+## Tablette et diaporama
+
+- `/tablet` et `/slideshow` rendent une même scène (`stage.html.twig`) dans le même document : les bascules sont animées en place, dans les deux sens, sans rechargement ni navigation (fondu du contenu 500 ms, fondu du fond 800 ms).
+- L'en-tête (horloge, date, météo) reste fixe pendant les transitions ; l'horloge reçoit un contour noir sur le diaporama pour rester lisible par-dessus l'image.
+- Le fond de `/tablet` est un dégradé CSS dynamique dérivé de l'heure (aube/jour/crépuscule/nuit) et de la météo courante ; l'image tablette enregistrée (`KeyValueKey::TabletBackground`) n'est ni lue ni affichée par `/tablet` (sa page d'administration et son API restent fonctionnelles).
+- Police Outfit auto-hébergée (`symfony/public/fonts/`, licence OFL) ; aucun appel à Google Fonts à l'exécution.
+- Les délais d'affichage existants sont conservés : retour automatique tablette → diaporama 900 s par défaut (`POST /api/dashboard/settings/slideshow-return`) et durée du diaporama 1200 s par défaut (`POST /api/dashboard/settings/slideshow-duration`), réglables de 60 à 86 400 secondes avec un compte `ROLE_ADMIN`.
+
 ## Caméra (WebRTC)
 
 Le diaporama, les pages nœud caméra et la tablette exposent leur caméra WebRTC via un serveur de signalisation WebSocket dédié.
 
-1. `/slideshow` demande l'accès caméra (`getUserMedia`, sans audio) au chargement de la page puis ouvre la connexion de signalisation ; `/camera-node` fait de même pour un téléphone Android dédié qui ne sert qu'à publier, sans aperçu ni interaction. Sur `/tablet`, rien n'est branché au chargement : le widget `Caméra` démarre le partage au clic et mémorise ce choix dans `localStorage`. Un rechargement relance alors la caméra tout seul, comme sur `/camera-node` ; un heartbeat applicatif (`{"type":"ping"}`, réponse `pong`, 15 s / 10 s d'attente) détecte les coupures silencieuses et la page se reconnecte et ré-acquiert la caméra automatiquement.
+1. `/slideshow` demande l'accès caméra (`getUserMedia`, sans audio) au chargement de la page, y compris en accès direct alors que son image est indisponible, puis ouvre la connexion de signalisation, sans mémoriser ce choix ; `/camera-node` fait de même pour un téléphone Android dédié qui ne sert qu'à publier, sans aperçu ni interaction. Sur `/tablet`, rien n'est branché au chargement : le widget `Caméra` démarre le partage au clic et mémorise ce choix dans `localStorage`. La bascule `/tablet` ↔ `/slideshow` se faisant dans le même document, le retour à `/tablet` arrête le flux acquis en « headless » uniquement quand le partage manuel est OFF (si le partage manuel est ON, le flux existant est conservé) ; aucune éviction par rechargement n'est utilisée et un seul socket de publication est conservé entre les vues. Un heartbeat applicatif (`{"type":"ping"}`, réponse `pong`, 15 s / 10 s d'attente) détecte les coupures silencieuses et la page se reconnecte et ré-acquiert la caméra automatiquement.
 2. La page `/camera`, protégée par le même mot de passe, liste les caméras enregistrées (healthcheck toutes les 5 s ; seules les caméras réellement connectées avec le partage `ON` sont sélectionnables) et affiche le flux de celle qu'on choisit, depuis n'importe quel appareil connecté.
 3. Le serveur de signalisation (`php bin/console app:camera:ws`, service Docker `webcam-ws`) relaie uniquement les offres/réponses SDP et les candidats ICE ; le flux vidéo circule en peer-to-peer, chiffré par WebRTC.
 
-Plusieurs publishers peuvent publier simultanément : chacun porte un nom (persisté, dérivé d'un identifiant aléatoire, ou forcé via `/slideshow?name=Cuisine`) qu'un rechargement de page réutilise pour remplacer sa propre session précédente.
+Plusieurs publishers peuvent publier simultanément : chacun porte un nom (persisté, dérivé d'un identifiant aléatoire, ou forcé via `/slideshow?name=Cuisine`). La bascule entre `/tablet` et `/slideshow` ayant lieu dans le même document, elle ne provoque ni éviction ni ré-enregistrement par rechargement.
 
 Authentification WebSocket : `/api/camera/token` (session + CSRF, rôle `ROLE_VIEWER`) délivre un jeton HMAC courte durée qui autorise une connexion de signalisation en tant que `publisher` (diaporama, nœud caméra ou tablette) ou `viewer` (page caméra). Plusieurs publishers peuvent être connectés en même temps.
 

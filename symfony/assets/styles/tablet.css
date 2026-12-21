@@ -1,0 +1,872 @@
+/* Feuille dédiée à la tablette / diaporama intégré (plan
+ * .vibe/plans/20261221-190215-tablet-graphic-refactor-plan.md §4.3-4.6, R3-R5).
+ *
+ * Contrat DOM (stage.html.twig + dashboard.js) :
+ *   main.tablet-page.dashboard-stage[data-view][data-daypart][data-weather]
+ *     [data-mode][data-phase]
+ *   .weather-background, .slideshow-layer > .slideshow-target + .slideshow-image,
+ *   .stage-header > a.clock-link > .clock-time/.clock-date + button.stage-weather,
+ *   .tablet-fade > .tablet-main (sections .tablet-section > .rs >
+ *     .r), .status-strip (six .status-item à largeur naturelle),
+ *   .tablet-footer (.news-footer > .news-carousel, .timers > button.timer).
+ *
+ * Toutes les valeurs du mockup 1280x800 sont exprimées en multiples de
+ * --tablet-u (1 % de la largeur de l'artboard à taille pleine, soit 12.8 px) :
+ * calc(var(--tablet-u) * N / 12.8) redonne exactement N px à 1280x800.
+ * Les sélecteurs sont scopés sous .tablet-page.dashboard-stage pour ne
+ * toucher ni /status, ni les pages d'administration qui partagent
+ * dashboard.css. */
+
+/* ------------------------------ Police Outfit ------------------------------ */
+/* Sous-ensembles variables (wght 100-900) fournis avec les mockups, copiés
+ * tels quels dans symfony/public/fonts/ (licence SIL OFL). */
+
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/outfit-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/outfit-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* -------------------------------- Le stage -------------------------------- */
+
+.tablet-page.dashboard-stage {
+  /* Unité d'échelle : 12.8 px à 1280x800 (1 % de la largeur de l'artboard). */
+  --tablet-u: min(1vw, 1.6vh, 12.8px);
+
+  /* Palette du mockup. */
+  --t-text: #fff;
+  --t-muted: #c3cbda;
+  --t-heading: #f2c09a;
+  --t-active: #ffc59a;
+  --t-heat: #ffab73;
+  --t-solar: #ffd27a;
+
+  /* Fond dynamique : halo radial + dégradé 170deg (nuit = mockup exact). */
+  --tablet-glow: radial-gradient(ellipse 80% 45% at 60% 108%, rgb(226 132 92 / 45%), transparent);
+  --tablet-linear: linear-gradient(170deg, #0d1424, #1c2a44 60%, #3a3550);
+  /* Couche météo par-dessus le fond (transparent pour unknown/clear). */
+  --tablet-weather-layer: linear-gradient(transparent, transparent);
+
+  /* Neutralise les variables de la thème clair partagé pour que les
+   * composants hérités (minuteries, dialogues) restent lisibles sur fond
+   * sombre sans modifier dashboard.css. */
+  --text: #fff;
+  --muted: #c3cbda;
+  --accent: #ffc59a;
+  --accent-strong: #ffc59a;
+  --accent-cool: #ffd27a;
+  --border: rgb(255 255 255 / 18%);
+  --surface: transparent;
+  --surface-2: rgb(255 255 255 / 8%);
+  --glass-bg: transparent;
+  --glass-border: rgb(255 255 255 / 30%);
+  --state-go: #4ade80;
+  --state-alert: #f87171;
+  --state-warn: #fbbf24;
+  --state-gap: #0d1424;
+
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(1280px, 100vw, 160vh);
+  height: min(800px, 100vh, 62.5vw);
+  max-width: 100vw;
+  max-height: 100dvh;
+  aspect-ratio: 8 / 5;
+  padding: calc(var(--tablet-u) * 36 / 12.8) calc(var(--tablet-u) * 56 / 12.8) calc(var(--tablet-u) * 28 / 12.8);
+  overflow: hidden;
+  background: #0d1424;
+  color: var(--t-text);
+  font: 300 calc(var(--tablet-u) * 22 / 12.8) Outfit, sans-serif;
+}
+
+/* Palettes des autres moments de la journée (proposées par le plan §4.3,
+ * seule la palette nuit est issue du mockup). */
+.tablet-page.dashboard-stage[data-daypart='dawn'] {
+  --tablet-linear: linear-gradient(170deg, #17213a, #45394f 60%, #6f4f5c);
+  --tablet-glow: radial-gradient(ellipse 80% 45% at 25% 108%, rgb(255 174 120 / 50%), transparent);
+}
+
+.tablet-page.dashboard-stage[data-daypart='day'] {
+  --tablet-linear: linear-gradient(170deg, #1f384e, #315a6c 60%, #4f6f78);
+  --tablet-glow: radial-gradient(ellipse 80% 45% at 75% 0%, rgb(255 210 122 / 25%), transparent);
+}
+
+.tablet-page.dashboard-stage[data-daypart='dusk'] {
+  --tablet-linear: linear-gradient(170deg, #171a31, #35293f 60%, #5c3b4d);
+  --tablet-glow: radial-gradient(ellipse 80% 45% at 60% 108%, rgb(226 132 92 / 50%), transparent);
+}
+
+/* Couches météo statiques (proposées par le plan §4.3). */
+.tablet-page.dashboard-stage[data-weather='clouds'] {
+  --tablet-weather-layer: linear-gradient(180deg, rgb(120 140 165 / 38%), rgb(120 140 165 / 22%));
+}
+
+.tablet-page.dashboard-stage[data-weather='rain'] {
+  --tablet-weather-layer:
+    repeating-linear-gradient(115deg, transparent 0 18px, rgb(190 215 235 / 7%) 18px 19px),
+    linear-gradient(180deg, rgb(90 110 140 / 35%), rgb(90 110 140 / 22%));
+}
+
+.tablet-page.dashboard-stage[data-weather='snow'] {
+  --tablet-weather-layer:
+    linear-gradient(135deg, rgb(220 235 245 / 12%), transparent 45%, rgb(220 235 245 / 10%)),
+    linear-gradient(180deg, rgb(40 60 90 / 30%), rgb(40 60 90 / 30%));
+}
+
+.tablet-page.dashboard-stage[data-weather='storm'] {
+  --tablet-weather-layer: linear-gradient(180deg, rgb(45 35 75 / 55%), rgb(20 25 50 / 45%));
+}
+
+.tablet-page.dashboard-stage[data-weather='fog'] {
+  --tablet-weather-layer: repeating-linear-gradient(0deg, rgb(255 255 255 / 5%) 0 12px, transparent 12px 32px);
+}
+
+/* -------------------------------- Les couches -------------------------------- */
+
+.dashboard-stage .weather-background {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--tablet-weather-layer), var(--tablet-glow), var(--tablet-linear);
+  pointer-events: none;
+}
+
+.dashboard-stage .slideshow-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #dfe5ec;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dashboard-stage[data-view='slideshow'] .slideshow-layer {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dashboard-stage .slideshow-target {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.dashboard-stage .slideshow-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dashboard-stage[data-view='slideshow'] .weather-background {
+  opacity: 0;
+}
+
+/* Zone qui fond entre tablette et diaporama (main + status + footer). */
+.dashboard-stage .tablet-fade {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: calc(var(--tablet-u) * 16 / 12.8);
+  min-height: 0;
+}
+
+.dashboard-stage[data-view='slideshow'] .tablet-fade {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ------------------------------- En-tête fixe ------------------------------- */
+/* Hors de .tablet-fade : jamais animé pendant les transitions (R3/R5). */
+
+.dashboard-stage .stage-header {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(var(--tablet-u) * 24 / 12.8);
+}
+
+.dashboard-stage .stage-header .clock-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-stage .stage-header .clock-time {
+  margin: 0;
+  padding: 0;
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 168 / 12.8);
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: calc(var(--tablet-u) * -4 / 12.8);
+  line-height: 0.95;
+  text-shadow: none;
+}
+
+.dashboard-stage .stage-header .clock-date {
+  margin: calc(var(--tablet-u) * 8 / 12.8) 0 0;
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 34 / 12.8);
+  font-weight: 200;
+  letter-spacing: normal;
+  text-shadow: none;
+}
+
+/* Sur le diaporama, l'horloge reçoit un contour noir qui ne affecte pas la
+ * mise en page (R3.5) ; la météo reçoit une ombre de texte (pas de bordure). */
+.dashboard-stage[data-view='slideshow'] .stage-header .clock-link {
+  outline: 3px solid #000;
+  outline-offset: 8px;
+  border-radius: 14px;
+}
+
+.dashboard-stage[data-view='slideshow'] .stage-header .stage-weather {
+  text-shadow: 0 2px 16px rgb(0 0 0 / 75%);
+}
+
+.dashboard-stage .stage-header .stage-weather {
+  display: block;
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.dashboard-stage .stage-header .stage-weather .weather-current {
+  display: block;
+}
+
+.dashboard-stage .stage-header .stage-weather .weather-current p {
+  display: block;
+  margin: 0;
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 96 / 12.8);
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.dashboard-stage .stage-header .stage-weather .weather-current span {
+  display: block;
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 22 / 12.8);
+}
+
+.dashboard-stage .stage-header .stage-weather .weather-current [data-weather-humidity] {
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+}
+
+/* ------------------------------- Zone principale ------------------------------- */
+
+.dashboard-stage .tablet-main {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--tablet-u) * 64 / 12.8);
+  min-height: 0;
+}
+
+/* Contenu exceptionnel : seule la section concernée défile verticalement. */
+.dashboard-stage .tablet-section {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.dashboard-stage .tablet-section h2 {
+  margin: 0;
+  padding-bottom: calc(var(--tablet-u) * 10 / 12.8);
+  color: var(--t-heading);
+  font-size: calc(var(--tablet-u) * 14 / 12.8);
+  font-weight: 500;
+  letter-spacing: calc(var(--tablet-u) * 3 / 12.8);
+  text-transform: uppercase;
+}
+
+.dashboard-stage .r {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(var(--tablet-u) * 86 / 12.8);
+  border-top: 1px solid rgb(255 255 255 / 18%);
+}
+
+/* Les artboards actif utilisent des lignes de 74 px (plan §4.4). */
+.dashboard-stage[data-mode='active'] .r {
+  height: calc(var(--tablet-u) * 74 / 12.8);
+}
+
+.dashboard-stage .room-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-stage .room-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-stage .r small {
+  display: block;
+  overflow: hidden;
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-stage .r b {
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 44 / 12.8);
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Trains : grand nombre (54 px) et unité « min » plus petite (24 px),
+ * comme le mockup (le JS place le nombre en texte et « min » dans <em>). */
+.dashboard-stage .train-row .train-value {
+  font-size: calc(var(--tablet-u) * 24 / 12.8);
+  font-weight: 200;
+  white-space: nowrap;
+}
+
+.dashboard-stage .train-row .train-value em {
+  font-size: calc(var(--tablet-u) * 54 / 12.8);
+  font-style: normal;
+}
+
+/* Ligne chauffage : copie, icône de chauffe, valeur (ordre du mockup). */
+.dashboard-stage .heating-row {
+  gap: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.dashboard-stage .heating-row .heat {
+  order: 1;
+}
+
+.dashboard-stage .heating-row .room-value {
+  order: 2;
+}
+
+/* Ligne collecte : nom + date empilés à gauche, délai à droite. */
+.dashboard-stage .r.waste-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.dashboard-stage .waste-row .collection-name {
+  color: var(--t-active);
+  font-style: normal;
+}
+
+.dashboard-stage .waste-row .collection-date {
+  display: block;
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+}
+
+.dashboard-stage .waste-row .collection-days {
+  font-size: calc(var(--tablet-u) * 44 / 12.8);
+  font-weight: 200;
+  white-space: nowrap;
+}
+
+/* Statut des trains : masqué visuellement hors état périmé/erreur (§4.5). */
+.dashboard-stage .trains-section [data-trains-status]:not([data-stale='true']) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Pas d'icônes de chauffe la nuit/soir ni sur une pièce inactive. */
+.dashboard-stage[data-mode='evening'] .heat,
+.dashboard-stage .heating-row:not(.on) .heat {
+  display: none;
+}
+
+/* -------------------------------- Bandeau statut -------------------------------- */
+
+.dashboard-stage .status-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+/* Six blocs à largeur naturelle, comme le flex; justify-content:space-between
+ * des artboards (aucune grille de colonnes égales). */
+.dashboard-stage .status-item {
+  min-width: 0;
+}
+
+.dashboard-stage .status-label {
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+}
+
+.dashboard-stage .status-value {
+  display: block;
+  color: #fff;
+  font-size: calc(var(--tablet-u) * 34 / 12.8);
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.dashboard-stage .status-item p {
+  margin: 0;
+  font-size: calc(var(--tablet-u) * 34 / 12.8);
+  font-weight: 200;
+  line-height: 1.3;
+}
+
+.dashboard-stage .status-item p span {
+  color: #fff;
+  font: inherit;
+}
+
+.dashboard-stage .status-item small,
+.dashboard-stage .status-item > span.mode-evening {
+  display: block;
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+}
+
+.dashboard-stage .live {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--tablet-u) * 14 / 12.8);
+}
+
+.dashboard-stage[data-mode='evening'] .live {
+  display: block;
+}
+
+.dashboard-stage .heating-row.on small {
+  color: var(--t-active);
+}
+
+/* Doublons de statut du chauffe-eau : le <small data-thermor-status> porte
+ * le texte visible, ces hooks restent masqués. */
+.dashboard-stage [data-thermor-heating],
+.dashboard-stage [data-thermor-absence] {
+  display: none;
+}
+
+/* ------------------------------ Icônes animées ------------------------------ */
+
+.dashboard-stage .heat {
+  flex: none;
+  width: calc(var(--tablet-u) * 26 / 12.8);
+  height: calc(var(--tablet-u) * 34 / 12.8);
+  margin: 0 calc(var(--tablet-u) * 14 / 12.8) 0 0;
+  fill: none;
+  stroke: var(--t-heat);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.dashboard-stage .heat path {
+  stroke-dasharray: 14 8;
+}
+
+.dashboard-stage .tank {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: calc(var(--tablet-u) * 64 / 12.8);
+  height: calc(var(--tablet-u) * 64 / 12.8);
+  overflow: hidden;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 8%);
+}
+
+.dashboard-stage .tank i {
+  position: absolute;
+  top: calc(var(--tablet-u) * 24 / 12.8);
+  left: calc(var(--tablet-u) * -48 / 12.8);
+  width: calc(var(--tablet-u) * 160 / 12.8);
+  height: calc(var(--tablet-u) * 160 / 12.8);
+  border-radius: 42%;
+  background: rgb(255 150 90 / 80%);
+}
+
+.dashboard-stage .sun {
+  flex: none;
+  width: calc(var(--tablet-u) * 64 / 12.8);
+  height: calc(var(--tablet-u) * 64 / 12.8);
+  fill: none;
+  stroke: var(--t-solar);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+}
+
+.dashboard-stage .rays {
+  transform-origin: 32px 32px;
+}
+
+.dashboard-stage .flow {
+  height: calc(var(--tablet-u) * 3 / 12.8);
+  margin-top: calc(var(--tablet-u) * 6 / 12.8);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--t-solar) 0 calc(var(--tablet-u) * 8 / 12.8),
+    transparent calc(var(--tablet-u) * 8 / 12.8) calc(var(--tablet-u) * 24 / 12.8)
+  );
+}
+
+/* Animations (§4.6) : uniquement en mode actif et seulement pour l'état
+ * réel correspondant (data-heating / data-state des widgets). */
+.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path {
+  animation: tablet-heat-up 1.6s linear infinite;
+}
+
+.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path:nth-child(2) {
+  animation-delay: -0.5s;
+}
+
+.dashboard-stage[data-mode='active'] .heating-row[data-heating='true'] .heat path:nth-child(3) {
+  animation-delay: -1s;
+}
+
+.dashboard-stage[data-mode='active'] [data-widget='thermor'][data-state='alert'] .tank i {
+  animation: tablet-turn 5s linear infinite;
+}
+
+.dashboard-stage[data-mode='active'] [data-widget='solar'][data-state='ok'] .rays {
+  animation: tablet-turn 14s linear infinite;
+}
+
+.dashboard-stage[data-mode='active'] [data-widget='solar'][data-state='ok'] .flow {
+  animation: tablet-flow-go 1s linear infinite;
+}
+
+@keyframes tablet-heat-up {
+  to {
+    stroke-dashoffset: 44;
+  }
+}
+
+@keyframes tablet-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tablet-flow-go {
+  to {
+    background-position: calc(var(--tablet-u) * 24 / 12.8) 0;
+  }
+}
+
+/* --------------------------------- Pied de page --------------------------------- */
+
+.dashboard-stage .tablet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--tablet-u) * 24 / 12.8);
+}
+
+.dashboard-stage .news-footer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Une seule ligne d'actus visible, rotation gérée par dashboard.js. */
+.dashboard-stage .news-carousel {
+  display: grid;
+  min-width: 0;
+}
+
+.dashboard-stage .news-carousel > a,
+.dashboard-stage .news-carousel > span {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t-muted);
+  font-size: calc(var(--tablet-u) * 16 / 12.8);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-stage .news-carousel > a {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+.dashboard-stage .news-carousel > a.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Minuteries : pastilles du mockup (plaque / four / caméra). */
+.dashboard-stage .tablet-footer .timers {
+  display: flex;
+  flex: none;
+  gap: calc(var(--tablet-u) * 12 / 12.8);
+}
+
+.dashboard-stage .tablet-footer .timer {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--tablet-u) * 10 / 12.8);
+  height: calc(var(--tablet-u) * 48 / 12.8);
+  min-width: 0;
+  min-height: 0;
+  padding: 0 calc(var(--tablet-u) * 20 / 12.8);
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: calc(var(--tablet-u) * 24 / 12.8);
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  font: 300 calc(var(--tablet-u) * 19 / 12.8) Outfit, sans-serif;
+  cursor: pointer;
+}
+
+.dashboard-stage .tablet-footer .timer .timer-name {
+  display: inline;
+  margin: 0;
+  color: var(--t-muted);
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.dashboard-stage .tablet-footer .timer [data-timer-value],
+.dashboard-stage .tablet-footer .timer [data-camera-label] {
+  color: #fff;
+  font-weight: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Couleurs d'état caméra au-dessus de la spécificité des règles héritées. */
+.dashboard-stage .tablet-footer .timer.camera-toggle[data-camera-state='on'] {
+  border-color: var(--state-go);
+}
+
+.dashboard-stage .tablet-footer .timer.camera-toggle[data-camera-state='ko'] {
+  border-color: var(--state-alert);
+}
+
+/* Les erreurs restent lisibles sans modifier la hauteur de l'artboard. */
+.dashboard-stage .tablet-section,
+.dashboard-stage .status-item,
+.dashboard-stage .stage-weather {
+  position: relative;
+}
+
+.dashboard-stage .widget-error {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 4px 8px;
+  border: 1px solid rgb(255 180 120 / 40%);
+  background: rgb(13 20 36 / 90%);
+  color: #ffd9b3;
+  font-size: 12px;
+}
+
+/* ---------------------------- Dialogues et overlays ---------------------------- */
+/* Les <dialog> modaux passent de toute façon en top layer ; ce z-index
+ * couvre le cas non modal à l'intérieur du stage (couches 0-3). Les overlays
+ * de notification (.notification-overlays, z-index 1000, fixes) restent au-
+ * dessus du stage qui crée son contexte d'isolation. */
+
+.dashboard-stage dialog {
+  z-index: 30;
+}
+
+/* Phases transitoires : l'état stable reste sur l'ancienne vue pendant que
+ * WAAPI anime explicitement les opacités. Ces règles fixent l'état final
+ * après l'annulation de l'animation, sans styles inline accumulés. */
+.dashboard-stage[data-phase='content-out'] .tablet-fade,
+.dashboard-stage[data-phase='background-out'] .slideshow-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dashboard-stage[data-phase='background-in'] .weather-background,
+.dashboard-stage[data-phase='background-out'] .slideshow-layer {
+  opacity: 0;
+}
+
+.dashboard-stage[data-phase='background-in'] .slideshow-layer,
+.dashboard-stage[data-phase='background-out'] .weather-background,
+.dashboard-stage[data-phase='content-in'] .tablet-fade {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dashboard-stage[data-phase='background-in'] .stage-header .clock-link {
+  outline: 3px solid #000;
+  outline-offset: 8px;
+  border-radius: 14px;
+}
+
+.dashboard-stage[data-phase='background-out'] .stage-header .clock-link {
+  outline: none;
+}
+
+/* Un diaporama direct sans image utilisable retombe sur le fond météo. */
+.dashboard-stage[data-view='slideshow'][data-image-unavailable='true'] .weather-background {
+  opacity: 1;
+}
+
+.dashboard-stage[data-view='slideshow'][data-image-unavailable='true'] .slideshow-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Visibilité actif / soir : placées après les styles .live/.tank pour que
+ * seule la variante de l'artboard correspondant au moment du jour soit visible. */
+.dashboard-stage[data-mode='active'] .mode-evening,
+.dashboard-stage[data-mode='evening'] .mode-active {
+  display: none;
+}
+
+/* ------------------------------ Reduced motion ------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-stage .heat path,
+  .dashboard-stage .tank i,
+  .dashboard-stage .rays,
+  .dashboard-stage .flow {
+    animation: none;
+  }
+
+  .dashboard-stage .news-carousel > a,
+  .dashboard-stage .weather-background,
+  .dashboard-stage .slideshow-layer,
+  .dashboard-stage .tablet-fade {
+    transition: none;
+  }
+}
+
+/* -------------------------------- Responsive -------------------------------- */
+/* Petit écran ou portrait : flux vertical, hauteur auto, une colonne
+ * principale, bandeau statut sur deux colonnes, pied de page qui passe à la
+ * ligne, aucun débordement horizontal (plan §5 étape 4). */
+
+@media (max-width: 900px), (orientation: portrait) {
+  .tablet-page.dashboard-stage {
+    --tablet-u: min(2.4vw, 2vh, 12.8px);
+    width: 100%;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    max-height: none;
+    aspect-ratio: auto;
+    overflow: visible;
+    padding: 16px;
+    gap: 20px;
+  }
+
+  .tablet-page.dashboard-stage .tablet-fade {
+    flex: none;
+    gap: 20px;
+  }
+
+  .tablet-page.dashboard-stage .stage-header {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .tablet-page.dashboard-stage .stage-header .clock-time {
+    font-size: clamp(48px, 14vw, 110px);
+    letter-spacing: -0.02em;
+  }
+
+  .tablet-page.dashboard-stage .stage-header .clock-date {
+    font-size: clamp(18px, 4.5vw, 28px);
+  }
+
+  .tablet-page.dashboard-stage .stage-header .stage-weather .weather-current p {
+    font-size: clamp(40px, 10vw, 72px);
+  }
+
+  .tablet-page.dashboard-stage .tablet-main {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .tablet-page.dashboard-stage .tablet-section {
+    overflow: visible;
+  }
+
+  .tablet-page.dashboard-stage .r,
+  .tablet-page.dashboard-stage[data-mode='active'] .r {
+    height: auto;
+    min-height: calc(var(--tablet-u) * 74 / 12.8);
+    padding: 8px 0;
+  }
+
+  .tablet-page.dashboard-stage .status-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .tablet-page.dashboard-stage .tablet-footer {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .tablet-page.dashboard-stage .news-footer {
+    flex: 1 1 100%;
+  }
+
+  .tablet-page.dashboard-stage .tablet-footer .timers {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .tablet-page.dashboard-stage .status-strip {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,136 @@
+{% extends 'base.html.twig' %}
+{% block title %}Tablette{% endblock %}
+{% block body %}
+{% set paris = 'Europe/Paris' %}
+{% set today = 'now'|date('Y-m-d', paris) %}
+{% set yesterday = 'now'|date_modify('-1 day')|date('Y-m-d', paris) %}
+{% set advice = solarForecastAdvice|default({}) %}
+{% set adviceToday = advice.days|default([])|filter(day => day.date == today)|first %}
+<main
+  class="tablet-page dashboard-stage{% if initialView == 'slideshow' %} slideshow-page{% endif %}"
+  data-view="{{ initialView }}"
+  data-daypart="night"
+  data-weather="unknown"
+  data-mode="evening"
+  data-auto-slideshow="{{ slideshowReturnSeconds * 1000 }}"
+  data-auto-tablet="{{ slideshowDurationSeconds * 1000 }}"
+  data-slideshow-duration="{{ slideshowDurationSeconds * 1000 }}"
+>
+  <div class="weather-background" aria-hidden="true"></div>
+
+  <div class="slideshow-layer"{% if initialView == 'tablet' %} inert aria-hidden="true"{% endif %}>
+    <a class="slideshow-target" href="{{ path('dashboard_tablet') }}" data-stage-toggle aria-label="Afficher la tablette"></a>
+    <img class="slideshow-image" src="{{ path('api_slideshow_image') }}?d={{ 'now'|date('Ymd') }}" alt="" referrerpolicy="no-referrer" data-slideshow-image>
+  </div>
+
+  <header class="stage-header">
+    <div>
+      <a class="clock-link" href="{{ initialView == 'tablet' ? path('dashboard_slideshow') : path('dashboard_tablet') }}" data-stage-toggle aria-label="{{ initialView == 'tablet' ? 'Afficher le diaporama' : 'Afficher la tablette' }}">
+        <h1 class="clock-time" data-clock-time></h1>
+        <p class="clock-date" data-clock-date></p>
+      </a>
+    </div>
+    <div style="text-align:right">
+      <button class="weather stage-weather" type="button" data-widget="weather" aria-live="polite" aria-haspopup="dialog" aria-controls="weather-dialog">
+        <div class="weather-current" data-weather-current><p>Chargement…</p></div>
+      </button>
+    </div>
+  </header>
+
+  <div class="tablet-fade"{% if initialView == 'slideshow' %} inert aria-hidden="true"{% endif %}>
+    <div class="tablet-main">
+      <section class="tablet-section trains-section" data-widget="trains" aria-live="polite">
+        <h2>Prochains trains</h2>
+        <div data-trains-list><div class="r"><div>Chargement…</div></div></div>
+        <small data-trains-status>Train Nomade · SNCF</small>
+      </section>
+
+      <section class="tablet-section heating-section" data-widget="heating"{% if heating.heatingRooms is defined and heating.heatingRooms > 0 %} data-state="alert"{% endif %}>
+        <h2><span class="mode-active">Chauffage</span><span class="mode-evening">À la maison</span></h2>
+        <div data-heating-rooms>
+          {% for room in heating.rooms|default([]) %}
+            <div class="r heating-row{% if room.heating|default(false) %} on{% endif %}" data-heating-room data-heating="{{ room.heating|default(false) ? 'true' : 'false' }}" data-setpoint="{{ room.setpoint|default('') }}" data-humidity="{{ room.humidity|default('') }}" data-temperature="{{ room.temperature|default('') }}">
+              <div class="room-copy" style="flex:1">{{ room.name|default(room.entityId|default('?')) }}<small data-room-detail>{% if room.heating|default(false) %}en chauffe{% if room.setpoint is defined and room.setpoint is not null %} → {{ room.setpoint|number_format(1, ',') }}°{% endif %}{% else %}consigne{% if room.setpoint is defined and room.setpoint is not null %} {{ room.setpoint|number_format(1, ',') }}°{% endif %}{% if room.humidity is defined and room.humidity is not null %} · {{ room.humidity|round(0) }} %{% endif %}{% endif %}</small></div>
+              <svg class="heat" viewBox="0 0 26 34" aria-hidden="true"><path d="M5 32 q-5 -7 0 -15 t0 -15"></path><path d="M13 32 q-5 -7 0 -15 t0 -15"></path><path d="M21 32 q-5 -7 0 -15 t0 -15"></path></svg>
+              <b class="room-value" data-room-temperature>{{ room.temperature is defined and room.temperature is not null ? (room.temperature|number_format(1, ',') ~ '°') : '—' }}</b>
+            </div>
+          {% else %}
+            <div class="r"><div>—</div></div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="tablet-section waste-section" data-widget="waste" aria-live="polite">
+        <h2>Collectes</h2>
+        <div data-waste-list><div class="r"><div>Chargement…</div></div></div>
+        <small>SMICTOM · sortir la veille</small>
+      </section>
+    </div>
+
+    <div class="status-strip">
+      <div class="status-item thermor-status" data-widget="thermor"{% if thermor.available40Degrees is defined %} data-state="{{ thermor.absenceMode|default(false) ? 'off' : (thermor.heatingState|default(false) ? 'alert' : '') }}"{% endif %}>
+        <div class="live">
+          <div class="tank mode-active" aria-hidden="true"><i></i></div>
+          <div>
+            <small>Chauffe-eau</small>
+            <p data-thermor-value>{% if thermor.available40Degrees is defined %}{{ ((thermor.available40Degrees * 100) / 200)|round(0) }} %{% else %}—{% endif %}</p>
+            <small data-thermor-status>{% if thermor.heatingState|default(false) %}en chauffe{% elseif thermor.absenceMode|default(false) %}Inactif{% if thermor.nextHeatingSlot|default %} · prochaine chauffe {{ thermor.nextHeatingSlot }}{% endif %}{% elseif thermor.nextHeatingSlot|default %}chauffe à {{ thermor.nextHeatingSlot }}{% else %}—{% endif %}</small>
+          </div>
+        </div>
+        <span data-thermor-heating{% if not thermor.heatingState|default(false) %} hidden{% endif %}>en chauffe</span>
+        <span data-thermor-absence{% if not thermor.absenceMode|default(false) %} hidden{% endif %}>Inactif</span>
+      </div>
+
+      <div class="status-item solar-status" data-widget="solar"{% if solar.production is defined and solar.production is not null and solar.production > 0 %} data-state="ok"{% endif %}>
+        <div class="live mode-active">
+          <svg class="sun" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="12"></circle><g class="rays"><path d="M32 4v8" transform="rotate(0 32 32)"></path><path d="M32 4v8" transform="rotate(45 32 32)"></path><path d="M32 4v8" transform="rotate(90 32 32)"></path><path d="M32 4v8" transform="rotate(135 32 32)"></path><path d="M32 4v8" transform="rotate(180 32 32)"></path><path d="M32 4v8" transform="rotate(225 32 32)"></path><path d="M32 4v8" transform="rotate(270 32 32)"></path><path d="M32 4v8" transform="rotate(315 32 32)"></path></g></svg>
+          <div>
+            <small>Solaire</small>
+            <p data-solar-production>{% if solar.available is defined and solar.available == false %}Indisponible{% elseif solar.production is defined and solar.production is not null %}{{ (solar.production / 1000)|number_format(1, ',') }} kW{% else %}—{% endif %}</p>
+            <div class="flow" aria-hidden="true"></div>
+            <small data-solar-production-status>{% if solar.production is defined and solar.production > 0 %}en production{% else %}—{% endif %}</small>
+          </div>
+        </div>
+        <div class="mode-evening">
+          <small>Solaire hier</small>
+          <p data-solar-yesterday>{% if advice.yesterday is defined and advice.yesterday.date == yesterday %}{{ advice.yesterday.kwh|number_format(1, ',') }} kWh{% else %}—{% endif %}</p>
+          <small data-solar-today>{% if adviceToday %}prévu ce jour {{ adviceToday.kwh|number_format(1, ',') }}{% elseif solarForecast.available is defined and solarForecast.available and solarForecast.daily is defined and solarForecast.daily[today] is defined %}prévu ce jour {{ (solarForecast.daily[today] / 1000)|number_format(1, ',') }}{% else %}prévu ce jour —{% endif %}</small>
+        </div>
+      </div>
+
+      <div class="status-item" data-widget="water-quality"><small>Eau</small><p data-water-score>{% if waterQuality.score is defined %}{{ waterQuality.score }}{% else %}—{% endif %}</p><small data-water-status>{{ waterQuality.status|default('') }}</small></div>
+      <div class="status-item" data-widget="air-quality"><small>Air</small><p data-air-score>{% if airQuality.score is defined %}{{ airQuality.score }}{% else %}—{% endif %}</p><small data-air-status>{{ airQuality.status|default('') }}</small></div>
+      <div class="status-item fuel-sp95" data-widget="fuel"><small>SP95-E10</small><p><span data-fuel-sp95>{% if fuel.SP95E10.price is defined %}{{ fuel.SP95E10.price|number_format(3, ',', ' ') }}{% else %}—{% endif %}</span> €</p><small>SP98 <span data-fuel-sp98>{% if fuel.SP98.price is defined %}{{ fuel.SP98.price|number_format(3, ',', ' ') }}{% else %}—{% endif %}</span></small></div>
+      <div class="status-item fuel-diesel" data-fuel-diesel-widget><small>Gazole</small><p><span data-fuel-diesel>{% if fuel.Gazole.price is defined %}{{ fuel.Gazole.price|number_format(3, ',', ' ') }}{% else %}—{% endif %}</span> €</p><small>par litre</small></div>
+    </div>
+
+    <footer class="tablet-footer">
+      <small class="news-footer" data-widget="news" aria-live="polite"><span class="news-carousel" data-news-carousel><a href="#" data-news-article data-news-title>Actus SSF — Chargement des actualités…</a></span></small>
+      <div class="timers">
+        {% for timer in ['stove', 'oven'] %}
+          <button class="timer" type="button" data-timer="{{ timer }}" aria-label="{{ timer == 'stove' ? 'Plaque' : 'Four' }}"><span class="timer-name">{{ timer == 'stove' ? 'Plaque' : 'Four' }}</span><span data-timer-value>00:00</span></button>
+        {% endfor %}
+        <button class="timer camera-toggle" type="button" data-camera-toggle data-camera-state="off" aria-label="Caméra"><span class="timer-name">Caméra</span><span data-camera-label>OFF</span></button>
+      </div>
+    </footer>
+  </div>
+
+  <dialog id="weather-dialog" class="weather-dialog" aria-labelledby="weather-dialog-title">
+    <header class="weather-dialog-header"><h2 id="weather-dialog-title">Prévisions des prochains jours</h2><form method="dialog"><button type="submit" aria-label="Fermer les prévisions météo">Fermer</button></form></header>
+    <div id="weather-forecast" class="weather-forecast" aria-live="polite"><p>Chargement des prévisions…</p></div>
+  </dialog>
+  <dialog id="news-dialog" class="news-dialog" aria-labelledby="news-dialog-title">
+    <header class="news-dialog-header"><h2 id="news-dialog-title">Actualité</h2><form method="dialog"><button type="submit" aria-label="Fermer l’actualité">Fermer</button></form></header>
+    <iframe id="news-frame" title="Contenu de l’actualité" sandbox="allow-forms allow-scripts" referrerpolicy="no-referrer"></iframe>
+    <p class="news-dialog-fallback">Si le site bloque l’affichage intégré, <a id="news-fallback-link" href="#">ouvrir l’article dans cette fenêtre</a>.</p>
+  </dialog>
+  <dialog id="timer-dialog">
+    <form method="dialog" id="timer-form">
+      <h2>Durée du minuteur</h2>
+      <div class="timer-presets">{% for seconds in [30,60,120,300,600,1800,3600,7200] %}<button type="button" data-add-seconds="{{ seconds }}">{{ seconds < 60 ? seconds ~ ' s' : (seconds / 60)|round(0) ~ ' min' }}</button>{% endfor %}</div>
+      <label>Temps total (secondes) <input id="timer-seconds" type="number" min="0" value="0"></label>
+      <menu><button type="button" id="timer-reset">Remettre à zéro</button><button value="cancel">Fermer</button><button type="button" id="timer-start">Lancer</button></menu>
+    </form>
+  </dialog>
+</main>
+{% endblock %}

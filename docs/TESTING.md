@@ -16,12 +16,14 @@ Pour afficher la couverture de lignes avec l’extension Xdebug du conteneur :
 docker compose exec php sh -c 'cd /var/www/html && XDEBUG_MODE=coverage php bin/phpunit --coverage-text'
 ```
 
-Les tests JavaScript des inscriptions, rappels et du service worker utilisent le runner intégré à Node.js 22 :
+Les tests JavaScript des inscriptions, rappels, du service worker, de la logique tablette et de l'éditeur de caméra utilisent le runner intégré à Node.js 22 :
 
 ```sh
 cd symfony
-node --test tests/Frontend/notifications.test.cjs tests/Frontend/notification-worker.test.cjs tests/Frontend/reminders.test.cjs tests/Frontend/rule-status.test.cjs
+node --test tests/Frontend/notifications.test.cjs tests/Frontend/notification-worker.test.cjs tests/Frontend/reminders.test.cjs tests/Frontend/rule-status.test.cjs tests/Frontend/tablet-logic.test.cjs tests/Frontend/camera-publisher.test.cjs
 ```
+
+`tablet-logic.test.cjs` couvre les fonctions pures de `tabletLogic.js` (catégorie météo OpenWeather, période du jour aube/jour/crépuscule/nuit, mode actif/soir, différences de jours calendaires sûres DST). `camera-publisher.test.cjs` couvre le partage caméra de la scène partagée `/tablet` + `/slideshow` (partage automatique au slideshow sans écraser la préférence manuelle, retour tablette).
 
 Ils sont exécutés en CI et simulent les API navigateur ; ils ne prouvent pas la réception d'une notification par le système.
 
@@ -42,19 +44,21 @@ Le conteneur E2E désactive Xdebug (`XDEBUG_MODE=off`) : l’image l’active av
 
 Le parcours ciblé `npx playwright test tests/notifications.spec.js` teste l'inscription avec un service worker réel mais un abonnement et les API d'appareil et d'envoi simulés, puis crée et supprime un rappel et une règle désactivés via l'API réelle. Il ne prouve ni la livraison push ni la réception Android ou iOS/iPadOS.
 
+`/tablet` et `/slideshow` rendent un document unique et partagé (`stage.html.twig`) avec deux vues initiales. Le fond est un dégradé CSS dynamique dérivé de l'heure (aube/jour/crépuscule/nuit) et de la météo (`/api/weather`) ; l'image de fond tablette stockée n'est ni lue ni demandée par `/tablet` (aucune requête vers `/api/tablet-background/image`). L'en-tête (horloge, date, météo) reste fixe pendant les transitions animées entre les deux vues (fondu du contenu puis crossfade du fond, et inversement), avec un contour noir sur l'horloge en mode slideshow. Les tests Playwright de `screens.spec.js` couvrent l'ordre des phases de transition, le header persistant, l'historique (auto/manual/popstate), `prefers-reduced-motion: reduce` (transitions immédiates, animations désactivées) et l'échec de chargement de l'image du slideshow (aucune transition vers une image non prête, repli sur `/api/background`, dégradation en arrière-plan météo).
+
 ## Matrice de couverture
 
 | Écran / domaine | Couverture |
 |---|---|
 | Connexion, session et accès API | PHPUnit (session, refus sans session, authentification réussie); Playwright (connexion, erreur d’identifiants) |
-| Tablette / dashboard | WebTestCase (accès anonyme); Playwright (rendu desktop/tablette, minuteur, carrousel des actus) |
+| Tablette / dashboard | Node (`tablet-logic.test.cjs` : catégorie météo, période du jour, mode, jours calendaires); WebTestCase (accès anonyme, image de fond stockée ignorée); Playwright (scène partagée `/tablet` + `/slideshow`, fond CSS dynamique heure/météo, transitions, header fixe, minuteur, carrousel des actus) |
 | Chauffage Home Assistant (Wiser) | WebTestCase (ingestion 401/503/400/202, synthèse, SSE, lecture /api/heating); Playwright (rejet sans token, push 202, mise à jour du widget Chauffage par SSE) |
-| Slideshow | WebTestCase (accès anonyme); Playwright (rendu, image externe simulée) |
-| Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |
+| Slideshow | Document partagé avec `/tablet` (`stage.html.twig`) ; WebTestCase (accès anonyme) ; Playwright (rendu, image externe simulée, transitions animées dans les deux sens, mouvements réduits, échec d'image, historique) |
+| Caméra et caméra-node | WebTestCase (accès anonyme et contrat caméra-node); Node (`camera-publisher.test.cjs` : partage automatique slideshow sans persistance, retour tablette); Playwright (rendu des écrans; signalisation/WebRTC réel hors périmètre) |
 | Statut | WebTestCase (accès anonyme et API protégée); Playwright (rendu, API de statut et changement de période d’historique) |
 | Appareils de confiance | WebTestCase (rôles, cookie, confiance/révocation); Playwright (rendu administrateur) |
 | Notifications | PHPUnit (API, migration, livraisons, rappels et règles); Node (interfaces et worker simulés); Playwright (inscription simulée, rappels et règles) |
-| Image de fond tablette | WebTestCase (authentification, sauvegarde); Playwright (rendu administrateur) |
+| Image de fond tablette | WebTestCase (authentification, sauvegarde, endpoint API intact); Playwright (rendu administrateur). L'image stockée est conservée et son admin/API restent fonctionnels, mais `/tablet` ne la lit plus : le fond est un dégradé CSS dynamique heure/météo et aucune requête `/api/tablet-background/image` n'est émise |
 | Solaire, carburant, qualité de l’eau | WebTestCase (JSON protégé pour les endpoints de lecture); WaterQualityServiceTest et tests de données Docker/serveur |
 | Recettes | WebTestCase (listes, ressource inconnue, refus viewer, cycle création/lecture/suppression admin) |
 | Ingrédients, unités et tags | WebTestCase (listes, pagination, autocomplete et JSON) |

@@ -1,4 +1,5 @@
 import './styles/dashboard.css';
+import './styles/tablet.css';
 import './styles/admin.css';
 import './dashboard.js';
 import './camera.js';

@@ -1,7 +1,12 @@
+import './tabletLogic.js';
+
 const pad = (value) => String(value).padStart(2, '0');
 const logClientFailure = (action, error) => {
   console.warn(`${action} failed`, error && error.name ? error.name : 'Error');
 };
+const TabletLogic = globalThis.TabletLogic;
+const stage = document.querySelector('.dashboard-stage');
+const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
 function getStoredValue(key) {
   try {
@@ -11,7 +16,6 @@ function getStoredValue(key) {
     return null;
   }
 }
-
 function setStoredValue(key, value) {
   try {
     localStorage.setItem(key, value);
@@ -21,7 +25,6 @@ function setStoredValue(key, value) {
     return false;
   }
 }
-
 function removeStoredValue(key) {
   try {
     localStorage.removeItem(key);
@@ -29,27 +32,90 @@ function removeStoredValue(key) {
     logClientFailure(`Local storage removal (${key})`, error);
   }
 }
+function clearChildren(element) {
+  while (element.firstChild) element.removeChild(element.firstChild);
+}
+function capitalize(value) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+function formatNumber(value, maximumFractionDigits = 1) {
+  if (value === null || value === undefined || value === '') return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? new Intl.NumberFormat('fr-FR', { maximumFractionDigits }).format(number) : '—';
+}
+function formatTemperature(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? `${formatNumber(number)}°` : '—';
+}
+function formatPrice(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(number) : '—';
+}
+function parisDate(offsetDays = 0) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date(Date.now() + offsetDays * 86400000));
+}
+
+function renderRoomDetail(row, room, mode = stage?.dataset.mode || 'evening') {
+  const detail = row.querySelector('[data-room-detail]');
+  if (!detail) return;
+  const temperature = room.temperature === null || room.temperature === undefined || room.temperature === '' ? NaN : Number(room.temperature);
+  const setpoint = room.setpoint === null || room.setpoint === undefined || room.setpoint === '' ? NaN : Number(room.setpoint);
+  const humidity = room.humidity === null || room.humidity === undefined || room.humidity === '' ? NaN : Number(room.humidity);
+  if (mode === 'active') {
+    if (room.heating) detail.textContent = `en chauffe${Number.isFinite(setpoint) ? ` → ${formatTemperature(setpoint)}` : ''}`;
+    else if (Number.isFinite(temperature) && Number.isFinite(setpoint) && temperature >= setpoint) detail.textContent = 'consigne atteinte';
+    else detail.textContent = `${Number.isFinite(setpoint) ? `consigne ${formatTemperature(setpoint)}` : '—'}${Number.isFinite(humidity) ? ` · ${Math.round(humidity)} %` : ''}`;
+  } else {
+    detail.textContent = `${Number.isFinite(setpoint) ? `consigne ${formatTemperature(setpoint)}` : 'consigne —'}${Number.isFinite(humidity) ? ` · ${Math.round(humidity)} %` : ''}`;
+  }
+}
+
+let latestWeather = null;
+function applyTabletContext() {
+  if (!stage || !TabletLogic || !latestWeather?.current) return;
+  const current = latestWeather.current;
+  const daypart = TabletLogic.dayPeriod(Date.now(), current);
+  const weather = TabletLogic.weatherCategory(current);
+  const mode = TabletLogic.modeForDaypart(daypart);
+  if (stage.dataset.daypart !== daypart) stage.dataset.daypart = daypart;
+  if (stage.dataset.weather !== weather) stage.dataset.weather = weather;
+  if (stage.dataset.mode !== mode) stage.dataset.mode = mode;
+  document.querySelectorAll('[data-heating-room]').forEach((row) => {
+    if (!row.roomData) {
+      row.roomData = {
+        temperature: row.dataset.temperature,
+        setpoint: row.dataset.setpoint,
+        humidity: row.dataset.humidity,
+        heating: row.dataset.heating === 'true',
+      };
+    }
+    renderRoomDetail(row, row.roomData, mode);
+  });
+}
 
 function updateClock() {
   const now = new Date();
-  const date = now.toLocaleDateString('fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  document.querySelectorAll('[data-clock-date]').forEach((element) => element.textContent = date);
-  document.querySelectorAll('[data-clock-time]').forEach((element) => element.textContent = time);
+  const date = capitalize(new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'long',
+  }).format(now));
+  const time = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(now);
+  document.querySelectorAll('[data-clock-date]').forEach((element) => { element.textContent = date; });
+  document.querySelectorAll('[data-clock-time]').forEach((element) => { element.textContent = time; });
+  applyTabletContext();
 }
-
 updateClock();
 setInterval(updateClock, 1000);
 
-// Keep the screen on while the dashboard is visible; the kiosk browser used
-// to handle this and Chrome relies on the Screen Wake Lock API instead.
+// Keep the screen on while the dashboard is visible.
 let wakeLock = null;
 async function requestWakeLock() {
   if (!navigator.wakeLock) return;
   try {
-    if (!wakeLock || wakeLock.released) {
-      wakeLock = await navigator.wakeLock.request('screen');
-    }
+    if (!wakeLock || wakeLock.released) wakeLock = await navigator.wakeLock.request('screen');
   } catch (error) {
     logClientFailure('Screen wake lock', error);
   }
@@ -59,29 +125,248 @@ document.addEventListener('visibilitychange', () => {
 });
 requestWakeLock();
 
-const tablet = document.querySelector('[data-auto-slideshow]');
-if (tablet) {
-  setTimeout(() => window.location.replace('/slideshow'), Number(tablet.dataset.autoSlideshow));
+// ---------------------------------------------------------------------------
+// Shared tablet/slideshow stage: image readiness, animated view state and dwell.
+// ---------------------------------------------------------------------------
+const CONTENT_FADE_MS = 500;
+const BACKGROUND_FADE_MS = 800;
+const EASING = 'ease-in-out';
+let currentView = stage?.dataset.view === 'slideshow' ? 'slideshow' : 'tablet';
+let dwellTimer = null;
+let transitionState = null;
+let queuedTransition = null;
+let imagePromise = null;
+let imageAvailable = false;
+let fallbackUsed = false;
+const slideshowImage = stage?.querySelector('[data-slideshow-image]');
+const primarySlideshowSource = slideshowImage?.getAttribute('src') || '/api/slideshow/image';
+
+function loadSlideshowSource(source) {
+  return new Promise((resolve, reject) => {
+    if (!slideshowImage) {
+      reject(new Error('Slideshow image element missing.'));
+      return;
+    }
+    let settled = false;
+    const cleanup = () => {
+      slideshowImage.removeEventListener('load', loaded);
+      slideshowImage.removeEventListener('error', failed);
+    };
+    const loaded = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (typeof slideshowImage.decode === 'function') {
+        slideshowImage.decode().then(resolve).catch(reject);
+      } else {
+        resolve();
+      }
+    };
+    const failed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Unable to load ${source}`));
+    };
+    slideshowImage.addEventListener('load', loaded);
+    slideshowImage.addEventListener('error', failed);
+    slideshowImage.src = source;
+    if (slideshowImage.complete && slideshowImage.naturalWidth > 0) loaded();
+  });
 }
 
-// /slideshow loops back to /tablet after its configured duration so the two
-// screens alternate without any interaction.
-const slideshow = document.querySelector('[data-auto-tablet]');
-if (slideshow) {
-  setTimeout(() => window.location.replace('/tablet'), Number(slideshow.dataset.autoTablet));
+function prepareSlideshowImage() {
+  if (!stage || !slideshowImage) return Promise.resolve(false);
+  if (imageAvailable) return Promise.resolve(true);
+  if (imagePromise) return imagePromise;
+  imagePromise = (async () => {
+    try {
+      await loadSlideshowSource(primarySlideshowSource);
+      imageAvailable = true;
+      fallbackUsed = false;
+      stage.dataset.imageUnavailable = 'false';
+      return true;
+    } catch (error) {
+      if (!fallbackUsed) {
+        fallbackUsed = true;
+        try {
+          await loadSlideshowSource('/api/background');
+          imageAvailable = true;
+          stage.dataset.imageUnavailable = 'false';
+          return true;
+        } catch (fallbackError) {
+          logClientFailure('Slideshow local fallback', fallbackError);
+        }
+      }
+      imageAvailable = false;
+      stage.dataset.imageUnavailable = 'true';
+      console.error('The slideshow image and its local fallback could not be loaded.');
+      return false;
+    } finally {
+      imagePromise = null;
+    }
+  })();
+  return imagePromise;
 }
 
-const slideshowImage = document.querySelector('.slideshow-image');
-slideshowImage?.addEventListener('error', () => {
-  if (slideshowImage.dataset.localFallback) {
-    console.error('The slideshow image and its local fallback could not be loaded.');
+function setViewAccessibility(view) {
+  if (!stage) return;
+  const tabletFade = stage.querySelector('.tablet-fade');
+  const slideshowLayer = stage.querySelector('.slideshow-layer');
+  if (tabletFade) {
+    tabletFade.inert = view !== 'tablet';
+    tabletFade.setAttribute('aria-hidden', String(view !== 'tablet'));
+  }
+  if (slideshowLayer) {
+    slideshowLayer.inert = view !== 'slideshow';
+    slideshowLayer.setAttribute('aria-hidden', String(view !== 'slideshow'));
+  }
+  const clockLink = stage.querySelector('.stage-header .clock-link');
+  if (clockLink) {
+    const destination = view === 'tablet' ? 'slideshow' : 'tablet';
+    clockLink.setAttribute('href', targetUrl(destination));
+    clockLink.setAttribute('aria-label', view === 'tablet' ? 'Afficher le diaporama' : 'Afficher la tablette');
+  }
+}
+
+function scheduleDwell() {
+  if (!stage) return;
+  clearTimeout(dwellTimer);
+  const attribute = currentView === 'tablet' ? 'autoSlideshow' : 'autoTablet';
+  const fallback = currentView === 'tablet' ? 900000 : 1200000;
+  const duration = Number(stage.dataset[attribute]);
+  dwellTimer = setTimeout(() => {
+    requestView(currentView === 'tablet' ? 'slideshow' : 'tablet', { history: 'replace', automatic: true });
+  }, Number.isFinite(duration) && duration > 0 ? duration : fallback);
+}
+
+function targetUrl(view) {
+  const url = new URL(window.location.href);
+  url.pathname = view === 'tablet' ? '/tablet' : '/slideshow';
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function writeHistory(view, mode) {
+  if (!mode || mode === 'none' || transitionState?.suppressHistory) return;
+  const method = mode === 'push' ? 'pushState' : 'replaceState';
+  window.history[method]({}, '', targetUrl(view));
+}
+
+async function animatePhase(phase, animations) {
+  if (!stage) return;
+  stage.dataset.phase = phase;
+  if (reduceMotion() || typeof Element === 'undefined' || typeof Element.prototype.animate !== 'function') return;
+  const running = animations.map(({ selector, from, to, duration }) => {
+    const element = stage.querySelector(selector);
+    if (!element) return null;
+    return element.animate([{ opacity: from }, { opacity: to }], {
+      duration, easing: EASING, fill: 'forwards',
+    });
+  }).filter(Boolean);
+  await Promise.all(running.map((animation) => animation.finished.catch(() => {})));
+  running.forEach((animation) => animation.cancel());
+}
+
+function closeStageDialogs() {
+  document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
+}
+
+async function requestView(view, { history = 'none', automatic = false } = {}) {
+  if (!stage || (view !== 'tablet' && view !== 'slideshow')) return;
+  if (transitionState) {
+    // Only popstate is queued; repeated manual/automatic requests are ignored.
+    if (history === 'none') {
+      queuedTransition = { view, history: 'none' };
+      transitionState.suppressHistory = true;
+    }
     return;
   }
-  slideshowImage.dataset.localFallback = 'true';
-  console.warn('The requested slideshow image could not be loaded; trying the local background.');
-  slideshowImage.src = '/api/background';
-});
+  if (view === currentView && !automatic) return;
 
+  transitionState = { suppressHistory: false };
+  clearTimeout(dwellTimer);
+  stage.setAttribute('aria-busy', 'true');
+  stage.dataset.transitioning = 'true';
+  closeStageDialogs();
+
+  if (view === 'slideshow') {
+    const ready = await prepareSlideshowImage();
+    if (!ready) {
+      transitionState = null;
+      stage.removeAttribute('aria-busy');
+      delete stage.dataset.transitioning;
+      scheduleDwell();
+      if (queuedTransition) {
+        const queued = queuedTransition;
+        queuedTransition = null;
+        requestView(queued.view, queued);
+      }
+      return;
+    }
+  }
+
+  const previousView = currentView;
+  stage.dispatchEvent(new CustomEvent('dashboard:viewwillchange', {
+    detail: { view }, bubbles: true,
+  }));
+
+  if (previousView === 'tablet' && view === 'slideshow') {
+    await animatePhase('content-out', [
+      { selector: '.tablet-fade', from: 1, to: 0, duration: CONTENT_FADE_MS },
+    ]);
+    await animatePhase('background-in', [
+      { selector: '.weather-background', from: 1, to: 0, duration: BACKGROUND_FADE_MS },
+      { selector: '.slideshow-layer', from: 0, to: 1, duration: BACKGROUND_FADE_MS },
+    ]);
+  } else if (previousView === 'slideshow' && view === 'tablet') {
+    applyTabletContext();
+    await animatePhase('background-out', [
+      { selector: '.slideshow-layer', from: 1, to: 0, duration: BACKGROUND_FADE_MS },
+      { selector: '.weather-background', from: 0, to: 1, duration: BACKGROUND_FADE_MS },
+    ]);
+    await animatePhase('content-in', [
+      { selector: '.tablet-fade', from: 0, to: 1, duration: CONTENT_FADE_MS },
+    ]);
+  }
+
+  currentView = view;
+  stage.dataset.view = view;
+  stage.classList.toggle('slideshow-page', view === 'slideshow');
+  delete stage.dataset.phase;
+  setViewAccessibility(view);
+  stage.removeAttribute('aria-busy');
+  delete stage.dataset.transitioning;
+  writeHistory(view, history);
+  scheduleDwell();
+  transitionState = null;
+
+  if (queuedTransition) {
+    const queued = queuedTransition;
+    queuedTransition = null;
+    requestView(queued.view, queued);
+  }
+}
+
+if (stage) {
+  setViewAccessibility(currentView);
+  prepareSlideshowImage();
+  scheduleDwell();
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-stage-toggle]');
+    if (!link || !stage) return;
+    event.preventDefault();
+    const destination = new URL(link.href, window.location.origin).pathname === '/slideshow' ? 'slideshow' : 'tablet';
+    requestView(destination, { history: 'push' });
+  });
+  window.addEventListener('popstate', () => {
+    const view = window.location.pathname === '/slideshow' ? 'slideshow' : 'tablet';
+    requestView(view, { history: 'none' });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Login (kept independent from the shared stage).
+// ---------------------------------------------------------------------------
 const loginForm = document.querySelector('#dashboard-login');
 if (loginForm) {
   const usernameInput = document.querySelector('#username');
@@ -91,9 +376,7 @@ if (loginForm) {
   const rememberedUsername = localStorage.getItem('dashboard:username');
   if (rememberedUsername) usernameInput.value = rememberedUsername;
   trustDeviceInput?.addEventListener('change', () => {
-    if (deviceNameField) {
-      deviceNameField.hidden = !trustDeviceInput.checked;
-    }
+    if (deviceNameField) deviceNameField.hidden = !trustDeviceInput.checked;
   });
   loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -106,26 +389,18 @@ if (loginForm) {
     error.textContent = '';
     try {
       const response = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ username, password, trustDevice, deviceName }),
       });
       if (response.status === 401) throw new Error('Identifiant ou mot de passe incorrect.');
       if (!response.ok) throw new Error('Impossible de se connecter au serveur.');
-      const sessionResponse = await fetch('/api/session', {
-        credentials: 'include',
-        cache: 'no-store',
-      });
+      const sessionResponse = await fetch('/api/session', { credentials: 'include', cache: 'no-store' });
       if (!sessionResponse.ok) throw new Error('Impossible de vérifier la session.');
       const session = await sessionResponse.json();
       if (session.authenticated !== true) throw new Error("La session n'a pas été établie.");
-      // Send the user back to the page they asked for before being shown
-      // the login form; only same-origin relative URLs are accepted.
       const requested = document.querySelector('[data-login-redirect]')?.value ?? '';
       const safePath = requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\')
-        ? requested
-        : '/tablet';
+        ? requested : '/tablet';
       window.location.replace(safePath);
     } catch (err) {
       logClientFailure('Dashboard login', err);
@@ -134,6 +409,9 @@ if (loginForm) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Timers and dialogs.
+// ---------------------------------------------------------------------------
 function timerSeconds(name) {
   const key = `timer-${name}`;
   const stored = getStoredValue(key);
@@ -149,7 +427,8 @@ function timerSeconds(name) {
 function formatSeconds(seconds) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  return `${pad(hours)}:${pad(minutes)}:${pad(seconds % 60)}`;
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds % 60)}`;
+  return `${pad(minutes)}:${pad(seconds % 60)}`;
 }
 function beepTimer() {
   try {
@@ -169,7 +448,8 @@ function refreshTimers() {
   document.querySelectorAll('[data-timer]').forEach((button) => {
     const name = button.dataset.timer;
     const seconds = timerSeconds(name);
-    button.querySelector('[data-timer-value]').textContent = formatSeconds(seconds);
+    const target = button.querySelector('[data-timer-value]');
+    if (target) target.textContent = formatSeconds(seconds);
     const stored = getStoredValue(`timer-${name}`);
     if (stored && Number(stored) <= Date.now() && !expiredTimers.has(name)) {
       expiredTimers.add(name);
@@ -188,29 +468,29 @@ let selectedTimer = null;
 document.querySelectorAll('[data-timer]').forEach((button) => {
   button.addEventListener('click', () => {
     selectedTimer = button.dataset.timer;
-    document.querySelector('#timer-seconds').value = '0';
-    dialog.showModal();
+    const input = document.querySelector('#timer-seconds');
+    if (input) input.value = '0';
+    dialog?.showModal();
   });
 });
 document.querySelectorAll('[data-add-seconds]').forEach((button) => {
   button.addEventListener('click', () => {
     const input = document.querySelector('#timer-seconds');
-    input.value = String(Number(input.value) + Number(button.dataset.addSeconds));
+    if (input) input.value = String(Number(input.value) + Number(button.dataset.addSeconds));
   });
 });
 document.querySelector('#timer-reset')?.addEventListener('click', () => {
-  document.querySelector('#timer-seconds').value = '0';
+  const input = document.querySelector('#timer-seconds');
+  if (input) input.value = '0';
 });
 document.querySelector('#timer-start')?.addEventListener('click', () => {
   if (!selectedTimer) return;
-  const seconds = Number(document.querySelector('#timer-seconds').value);
-  if (Number.isFinite(seconds) && seconds > 0) {
-    setStoredValue(`timer-${selectedTimer}`, String(Date.now() + seconds * 1000));
-  } else {
-    removeStoredValue(`timer-${selectedTimer}`);
-  }
+  const input = document.querySelector('#timer-seconds');
+  const seconds = Number(input?.value);
+  if (Number.isFinite(seconds) && seconds > 0) setStoredValue(`timer-${selectedTimer}`, String(Date.now() + seconds * 1000));
+  else removeStoredValue(`timer-${selectedTimer}`);
   refreshTimers();
-  dialog.close();
+  dialog?.close();
 });
 
 function setWidgetError(selector, message) {
@@ -225,105 +505,49 @@ function setWidgetError(selector, message) {
   }
   status.textContent = message;
 }
-
 function clearWidgetError(selector) {
   const status = document.querySelector(`${selector} .widget-error`);
-  if (status && status.parentNode) status.parentNode.removeChild(status);
+  if (status?.parentNode) status.parentNode.removeChild(status);
 }
-
-// Generic widget state: drives the border color/animation declared in CSS
-// (.widget[data-state]). Pass null to clear the state. Options:
-// - duration: CSS value for --state-duration, the border spin speed
-//   (shorter = faster); omit for the default fixed speed.
-// - borderColor: CSS value for --state-border, overriding the color declared
-//   in CSS for the state (inline style wins over the class rule).
-function setWidgetState(name, state, { duration, borderColor } = {}) {
+function setWidgetState(name, state) {
   const widget = document.querySelector(`[data-widget="${name}"]`);
   if (!widget) return;
-  if (state) {
-    widget.dataset.state = state;
-    if (duration) widget.style.setProperty('--state-duration', duration);
-    else widget.style.removeProperty('--state-duration');
-    if (borderColor) widget.style.setProperty('--state-border', borderColor);
-    else widget.style.removeProperty('--state-border');
-  } else {
-    delete widget.dataset.state;
-    widget.style.removeProperty('--state-duration');
-    widget.style.removeProperty('--state-border');
-  }
+  if (state) widget.dataset.state = state;
+  else delete widget.dataset.state;
 }
 
-// Manual production tiers for the solar widget border: from a production
-// in watts (inclusive) to the border spin duration and border color, from a
-// pale yellow at low production to a vivid yellow at high production; 600 W
-// and above spin at the fastest speed with the most vivid yellow.
-const SOLAR_SPEED_TIERS = [
-  [600, '3.2s', '#ffd400'],
-  [400, '4s', '#f5c518'],
-  [250, '5s', '#e6bd3a'],
-  [100, '7.5s', '#d4b95c'],
-  [0, '9s', '#c3b26e'],
-];
-
-function solarBorderDuration(watts) {
-  for (const [threshold, duration] of SOLAR_SPEED_TIERS) {
-    if (watts >= threshold) return duration;
-  }
-  return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][1];
-}
-
-function solarBorderColor(watts) {
-  for (const [threshold, , color] of SOLAR_SPEED_TIERS) {
-    if (watts >= threshold) return color;
-  }
-  return SOLAR_SPEED_TIERS[SOLAR_SPEED_TIERS.length - 1][2];
-}
-
-function clearChildren(element) {
-  while (element.firstChild) {
-    element.removeChild(element.firstChild);
-  }
-}
-
+// ---------------------------------------------------------------------------
+// Weather forecast dialog and current weather header.
+// ---------------------------------------------------------------------------
 const weatherDialog = document.querySelector('#weather-dialog');
 const weatherForecast = document.querySelector('#weather-forecast');
 const weatherWidget = document.querySelector('[data-widget="weather"]');
-let latestWeather = null;
 
 function renderWeatherForecast(data) {
   if (!weatherForecast) return;
   clearChildren(weatherForecast);
-
   if (!Array.isArray(data?.daily) || data.daily.length === 0) {
     const message = document.createElement('p');
     message.textContent = 'Aucune prévision disponible.';
     weatherForecast.appendChild(message);
     return;
   }
-
   let renderedDays = 0;
   data.daily.forEach((day) => {
     const date = new Date(Number(day.dt) * 1000);
     if (!Number.isFinite(date.getTime())) return;
-
     const row = document.createElement('article');
     row.className = 'weather-day';
     const heading = document.createElement('div');
     heading.className = 'weather-day-heading';
     const dateLabel = document.createElement('h3');
-    dateLabel.textContent = date.toLocaleDateString('fr-FR', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-    });
+    dateLabel.textContent = date.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     heading.appendChild(dateLabel);
-
     if (typeof day.summary === 'string' && day.summary) {
       const summary = document.createElement('p');
       summary.textContent = day.summary;
       heading.appendChild(summary);
     }
-
     const iconCode = day.weather?.[0]?.icon;
     if (typeof iconCode === 'string' && /^[0-9]{2}[dn]$/.test(iconCode)) {
       const icon = document.createElement('img');
@@ -332,7 +556,6 @@ function renderWeatherForecast(data) {
       icon.loading = 'lazy';
       row.appendChild(icon);
     }
-
     const temperatures = document.createElement('p');
     temperatures.className = 'weather-day-temperatures';
     const minimum = Number(day.temp?.min);
@@ -342,18 +565,12 @@ function renderWeatherForecast(data) {
     const windSpeed = Number(day.wind_speed);
     const rain = Number(day.rain);
     const precipitationProbability = Number(day.pop);
-    const precipitationLabel = Number.isFinite(rain)
-      ? `${rain} mm`
-      : `${Number.isFinite(precipitationProbability) ? Math.round(precipitationProbability * 100) : 0} %`;
+    const precipitationLabel = Number.isFinite(rain) ? `${rain} mm` : `${Number.isFinite(precipitationProbability) ? Math.round(precipitationProbability * 100) : 0} %`;
     conditions.textContent = `Vent ${Number.isFinite(windSpeed) ? windSpeed : '—'} m/s · Pluie ${precipitationLabel}`;
-
-    row.appendChild(heading);
-    row.appendChild(temperatures);
-    row.appendChild(conditions);
+    row.append(heading, temperatures, conditions);
     weatherForecast.appendChild(row);
     renderedDays += 1;
   });
-
   if (renderedDays === 0) {
     const message = document.createElement('p');
     message.textContent = 'Aucune prévision disponible.';
@@ -365,9 +582,7 @@ async function refreshEndpoint(endpoint, selector, render) {
   try {
     const response = await fetch(endpoint, { credentials: 'same-origin' });
     const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error || `HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     render(data);
     clearWidgetError(selector);
   } catch (error) {
@@ -376,25 +591,45 @@ async function refreshEndpoint(endpoint, selector, render) {
   }
 }
 
-if (tablet) {
-  // The solar value changes every few seconds: a server-sent events stream
-  // replaces periodic polling and pushes each change as soon as it is recorded.
+function renderWeather(data) {
+  if (!data?.current) throw new Error('Réponse météo invalide.');
+  latestWeather = data;
+  applyTabletContext();
+  if (weatherDialog?.open) renderWeatherForecast(data);
+  const target = document.querySelector('[data-weather-current]');
+  if (!target) return;
+  clearChildren(target);
+  const temperature = document.createElement('p');
+  temperature.dataset.weatherTemperature = '';
+  temperature.textContent = formatTemperature(data.current.temp);
+  const description = document.createElement('span');
+  description.dataset.weatherDescription = '';
+  description.textContent = capitalize(data.current.weather?.[0]?.description || '');
+  const humidity = document.createElement('small');
+  humidity.dataset.weatherHumidity = '';
+  humidity.textContent = Number.isFinite(Number(data.current.humidity)) ? `Humidité ${data.current.humidity} %` : '';
+  target.append(temperature, description, humidity);
+}
+
+// ---------------------------------------------------------------------------
+// Live widgets. All polling intervals and stream names remain unchanged.
+// ---------------------------------------------------------------------------
+if (stage) {
   const renderSolar = (data) => {
-    const target = document.querySelector('[data-widget="solar"] strong');
-    if (target && data.available === false) {
+    const target = document.querySelector('[data-solar-production]');
+    if (!target) return;
+    if (data.available === false) {
       target.textContent = 'Indisponible';
       setWidgetState('solar', null);
-      clearWidgetError('[data-widget="solar"]');
+      const status = document.querySelector('[data-solar-production-status]');
+      if (status) status.textContent = '—';
       return;
     }
-    if (!target || typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
-    const watts = data.production;
-    target.textContent = `${watts} W`;
-    setWidgetState('solar', watts > 0 ? 'ok' : null, {
-      duration: solarBorderDuration(watts),
-      borderColor: solarBorderColor(watts),
-    });
-    clearWidgetError('[data-widget="solar"]');
+    if (typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
+    target.textContent = `${formatNumber(data.production / 1000)} kW`;
+    const status = document.querySelector('[data-solar-production-status]');
+    if (status) status.textContent = data.production > 0 ? 'en production' : '—';
+    setWidgetState('solar', data.production > 0 ? 'ok' : null);
   };
   const solarSource = new EventSource('/api/solar/stream');
   solarSource.addEventListener('solar', (event) => {
@@ -406,42 +641,29 @@ if (tablet) {
     }
   });
   solarSource.onerror = () => {
-    // EventSource reconnects on its own; the error state is cleared by the
-    // next event received after the reconnection.
     logClientFailure('Dashboard solar stream', new Error('stream interrompu'));
     setWidgetError('[data-widget="solar"]', 'Flux solaire interrompu, reconnexion…');
   };
-  // Prévision solaire journalière (base physique + LLM local), rafraîchie par
-  // polling : deux lignes de détail que le SSE ne touche jamais. En cas
-  // d'échec, les valeurs affichées sont conservées — le SSE reste propriétaire
-  // de l'état et de la ligne d'erreur de la carte.
-  const parisDate = (offsetDays) => new Intl.DateTimeFormat('fr-CA', {
-    timeZone: 'Europe/Paris',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(Date.now() + offsetDays * 86400000));
+
   const solarKwhLabel = (value) => (typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1).replace('.', ',') : '—');
   const renderSolarAdvice = (data) => {
     const todayTarget = document.querySelector('[data-solar-today]');
     const yesterdayTarget = document.querySelector('[data-solar-yesterday]');
-    if (!todayTarget && !yesterdayTarget) return;
     if (data.available !== true || !Array.isArray(data.days)) return;
     if (todayTarget) {
       const day = data.days.find((entry) => entry && entry.date === parisDate(0));
       if (day) {
-        todayTarget.textContent = `Prévision : ${solarKwhLabel(day.kwh)} kWh aujourd'hui`;
+        clearChildren(todayTarget);
+        todayTarget.textContent = `prévu ce jour ${solarKwhLabel(day.kwh)}`;
         if (data.source !== 'llm') {
           const note = document.createElement('span');
           note.className = 'widget-detail-note';
-          note.textContent = '(modèle physique)';
+          note.textContent = ' (modèle physique)';
           todayTarget.appendChild(note);
         }
       }
     }
-    if (yesterdayTarget && data.yesterday && data.yesterday.date === parisDate(-1)) {
-      yesterdayTarget.textContent = `Hier : ${solarKwhLabel(data.yesterday.kwh)} kWh`;
-    }
+    if (yesterdayTarget && data.yesterday?.date === parisDate(-1)) yesterdayTarget.textContent = `${solarKwhLabel(data.yesterday.kwh)} kWh`;
   };
   const refreshSolarAdvice = async () => {
     try {
@@ -452,60 +674,59 @@ if (tablet) {
       logClientFailure('Dashboard solar advice', error);
     }
   };
-  // Heating rooms come from Home Assistant through the same push-then-SSE
-  // pattern as the solar value: the collector records states, this stream
-  // pushes each change to the tablet.
+
+  function heatIcon() {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(namespace, 'svg');
+    svg.setAttribute('class', 'heat');
+    svg.setAttribute('viewBox', '0 0 26 34');
+    svg.setAttribute('aria-hidden', 'true');
+    [5, 13, 21].forEach((x) => {
+      const path = document.createElementNS(namespace, 'path');
+      path.setAttribute('d', `M${x} 32 q-5 -7 0 -15 t0 -15`);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
   const renderHeating = (data) => {
     const widget = document.querySelector('[data-widget="heating"]');
-    if (!widget || !Array.isArray(data.rooms)) throw new Error('Données chauffage invalides.');
-    let container = widget.querySelector('[data-heating-rooms]');
-    // The server renders the empty state without a rooms container; create it
-    // on the first event that carries rooms.
-    if (!container) {
-      if (data.rooms.length === 0) return;
-      container = document.createElement('div');
-      container.dataset.heatingRooms = '';
-      const placeholder = widget.querySelector('strong');
-      if (placeholder) placeholder.remove();
-      widget.appendChild(container);
-    }
+    const container = widget?.querySelector('[data-heating-rooms]');
+    if (!widget || !container || !Array.isArray(data.rooms)) throw new Error('Données chauffage invalides.');
     clearChildren(container);
     let heatingRooms = 0;
     data.rooms.forEach((room) => {
       const row = document.createElement('div');
-      row.className = 'heating-row';
-      const label = document.createElement('span');
-      label.textContent = room.name || room.entityId || '?';
-      const value = document.createElement('strong');
-      const temperature = Number(room.temperature);
-      const setpoint = room.setpoint === null ? NaN : Number(room.setpoint);
-      value.textContent = `${Number.isFinite(temperature) ? temperature.toFixed(1) : '—'} °C`;
-      if (Number.isFinite(setpoint)) {
-        const target = document.createElement('em');
-        target.textContent = `→ ${setpoint.toFixed(1)} °C`;
-        value.appendChild(target);
-      }
-      row.appendChild(label);
-      row.appendChild(value);
-      if (room.humidity !== null && room.humidity !== undefined && Number.isFinite(Number(room.humidity))) {
-        const humidity = document.createElement('span');
-        humidity.className = 'heating-humidity';
-        humidity.textContent = `${Math.round(Number(room.humidity))} %`;
-        row.appendChild(humidity);
-      }
-      // Widget-level animated alert border as soon as one actuator heats,
-      // on top of the per-room "En chauffe" label.
-      if (room.heating) {
-        heatingRooms += 1;
-        const active = document.createElement('span');
-        active.className = 'heating-active';
-        active.textContent = 'En chauffe';
-        row.appendChild(active);
-      }
+      row.className = `r heating-row${room.heating ? ' on' : ''}`;
+      row.dataset.heatingRoom = '';
+      row.dataset.heating = String(Boolean(room.heating));
+      row.roomData = room;
+      const copy = document.createElement('div');
+      copy.className = 'room-copy';
+      copy.style.flex = '1';
+      copy.appendChild(document.createTextNode(room.name || room.entityId || '?'));
+      const detail = document.createElement('small');
+      detail.className = 'room-detail';
+      detail.dataset.roomDetail = '';
+      copy.appendChild(detail);
+      const value = document.createElement('b');
+      value.className = 'room-value';
+      value.dataset.roomTemperature = '';
+      value.textContent = formatTemperature(room.temperature);
+      row.append(copy, heatIcon(), value);
       container.appendChild(row);
+      renderRoomDetail(row, room);
+      if (room.heating) heatingRooms += 1;
     });
+    if (data.rooms.length === 0) {
+      const row = document.createElement('div');
+      row.className = 'r';
+      const copy = document.createElement('div');
+      copy.textContent = '—';
+      row.appendChild(copy);
+      container.appendChild(row);
+    }
     setWidgetState('heating', heatingRooms > 0 ? 'alert' : null);
-    clearWidgetError('[data-widget="heating"]');
   };
   const heatingSource = new EventSource('/api/heating/stream');
   heatingSource.addEventListener('heating', (event) => {
@@ -520,186 +741,175 @@ if (tablet) {
     logClientFailure('Dashboard heating stream', new Error('stream interrompu'));
     setWidgetError('[data-widget="heating"]', 'Flux chauffage interrompu, reconnexion…');
   };
+
   const refreshThermor = () => refreshEndpoint('/api/thermor', '[data-widget="thermor"]', (data) => {
-    const widget = document.querySelector('[data-widget="thermor"]');
-    if (!widget || data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
-    widget.querySelector('strong').textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
-    setWidgetState('thermor', data.absenceMode ? 'off' : (data.heatingState ? 'alert' : null));
-    const absenceLabel = widget.querySelector('[data-thermor-absence]');
-    if (absenceLabel) {
-      absenceLabel.hidden = !data.absenceMode;
-      absenceLabel.textContent = data.nextHeatingSlot
-        ? `Inactif · prochaine chauffe ${data.nextHeatingSlot}`
-        : 'Inactif';
-    }
-    const heatingLabel = widget.querySelector('[data-thermor-heating]');
-    if (data.heatingState && !heatingLabel) {
-      const label = document.createElement('span');
-      label.dataset.thermorHeating = '';
-      label.textContent = 'En chauffe';
-      widget.appendChild(label);
-    } else if (heatingLabel) {
-      heatingLabel.hidden = !data.heatingState;
-    }
+    if (data.available40Degrees === undefined) throw new Error('État du chauffe-eau indisponible.');
+    const value = document.querySelector('[data-thermor-value]');
+    if (value) value.textContent = `${Math.round(data.available40Degrees * 100 / 200)} %`;
+    const status = document.querySelector('[data-thermor-status]');
+    if (status) status.textContent = data.heatingState
+      ? 'en chauffe'
+      : data.absenceMode
+        ? `Inactif${data.nextHeatingSlot ? ` · prochaine chauffe ${data.nextHeatingSlot}` : ''}`
+        : data.nextHeatingSlot ? `chauffe à ${data.nextHeatingSlot}` : '—';
+    const heatingLabel = document.querySelector('[data-thermor-heating]');
+    const absenceLabel = document.querySelector('[data-thermor-absence]');
+    if (heatingLabel) heatingLabel.hidden = true;
+    if (absenceLabel) absenceLabel.hidden = true;
+    setWidgetState('thermor', data.absenceMode ? 'off' : data.heatingState ? 'alert' : null);
   });
   const refreshAirQuality = () => refreshEndpoint('/api/airQuality', '[data-widget="air-quality"]', (data) => {
-    const target = document.querySelector('[data-widget="air-quality"] strong');
-    if (!target || data.score === undefined) throw new Error('Qualité de l’air indisponible.');
-    target.textContent = `${data.score}/10`;
+    if (data.score === undefined) throw new Error('Qualité de l’air indisponible.');
+    const value = document.querySelector('[data-air-score]');
+    if (value) value.textContent = formatNumber(data.score);
+    const status = document.querySelector('[data-air-status]');
+    if (status) status.textContent = data.status || '';
   });
   const refreshWaterQuality = () => refreshEndpoint('/api/waterQuality', '[data-widget="water-quality"]', (data) => {
-    const target = document.querySelector('[data-widget="water-quality"] strong');
-    if (!target || data.score === undefined) throw new Error('Qualité de l’eau indisponible.');
-    target.textContent = `${data.score}/10`;
+    if (data.score === undefined) throw new Error('Qualité de l’eau indisponible.');
+    const value = document.querySelector('[data-water-score]');
+    if (value) value.textContent = formatNumber(data.score);
+    const status = document.querySelector('[data-water-status]');
+    if (status) status.textContent = data.status || '';
   });
   const refreshFuel = () => refreshEndpoint('/api/fuel', '[data-widget="fuel"]', (data) => {
-    const target = document.querySelector('[data-widget="fuel"]');
-    if (!target || !data || typeof data !== 'object') throw new Error('Données carburant invalides.');
-    target.querySelectorAll('.fuel-row').forEach((row) => row.parentNode.removeChild(row));
-    Object.entries(data).forEach(([name, item]) => {
-      const row = document.createElement('div');
-      row.className = 'fuel-row';
-      const label = document.createElement('span');
-      const price = document.createElement('strong');
-      label.textContent = name;
-      price.textContent = `${item.price ?? '—'} €`;
-      row.appendChild(label);
-      row.appendChild(price);
-      target.appendChild(row);
-    });
+    if (!data || typeof data !== 'object') throw new Error('Données carburant invalides.');
+    const sp95 = document.querySelector('[data-fuel-sp95]');
+    const sp98 = document.querySelector('[data-fuel-sp98]');
+    const diesel = document.querySelector('[data-fuel-diesel]');
+    if (sp95) sp95.textContent = formatPrice(data.SP95E10?.price);
+    if (sp98) sp98.textContent = formatPrice(data.SP98?.price);
+    if (diesel) diesel.textContent = formatPrice(data.Gazole?.price);
   });
   const refreshWaste = () => refreshEndpoint('/api/local/waste', '[data-widget="waste"]', (data) => {
     const target = document.querySelector('[data-waste-list]');
     if (!target || !data || typeof data !== 'object') throw new Error('Calendrier des déchets indisponible.');
     clearChildren(target);
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
-    [['household', 'Ordures'], ['recycling', 'Tri']].forEach(([key, label]) => {
+    const today = parisDate(0);
+    [['recycling', 'Tri'], ['household', 'Ordures']].forEach(([key, label]) => {
       const row = document.createElement('div');
-      row.className = 'local-row';
-      const name = document.createElement('span');
-      const date = document.createElement('strong');
+      row.className = 'r waste-row';
+      const copy = document.createElement('div');
+      const name = document.createElement('i');
+      name.className = 'collection-name';
       name.textContent = label;
+      const date = document.createElement('small');
+      date.className = 'collection-date';
+      copy.append(name, date);
+      const days = document.createElement('b');
+      days.className = 'collection-days';
       if (typeof data[key] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data[key])) {
-        const value = new Date(`${data[key]}T12:00:00+01:00`);
-        date.textContent = data[key] === today ? "Aujourd’hui" : value.toLocaleDateString('fr-FR', {
-          timeZone: 'Europe/Paris', weekday: 'short', day: 'numeric', month: 'short',
-        });
+        const value = new Date(`${data[key]}T12:00:00Z`);
+        date.textContent = data[key] === today ? 'Aujourd’hui' : value.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris', weekday: 'short', day: 'numeric', month: 'short' });
+        const difference = TabletLogic?.calendarDaysBetween(data[key], today);
+        days.textContent = Number.isFinite(difference) ? `${difference} j` : '—';
       } else {
         date.textContent = 'Indisponible';
+        days.textContent = '—';
       }
-      row.append(name, date);
+      row.append(copy, days);
       target.appendChild(row);
     });
   });
-  const refreshTrains = () => refreshEndpoint('/api/local/trains', '[data-widget="trains"]', (data) => {
+
+  let latestTrains = null;
+  const renderTrains = () => {
     const target = document.querySelector('[data-trains-list]');
     const status = document.querySelector('[data-trains-status]');
-    if (!target || !status || !data || typeof data.available !== 'boolean') throw new Error('Horaires indisponibles.');
+    if (!target || !latestTrains) return;
+    const data = latestTrains;
     clearChildren(target);
     if (!data.available) {
       target.textContent = 'Horaires indisponibles.';
-      status.textContent = 'Train Nomade · SNCF';
-      status.dataset.stale = 'true';
+      if (status) {
+        status.textContent = 'Train Nomade · SNCF';
+        status.dataset.stale = 'true';
+      }
       return;
     }
-    if (!Array.isArray(data.departures)) throw new Error('Réponse trains invalide.');
-    const collected = new Date(data.collectedAt);
-    status.dataset.stale = String(data.stale);
-    const time = Number.isFinite(collected.getTime())
-      ? collected.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
-    status.textContent = `${data.stale ? 'Direct indisponible · relevé' : 'Relevé'} ${time} · Train Nomade / SNCF`;
-    if (data.departures.length === 0) {
+    if (status) {
+      const collected = new Date(data.collectedAt);
+      const time = Number.isFinite(collected.getTime()) ? collected.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+      status.textContent = `${data.stale ? 'Direct indisponible · relevé' : 'Relevé'} ${time} · Train Nomade / SNCF`;
+      status.dataset.stale = String(data.stale);
+    }
+    if (!Array.isArray(data.departures) || data.departures.length === 0) {
       target.textContent = 'Aucun départ connu dans le flux.';
+      return;
     }
     data.departures.forEach((train) => {
       const row = document.createElement('div');
-      row.className = 'local-row';
-      const destination = document.createElement('span');
-      const departure = document.createElement('strong');
+      row.className = 'r train-row';
+      const copy = document.createElement('div');
+      copy.className = 'room-copy';
+      copy.appendChild(document.createTextNode(train.destination || '—'));
+      const detail = document.createElement('small');
+      detail.className = 'train-detail';
       const scheduled = new Date(train.scheduled);
-      const timeLabel = Number.isFinite(scheduled.getTime())
-        ? scheduled.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
-      destination.textContent = train.destination;
-      departure.textContent = !data.stale && train.cancelled ? `${timeLabel} supprimé`
-        : `${timeLabel}${!data.stale && !train.noRealtime && train.delay >= 60 ? ` +${Math.round(train.delay / 60)} min` : ''}${!data.stale && train.platform ? ` · ${train.platform}` : ''}`;
-      if (!data.stale && train.noRealtime && !train.cancelled) departure.textContent += ' · horaire';
-      row.append(destination, departure);
+      const estimated = new Date(train.estimated || train.scheduled);
+      const live = !data.stale && !train.noRealtime && !train.cancelled && Number.isFinite(estimated.getTime());
+      const displayDate = live ? estimated : scheduled;
+      const timeLabel = Number.isFinite(displayDate.getTime()) ? displayDate.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }) : '—';
+      const details = [timeLabel];
+      if (!data.stale && train.platform) details.push(`voie ${train.platform}`);
+      if (!data.stale && train.noRealtime && !train.cancelled) details.push('horaire');
+      detail.textContent = details.join(' · ');
+      copy.appendChild(detail);
+      const value = document.createElement('b');
+      value.className = 'train-value';
+      if (train.cancelled && !data.stale) value.textContent = 'supprimé';
+      else if (live) {
+        const minutes = Math.floor((estimated.getTime() - Date.now()) / 60000);
+        const number = document.createElement('em');
+        number.textContent = String(minutes);
+        value.append(number, document.createTextNode(' min'));
+      } else value.textContent = '—';
+      row.append(copy, value);
       target.appendChild(row);
     });
+  };
+  const refreshTrains = () => refreshEndpoint('/api/local/trains', '[data-widget="trains"]', (data) => {
+    if (!data || typeof data.available !== 'boolean') throw new Error('Horaires indisponibles.');
+    latestTrains = data;
+    renderTrains();
   });
-  const refreshWeather = () => refreshEndpoint('/api/weather', '[data-widget="weather"]', (data) => {
-    const target = document.querySelector('[data-widget="weather"] [data-weather-current]');
-    if (!target || !data.current) throw new Error('Réponse météo invalide.');
-    latestWeather = data;
-    if (weatherDialog?.open) renderWeatherForecast(data);
-    const temperature = document.createElement('strong');
-    const description = document.createElement('span');
-    const humidity = document.createElement('span');
-    temperature.textContent = `${Math.round(data.current.temp)} °C`;
-    description.textContent = data.current.weather?.[0]?.description || '';
-    humidity.textContent = Number.isFinite(Number(data.current.humidity)) ? `Humidité ${data.current.humidity} %` : '';
-    clearChildren(target);
-    target.appendChild(temperature);
-    target.appendChild(description);
-    target.appendChild(humidity);
-  });
-  // News carousel: only the three latest items, one visible at a time,
-  // rotating every NEWS_SLIDE_SECONDS with clickable dots. The widget keeps
-  // its height stable by stacking all slides in the same grid cell.
+  setInterval(renderTrains, 30000);
+
+  const refreshWeather = () => refreshEndpoint('/api/weather', '[data-widget="weather"]', renderWeather);
+
+  // One visible news line, rotating every six seconds; no pagination dots.
   const NEWS_SLIDE_SECONDS = 6;
   const NEWS_MAX_ITEMS = 3;
   let newsSlides = [];
   let newsIndex = 0;
   let newsTimer = null;
-
   const showNewsSlide = (index) => {
-    const dots = document.querySelectorAll('[data-widget="news"] .news-dot');
     if (newsSlides.length === 0) return;
     newsIndex = (index + newsSlides.length) % newsSlides.length;
     newsSlides.forEach((slide, i) => slide.classList.toggle('active', i === newsIndex));
-    dots.forEach((dot, i) => dot.classList.toggle('active', i === newsIndex));
   };
-
   const startNewsRotation = () => {
     clearInterval(newsTimer);
-    if (newsSlides.length > 1) {
-      newsTimer = setInterval(() => showNewsSlide(newsIndex + 1), NEWS_SLIDE_SECONDS * 1000);
-    }
+    if (newsSlides.length > 1) newsTimer = setInterval(() => showNewsSlide(newsIndex + 1), NEWS_SLIDE_SECONDS * 1000);
   };
-
   const refreshNews = () => refreshEndpoint('/api/news', '[data-widget="news"]', (data) => {
-    const widget = document.querySelector('[data-widget="news"]');
-    const container = widget?.querySelector('[data-news-carousel]');
-    const dots = widget?.querySelector('[data-news-dots]');
-    if (!container || !dots || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
+    const container = document.querySelector('[data-news-carousel]');
+    if (!container || !Array.isArray(data.items)) throw new Error('Réponse actualités invalide.');
     clearInterval(newsTimer);
     clearChildren(container);
-    clearChildren(dots);
     newsSlides = [];
     data.items.slice(0, NEWS_MAX_ITEMS).forEach((item) => {
       const link = document.createElement('a');
       link.href = item.link;
       link.dataset.newsArticle = '';
       link.dataset.newsTitle = item.title;
-      link.textContent = item.title;
+      link.textContent = `Actus SSF — ${item.title}`;
       container.appendChild(link);
       newsSlides.push(link);
     });
-    newsSlides.forEach((_, i) => {
-      const dot = document.createElement('button');
-      dot.type = 'button';
-      dot.className = 'news-dot';
-      dot.setAttribute('aria-label', `Actualité ${i + 1} sur ${newsSlides.length}`);
-      dot.addEventListener('click', () => {
-        showNewsSlide(i);
-        startNewsRotation();
-      });
-      dots.appendChild(dot);
-    });
-    dots.hidden = newsSlides.length < 2;
     if (newsSlides.length === 0) {
       const empty = document.createElement('span');
-      empty.textContent = 'Aucune actualité disponible.';
+      empty.textContent = 'Actus SSF — Aucune actualité disponible.';
       container.appendChild(empty);
     }
     showNewsSlide(0);
@@ -728,14 +938,10 @@ if (tablet) {
 
 weatherWidget?.addEventListener('click', () => {
   if (!weatherDialog) return;
-  if (latestWeather) {
-    renderWeatherForecast(latestWeather);
-  } else if (weatherForecast) {
-    weatherForecast.textContent = 'Les prévisions ne sont pas encore disponibles.';
-  }
+  if (latestWeather) renderWeatherForecast(latestWeather);
+  else if (weatherForecast) weatherForecast.textContent = 'Les prévisions ne sont pas encore disponibles.';
   weatherDialog.showModal();
 });
-
 weatherDialog?.addEventListener('click', (event) => {
   if (event.target === weatherDialog) weatherDialog.close();
 });
@@ -744,11 +950,9 @@ const newsDialog = document.querySelector('#news-dialog');
 const newsFrame = document.querySelector('#news-frame');
 const newsDialogTitle = document.querySelector('#news-dialog-title');
 const newsFallbackLink = document.querySelector('#news-fallback-link');
-
 document.addEventListener('click', (event) => {
   const link = event.target.closest('a[data-news-article]');
   if (!link || !newsDialog || !newsFrame || !newsDialogTitle || !newsFallbackLink) return;
-
   let articleUrl;
   try {
     articleUrl = new URL(link.href, window.location.origin);
@@ -762,106 +966,15 @@ document.addEventListener('click', (event) => {
     console.warn('Refusing to open a news article with an unsupported URL scheme.');
     return;
   }
-
   event.preventDefault();
   newsDialogTitle.textContent = link.dataset.newsTitle || link.textContent;
   newsFrame.src = articleUrl.href;
   newsFallbackLink.href = articleUrl.href;
   newsDialog.showModal();
 });
-
 newsDialog?.addEventListener('close', () => {
   if (newsFrame) newsFrame.src = 'about:blank';
 });
-
 newsDialog?.addEventListener('click', (event) => {
   if (event.target === newsDialog) newsDialog.close();
 });
-
-const clock = document.querySelector('[data-drag-clock]');
-if (clock) {
-  const storageKey = 'slideshow-datetime-position';
-  let position = { x: 50, y: 10 };
-  try {
-    const rawPosition = getStoredValue(storageKey);
-    const stored = rawPosition ? JSON.parse(rawPosition) : null;
-    if (stored && !Array.isArray(stored) && Number.isFinite(stored.x) && Number.isFinite(stored.y)) {
-      position = stored;
-    } else if (rawPosition) {
-      console.warn('Invalid slideshow clock position; using the default.');
-    }
-  } catch (error) {
-    logClientFailure('Slideshow clock position parsing', error);
-  }
-
-  function applyPosition() {
-    position.x = Math.min(90, Math.max(0, position.x));
-    position.y = Math.min(90, Math.max(0, position.y));
-    clock.style.left = `${position.x}%`;
-    clock.style.top = `${position.y}%`;
-  }
-  applyPosition();
-
-  let dragging = false;
-  let moved = false;
-  let startX = 0;
-  let startY = 0;
-  let startPosition = null;
-
-  function getCoordinates(event) {
-    const touch = event.touches && event.touches.length
-      ? event.touches[0]
-      : (event.changedTouches && event.changedTouches.length ? event.changedTouches[0] : event);
-    return { x: touch.clientX, y: touch.clientY };
-  }
-
-  function startDrag(event) {
-    const point = getCoordinates(event);
-    dragging = true;
-    moved = false;
-    startX = point.x;
-    startY = point.y;
-    startPosition = { ...position };
-    if (event.pointerId !== undefined && clock.setPointerCapture) {
-      clock.setPointerCapture(event.pointerId);
-    }
-  }
-
-  function moveDrag(event) {
-    if (!dragging) return;
-    const point = getCoordinates(event);
-    const deltaX = point.x - startX;
-    const deltaY = point.y - startY;
-    if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) moved = true;
-    if (!moved) return;
-    if (event.touches && event.preventDefault) event.preventDefault();
-    position.x = startPosition.x + deltaX / window.innerWidth * 100;
-    position.y = startPosition.y + deltaY / window.innerHeight * 100;
-    applyPosition();
-  }
-
-  function endDrag() {
-    if (!dragging) return;
-    dragging = false;
-    setStoredValue(storageKey, JSON.stringify(position));
-  }
-
-  if ('PointerEvent' in window) {
-    clock.addEventListener('pointerdown', startDrag);
-    clock.addEventListener('pointermove', moveDrag);
-    clock.addEventListener('pointerup', endDrag);
-    clock.addEventListener('pointercancel', endDrag);
-  } else {
-    clock.addEventListener('mousedown', startDrag);
-    document.addEventListener('mousemove', moveDrag);
-    document.addEventListener('mouseup', endDrag);
-    clock.addEventListener('touchstart', startDrag, { passive: true });
-    document.addEventListener('touchmove', moveDrag, { passive: false });
-    document.addEventListener('touchend', endDrag);
-    document.addEventListener('touchcancel', endDrag);
-  }
-
-  clock.addEventListener('click', (event) => {
-    if (moved) event.preventDefault();
-  });
-}

@@ -476,3 +476,24 @@ La rétention ne se fait plus par âge ni par nombre d'événements, mais par **
 
 Mise en service (déploiement de l'API, relais TURN, installation et recette de
 l'application Android) : voir [CAMERA_APP_ROLLOUT.md](CAMERA_APP_ROLLOUT.md).
+
+## 8. Note d'implémentation — front web (révision R6)
+
+Comportement vérifié dans `symfony/assets/camera.js` (et `dashboard.js`) ; le
+contrat de signalisation des §§2–3 est **inchangé** :
+
+- `/tablet` et `/slideshow` partagent **un même document** (stage
+  `.dashboard-stage`) : la bascule entre les deux vues ne recharge pas la page.
+- L'événement `dashboard:viewwillchange` déclenche `reconcileView`, qui
+  réconcilie le partage manuel (bascule `/tablet`, persisté dans la clé
+  `camera-sharing-enabled`), le partage headless du diaporama et les nœuds
+  caméra via `activateSharing({persist:false})` / `stopSharing({persist:false})`.
+- Les changements de vue automatiques **n'écrasent pas** la clé
+  `camera-sharing-enabled` (appels en `persist:false`).
+- Un `/slideshow` direct auto-parte en headless sans choix manuel persisté,
+  indépendamment de la disponibilité de l'image du diaporama.
+- Retour à `/tablet` avec partage manuel OFF : si le flux restant est
+  headless-only, `stopSharing({persist:false})` l'arrête, y compris si
+  `getUserMedia` est encore en cours.
+- Pas d'éviction liée au rechargement entre ces vues : la bascule se fait dans
+  le même document, sans nouvelle connexion sous un nom déjà pris.

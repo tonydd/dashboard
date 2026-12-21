@@ -78,6 +78,11 @@ test('notification detail displays the full message and keeps it on reload', asy
 });
 
 test('tablet and slideshow keep push overlays until individually dismissed', async ({ page }) => {
+  await page.route('**/api/slideshow/image**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"></svg>',
+  }));
   expect((await page.goto('/tablet')).status()).toBe(200);
   await expect(page.locator('.notification-overlays')).toHaveCount(1);
   await page.evaluate(async () => {
@@ -96,7 +101,11 @@ test('tablet and slideshow keep push overlays until individually dismissed', asy
   await expect(overlays.first()).toContainText('<b>Texte</b>');
   await expect(overlays.first().locator('b')).toHaveCount(0);
 
-  expect((await page.goto('/slideshow')).status()).toBe(200);
+  await page.evaluate(() => { window.__notificationDocumentMarker = 'same-document'; });
+  await page.locator('.stage-header [data-stage-toggle]').click();
+  await expect(page.locator('.dashboard-stage')).toHaveAttribute('data-view', 'slideshow');
+  await expect(page).toHaveURL(/\/slideshow$/);
+  expect(await page.evaluate(() => window.__notificationDocumentMarker)).toBe('same-document');
   await expect(overlays).toHaveCount(2);
   await overlays.first().click();
   await expect(overlays).toHaveCount(1);

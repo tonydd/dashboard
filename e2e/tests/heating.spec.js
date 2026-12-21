@@ -55,8 +55,8 @@ test('tablet heating widget is fed by the collector push through SSE', async ({ 
   // The heating stream pushes the new summary; EventSource reconnects after
   // the test-environment stream closes, so the widget updates on its own.
   await expect(widget).toContainText('Salon', { timeout: 15_000 });
-  await expect(widget).toContainText('20.4 °C');
-  await expect(widget).toContainText('En chauffe');
+  await expect(widget).toContainText('20,4°');
+  await expect(widget.locator('[data-heating="true"]')).toHaveCount(1);
   await expect(widget).toContainText('Chambre');
   // At least one actuator is heating: the widget gets the animated alert border.
   await expect(widget).toHaveAttribute('data-state', 'alert');

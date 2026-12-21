@@ -89,7 +89,8 @@ class TabletBackgroundController extends AbstractController
             Response::HTTP_OK,
             [
                 'Content-Type' => $background['mimeType'],
-                // Reloaded on each /tablet visit so updates apply immediately.
+                // The endpoint remains available for the admin preview and future
+                // use; /tablet currently ignores the stored image.
                 'Cache-Control' => 'no-store',
             ],
         );

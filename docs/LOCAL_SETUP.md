@@ -2,7 +2,10 @@
 
 ## Architecture
 
-- `symfony/templates/dashboard/` : pages `/tablet` et `/slideshow` rendues par Twig.
+- `symfony/templates/dashboard/` : `/tablet` et `/slideshow` partagent un même document (scène Twig commune `stage.html.twig`, wrappers `tablet.html.twig`/`slideshow.html.twig`) avec transitions animées dans les deux sens et en-tête fixe (horloge, date, météo) toujours visible.
+- Le fond de `/tablet` est un dégradé CSS dynamique basé sur l'heure (aube/jour/crépuscule/nuit) et la météo courante ; l'image tablette stockée via l'administration des fonds d'écran est ignorée par `/tablet`.
+- Police Outfit auto-hébergée (`symfony/public/fonts/`, licence OFL), sans dépendance à Google Fonts à l'exécution.
+- Les réglages de durée d'affichage existants (dwell : 900 s tablette / 1200 s slideshow par défaut) restent inchangés.
 - `symfony/` : API Symfony 7.4/PHP servie sur `http://localhost:8000`.
 - `db` : MySQL 8.0, publié sur `localhost:33061`.
 - `valkey` : cache partagé Symfony, sessions et files Messenger async, publié uniquement sur `127.0.0.1:6379`.
@@ -44,7 +47,7 @@ La page tablette rend immédiatement les valeurs métier déjà stockées. Mét�
    docker compose exec php sh -c 'cd /var/www/html && php bin/console doctrine:migrations:migrate --no-interaction'
    ```
 
-Symfony sert directement le dashboard sur `http://localhost:8000/tablet` et `http://localhost:8000/slideshow`.
+Symfony sert directement le dashboard sur `http://localhost:8000/tablet` (URL de développement) ; `/slideshow` reste accessible directement à `http://localhost:8000/slideshow`.
 
 ## Base de données
 

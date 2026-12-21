@@ -120,17 +120,16 @@ function cameraFacingMode() {
 // ---------------------------------------------------------------------------
 
 function initCameraPublisher() {
-  // Headless publisher: the slideshow page re-registers the camera so the
-  // sharing survives the tablet -> slideshow page switch; going back to
-  // /tablet re-registers under the same name and evicts this session.
-  const headless = Boolean(document.querySelector('[data-camera-publish]'));
-  // Dedicated camera-node page (/camera-node): old Android phones that exist
-  // only to publish their camera, with no user interaction and no preview.
+  // The shared stage derives headless sharing from its stable view. The
+  // manual tablet choice, headless slideshow sharing and camera nodes remain
+  // independent so an automatic view change never rewrites the user's choice.
+  const stage = document.querySelector('.dashboard-stage');
   const node = Boolean(document.querySelector('[data-camera-node]'));
-  // /tablet : le partage est décidé par le bouton, dont l'état est mémorisé
-  // dans localStorage pour reprendre le partage après un rechargement.
   const toggle = document.querySelector('[data-camera-toggle]');
-  if (!headless && !node && !toggle) return;
+  let headlessSharingEnabled = stage?.dataset.view === 'slideshow';
+  let manualSharingEnabled = Boolean(toggle && localStorage.getItem(SHARING_STORAGE_KEY) === '1');
+  if (!headlessSharingEnabled && !node && !toggle) return;
+  const sharingWanted = () => node || headlessSharingEnabled || manualSharingEnabled;
 
   const label = toggle?.querySelector('[data-camera-label]') ?? document.querySelector('[data-camera-label]');
   const wsLabel = document.querySelector('[data-ws-state]');
@@ -140,9 +139,6 @@ function initCameraPublisher() {
   let mediaStream = null;
   let socketState = 'off';
   let sessionExpired = false;
-  // Vaut true tant que cette page doit publier sa caméra : pages node et
-  // headless dès l'ouverture, page toggle seulement si le choix mémorisé est ON.
-  let sharingEnabled = node || headless || (toggle && localStorage.getItem(SHARING_STORAGE_KEY) === '1');
   let retryTimer = null;
   let cameraRetryTimer = null;
   let heartbeatTimer = null;
@@ -249,8 +245,8 @@ function initCameraPublisher() {
         // Après une reconnexion, re-acquérir la caméra si le partage est
         // toujours voulu mais que le flux a disparu avec l'ancien socket
         // (tracks terminées) ; sinon se ré-annoncer simplement.
-        if (sharingEnabled && !mediaStream) {
-          activateSharing();
+        if (sharingWanted() && !mediaStream) {
+          activateSharing({ persist: false });
         } else {
           // Le flux est toujours vivant : remettre le label ON (posé à OFF par
           // onclose) avant de se ré-annoncer.
@@ -332,7 +328,7 @@ function initCameraPublisher() {
           // enabled, keep the local stream running so a tablet does not
           // re-prompt (and does not flicker): the 'registered' message
           // re-acquires the camera if the tracks died. Otherwise release it.
-          if (mediaStream && !sharingEnabled) {
+          if (mediaStream && !sharingWanted()) {
             mediaStream.getTracks().forEach((track) => track.stop());
             mediaStream = null;
           }
@@ -372,10 +368,10 @@ function initCameraPublisher() {
   // échec (téléphone fraîchement réinitialisé, permission en attente) doit être
   // retenté au lieu de laisser la caméra morte.
   const scheduleCameraRetry = () => {
-    if (!sharingEnabled || cameraRetryTimer || sessionExpired) return;
+    if (!sharingWanted() || cameraRetryTimer || sessionExpired) return;
     cameraRetryTimer = setTimeout(() => {
       cameraRetryTimer = null;
-      activateSharing();
+      activateSharing({ persist: false });
     }, CAMERA_RETRY_DELAY_MS);
   };
 
@@ -411,11 +407,18 @@ function initCameraPublisher() {
     }, HEARTBEAT_INTERVAL_MS);
   };
 
-  const activateSharing = async () => {
+  const activateSharing = async ({ persist = true } = {}) => {
     // L'appel venant de 'registered' arrive précisément quand les pistes ont pu
     // mourir pendant la coupure : le early return laisserait la caméra morte.
     releaseDeadStream();
-    if (mediaStream) return;
+    if (mediaStream) {
+      if (persist && toggle) {
+        manualSharingEnabled = true;
+        localStorage.setItem(SHARING_STORAGE_KEY, '1');
+      }
+      setToggleState('on');
+      return;
+    }
 
     try {
       mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -424,55 +427,75 @@ function initCameraPublisher() {
       });
     } catch (error) {
       logClientFailure('Camera activation', error);
-      // L'échec d'getUserMedia laisse la caméra KO et retentée plus tard.
-      if (label) {
-        setToggleState('ko');
-        scheduleCameraRetry();
-      }
-
+      setToggleState('ko');
+      if (sharingWanted()) scheduleCameraRetry();
       return;
     }
 
-    sharingEnabled = true;
+    if (persist && toggle) {
+      manualSharingEnabled = true;
+      localStorage.setItem(SHARING_STORAGE_KEY, '1');
+    }
+    // A rapid slideshow -> tablet change can happen while getUserMedia is
+    // pending. Do not leave a headless-only stream running after the return.
+    if (!sharingWanted()) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      setToggleState('off');
+      sendStatus();
+      return;
+    }
     setToggleState('on');
-    // Mémorise le choix pour reprendre le partage après un rechargement.
-    if (toggle) localStorage.setItem(SHARING_STORAGE_KEY, '1');
     connect();
     sendStatus();
-    // Bound viewers are re-handed to us by the server on the status ON above
-    // (viewer-joined); offering to them here too would race the renegotiation.
   };
 
-  // Arrêt volontaire sans fermer le socket de signalisation : le publisher
-  // reste enregistré avec cameraOn:false, les viewers voient la caméra OFF et
-  // peuvent la re-regarder dès le prochain clic.
-  const stopSharing = () => {
-    if (!mediaStream) return;
-    // Sans cette remise à zéro, scheduleCameraRetry garderait le droit de
-    // ré-activer le partage malgré un clic utilisateur sur OFF.
-    sharingEnabled = false;
-    mediaStream.getTracks().forEach((track) => track.stop());
-    mediaStream = null;
-    viewers.forEach((_, viewerId) => closePeerFor(viewerId));
-    viewers.clear();
+  // Arrêt sans fermer le socket : le publisher reste enregistré avec
+  // cameraOn:false. Les changements de vue ne touchent pas au choix manuel.
+  const stopSharing = ({ persist = true } = {}) => {
+    if (persist && toggle) {
+      manualSharingEnabled = false;
+      localStorage.setItem(SHARING_STORAGE_KEY, '0');
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      viewers.forEach((_, viewerId) => closePeerFor(viewerId));
+      viewers.clear();
+    }
     setToggleState('off');
     sendStatus();
-    if (toggle) localStorage.setItem(SHARING_STORAGE_KEY, '0');
   };
 
-  toggle?.addEventListener('click', () => {
-    if (mediaStream) {
-      stopSharing();
-
+  const reconcileView = (view) => {
+    if (view === 'slideshow') {
+      headlessSharingEnabled = true;
+      if (!mediaStream) activateSharing({ persist: false });
       return;
     }
-    activateSharing();
+    if (view !== 'tablet') return;
+    headlessSharingEnabled = false;
+    if (!sharingWanted()) {
+      if (mediaStream) stopSharing({ persist: false });
+      else setToggleState('off');
+    } else if (!mediaStream) {
+      activateSharing({ persist: false });
+    } else {
+      setToggleState('on');
+    }
+  };
+  stage?.addEventListener('dashboard:viewwillchange', (event) => reconcileView(event.detail?.view));
+
+  toggle?.addEventListener('click', () => {
+    if (mediaStream) stopSharing();
+    else activateSharing();
   });
 
   connect();
-  // Le partage démarre tout seul sur les pages node et headless ; sur la
-  // tablette, seulement si le choix mémorisé est ON.
-  if (sharingEnabled) activateSharing();
+  setToggleState('off');
+  // Direct /slideshow and camera nodes auto-share without persisting a manual
+  // choice; /tablet only starts when the stored manual choice is ON.
+  if (sharingWanted()) activateSharing({ persist: false });
 }
 
 // ---------------------------------------------------------------------------

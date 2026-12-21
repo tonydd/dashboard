@@ -22,10 +22,10 @@
 - **Prompts LLM locaux** : system prompt constant par mode, tout ce qui varie en fin de message user (cache KV llama.cpp) → vite : `docs/PROMPT_CACHE.md`, garde-fou : `PromptCacheStabilityTest`.
 
 ## Autres domaines
-- **Caméra** : WS séparé (`app:camera:ws`), jeton temporaire `/api/camera/token`, WebRTC pair-à-pair.
+- **Caméra** : WS séparé (`app:camera:ws`), jeton temporaire `/api/camera/token`, WebRTC pair-à-pair. Sur le stage partagé, `dashboard:viewwillchange` sépare partage manuel, headless du slideshow et camera-node sans écraser la préférence manuelle.
 - **Notifications** : `NotificationRule` (source + condition JSON) → `NotificationRuleEvaluator` → `NotificationQueue` → `NotificationDelivery` (pending/processing/done/failed, 3 tentatives, backoff exponentiel) → `NotificationDeliveryProcessor` ; `PushDevice` + `WebPushSender` (VAPID) ; sweeps scheduler ; `ManualPushController` (rate limiter + targets).
 - **Thermor** : `ThermorService` (API Atlantic/Overkiz), rate limiter, schedule. **Solar** : cloud Tuya + push local, SSE `SolarStream`, conditionnel `SOLAR_CLOUD_ENABLED`. **Chauffage** : push local ha-collector, KeyValue `Home` (raw) + `Heating` (normalisé), `HeatingStat` (15 min, rétention 30 j). **Météo/air/carburant/eau** : messages scheduler (`WeatherSnapshotMessage`, `AirQualityMessage`, `FuelMessage`, `WaterQualityMessage`). Actualités demandées côté navigateur après le rendu HTML (ne pas bloquer).
-- **Slideshow / fond tablette** : images externes, token visible côté client.
+- **Slideshow / fond tablette** : `/tablet` et `/slideshow` partagent un stage unique avec transitions animées et en-tête fixe ; fond CSS dynamique heure/météo, image tablette stockée ignorée par `/tablet` ; images du slideshow externes avec token visible côté client.
 - **Recettes** : `Recipe`, `RecipeIngredient`, `RecipeStep`, `Ingredient`, `Unit`, `Tag`. `RecipeController` `/api/recipes` : CRUD + autocomplete, DTO `#[MapRequestPayload]`, groupes serializer `recipe:list` / `recipe:detail`, CSRF header, POST et DELETE = `ROLE_ADMIN`.
 
 ## Enums

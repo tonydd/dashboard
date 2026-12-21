@@ -6,7 +6,6 @@ use App\Enum\KeyValueKey;
 use App\Repository\KeyValueRepository;
 use App\Service\DashboardFeedService;
 use App\Service\DashboardSettingsService;
-use App\Service\TabletBackgroundService;
 use App\Service\ThermorScheduleService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
@@ -23,7 +22,6 @@ class DashboardController extends AbstractController
         private readonly string $fuelStationName,
         private readonly DashboardSettingsService $settings,
         private readonly DashboardFeedService $feeds,
-        private readonly TabletBackgroundService $tabletBackgrounds,
         private readonly ThermorScheduleService $thermorSchedule,
     ) {
     }
@@ -41,7 +39,9 @@ class DashboardController extends AbstractController
             return $this->render('dashboard/login.html.twig');
         }
 
-        return $this->render('dashboard/tablet.html.twig', $this->dashboardData());
+        return $this->render('dashboard/tablet.html.twig', array_merge($this->dashboardData(), [
+            'initialView' => 'tablet',
+        ]));
     }
 
     #[Route('/slideshow', name: 'dashboard_slideshow', methods: ['GET'])]
@@ -51,9 +51,9 @@ class DashboardController extends AbstractController
             return $this->render('dashboard/login.html.twig');
         }
 
-        return $this->render('dashboard/slideshow.html.twig', [
-            'slideshowDurationSeconds' => $this->settings->slideshowDurationSeconds(),
-        ]);
+        return $this->render('dashboard/slideshow.html.twig', array_merge($this->dashboardData(), [
+            'initialView' => 'slideshow',
+        ]));
     }
 
     #[Route('/api/weather', name: 'api_weather', methods: ['GET'])]
@@ -145,20 +145,8 @@ class DashboardController extends AbstractController
             'fuel' => $this->keyValues->getValue(KeyValueKey::Fuel) ?? [],
             'fuelStationName' => $this->fuelStationName,
             'slideshowReturnSeconds' => $this->settings->slideshowReturnSeconds(),
-            'tabletBackgroundUrl' => $this->tabletBackgroundUrl(),
+            'slideshowDurationSeconds' => $this->settings->slideshowDurationSeconds(),
         ];
-    }
-
-    private function tabletBackgroundUrl(): ?string
-    {
-        if ($this->tabletBackgrounds->get() === null) {
-            return null;
-        }
-
-        $url = $this->generateUrl('api_tablet_background_image');
-        $updatedAt = $this->keyValues->getUpdatedAt(KeyValueKey::TabletBackground);
-
-        return $updatedAt === null ? $url : sprintf('%s?v=%d', $url, $updatedAt->getTimestamp());
     }
 
 }

@@ -80,7 +80,7 @@ function element(extra = {}) {
 
 // Bac à sable déterministe : DOM minimal, fetch, WebSocket, getUserMedia et
 // localStorage sur Map ; chaque test repart d'un setup() neuf.
-function setup({ stored = null, kind = 'toggle' } = {}) {
+function setup({ stored = null, kind = 'toggle', view = null } = {}) {
   const timers = makeTimers();
   const gumCalls = [];
   const frames = [];
@@ -113,6 +113,13 @@ function setup({ stored = null, kind = 'toggle' } = {}) {
         '[data-ws-state]': null,
         'meta[name="camera-ws-url"]': null,
       };
+  const stage = view
+    ? element({
+        dataset: { view },
+        addEventListener(event, callback) { this[event] = callback; },
+      })
+    : null;
+  if (stage) nodes['.dashboard-stage'] = stage;
   if (stored !== null) storage.set('camera-sharing-enabled', stored);
 
   // Un flux stable par appel getUserMedia : getTracks/getVideoTracks rendent
@@ -188,6 +195,7 @@ function setup({ stored = null, kind = 'toggle' } = {}) {
     get socket() { return sockets[0] ?? null; },
     get clicks() { return toggle.click ?? null; },
     send(message) { sockets[0].onmessage({ data: JSON.stringify(message) }); },
+    emitView(nextView) { stage?.['dashboard:viewwillchange']?.({ detail: { view: nextView } }); },
     fireTimers: timers.fireTimers,
     fireAllTimers: timers.fireAllTimers,
   };
@@ -207,7 +215,7 @@ test('tablette sans choix mémorisé : la caméra reste éteinte au chargement',
   await openSocket(ui);
 
   assert.equal(ui.gumCalls, 0);
-  assert.equal(ui.label.textContent, '');
+  assert.equal(ui.label.textContent, 'OFF');
 });
 
 test('clic sur le bouton : partage démarré, choix mémorisé et status envoyé', async () => {
@@ -330,4 +338,42 @@ test('non-régression /camera-node : partage automatique sans bouton', async () 
   assert.equal(ui.gumCalls, 1);
   assert.equal(ui.label.textContent, 'ON');
   assert.equal(ui.label.dataset.cameraState, 'on');
+});
+
+test('diaporama direct : partage headless sans écrire la préférence manuelle', async () => {
+  const ui = setup({ view: 'slideshow', stored: null });
+  await openSocket(ui);
+
+  await until(() => ui.gumCalls === 1 && ui.label.textContent === 'ON');
+  assert.equal(ui.storage.has('camera-sharing-enabled'), false);
+});
+
+test('retour tablette avec préférence OFF : le flux headless s’arrête sans persister OFF', async () => {
+  const ui = setup({ view: 'tablet', stored: null });
+  await openSocket(ui);
+  assert.equal(ui.gumCalls, 0);
+
+  ui.emitView('slideshow');
+  await until(() => ui.gumCalls === 1 && ui.label.textContent === 'ON');
+  assert.equal(ui.storage.has('camera-sharing-enabled'), false);
+
+  ui.emitView('tablet');
+  await until(() => ui.frames.some((frame) => frame.type === 'status' && frame.cameraOn === false));
+  assert.equal(ui.streams[0].tracks.every((track) => track.stopped), true);
+  assert.equal(ui.storage.has('camera-sharing-enabled'), false);
+  assert.equal(ui.label.textContent, 'OFF');
+});
+
+test('retour tablette avec préférence ON : le flux manuel reste actif', async () => {
+  const ui = setup({ view: 'tablet', stored: '1' });
+  await openSocket(ui);
+  await until(() => ui.gumCalls === 1 && ui.label.textContent === 'ON');
+
+  ui.emitView('slideshow');
+  await until(() => ui.label.textContent === 'ON');
+  ui.emitView('tablet');
+  await until(() => ui.label.textContent === 'ON');
+  assert.equal(ui.gumCalls, 1);
+  assert.equal(ui.streams[0].tracks.every((track) => !track.stopped), true);
+  assert.equal(ui.storage.get('camera-sharing-enabled'), '1');
 });

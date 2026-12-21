@@ -1,17 +1,2 @@
-{% extends 'base.html.twig' %}
+{% extends 'dashboard/stage.html.twig' %}
 {% block title %}Diaporama{% endblock %}
-{% block body %}
-<main class="slideshow-page" data-camera-publish data-auto-tablet="{{ slideshowDurationSeconds * 1000 }}">
-  <a class="slideshow-target" href="{{ path('dashboard_tablet') }}" aria-label="Afficher la tablette"></a>
-  <img
-    class="slideshow-image"
-    src="{{ path('api_slideshow_image') }}?d={{ 'now'|date('Ymd') }}"
-    alt=""
-    referrerpolicy="no-referrer"
-  >
-  <a class="slideshow-clock" href="{{ path('dashboard_tablet') }}" data-drag-clock>
-    <div data-clock-date></div>
-    <strong data-clock-time></strong>
-  </a>
-</main>
-{% endblock %}

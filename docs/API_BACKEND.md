@@ -609,9 +609,11 @@ Renvoie au maximum les 5 premiers éléments du flux RSS `https://www.soultzsous
 
 Deux valeurs persistées en base (clé `dashboard_slideshow_return_seconds` / `dashboard_slideshow_duration_seconds`) : durée d'affichage de la tablette avant bascule sur le diaporama, et durée du diaporama avant retour. Aucun endpoint de lecture : les valeurs courantes ne sont utilisées que par les pages HTML.
 
+Les bascules automatiques `/tablet` ↔ `/slideshow` s'effectuent désormais **dans un même document** (transitions animées avec l'History API, sans rechargement de page) ; les durées d'affichage configurées (défauts 900 s / 1200 s) et leur validation restent inchangées.
+
 ### `POST /api/dashboard/settings/slideshow-return` — durée avant bascule sur le diaporama
 
-Enregistre le nombre de secondes après lequel `/tablet` bascule sur `/slideshow` (défaut 900 s si aucune valeur valide n'est stockée).
+Enregistre le nombre de secondes après lequel `/tablet` bascule automatiquement sur le diaporama (défaut 900 s si aucune valeur valide n'est stockée). La bascule est une transition dans le même document (History API, sans `location.replace` ni rechargement) ; la durée configurée elle-même est inchangée.
 
 **Auth** : session + `X-CSRF-Token` + `ROLE_ADMIN` (les deux contrôles s'appliquent : jeton CSRF puis rôle).
 
@@ -1868,6 +1870,8 @@ Cache-Control: no-store
 | `404` | Aucun fond exploitable : clé `tablet_background` absente, `null` (fond effacé), ou valeur invalide (type inconnu, MIME hors liste, base64 illisible, URL non absolue) — message `No tablet background is configured.` | Corps d'erreur Symfony (HTML/pas de JSON applicatif) |
 
 **Notes Android** : trois issues distinctes à gérer — `200` binaire, `302` vers une URL externe (laisser suivre les redirections, la cible n'exige pas le cookie de session), `404` quand rien n'est configuré (cas nominal d'un fond non personnalisé, ne pas le journaliser comme une erreur). Le corps d'un fond téléversé est borné à 5 Mio à l'enregistrement. Aucun endpoint JSON ne permet de modifier ce fond : `POST /tablet-background` est un formulaire HTML (Twig, `_csrf_token`) qui redirige vers la page de réglages.
+
+**Remarque tablette** : `/tablet` ne lit plus et ne demande plus ce fond stocké — l'arrière-plan de la tablette est désormais un dégradé CSS dynamique dérivé de l'heure et de la météo (via `/api/weather`). Cet endpoint `GET /api/tablet-background/image` et son service d'administration restent disponibles et fonctionnels pour l'aperçu et un usage futur ; leurs schémas, authentification et contrats d'erreur sont inchangés.
 
 ## Recettes
 
