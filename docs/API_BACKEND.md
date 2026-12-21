@@ -1659,7 +1659,7 @@ Relit la valeur `water_quality` de `key_value`, calculée par `WaterQualityServi
 
 ### `GET /api/thermor` — état courant du chauffe-eau
 
-Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterStat` normalisée, écrite toutes les 60 s depuis la passerelle Overkiz (`ThermorService::update()`), et y ajoute la prochaine plage creuse du planning quand le mode absence est actif.
+Relit la valeur `thermor` de `key_value`, c'est-à-dire l'entité `WaterHeaterStat` normalisée, écrite toutes les 60 s depuis la passerelle Overkiz (`ThermorService::update()`), et y ajoute la prochaine plage creuse du planning quand le mode absence est actif. Si une ancienne valeur ne contient pas `heatPercent`, celui-ci est recalculé à la lecture depuis `waterTemperature` et `targetTemperature` (cible par défaut 50 °C), sans ajouter de température cible inventée.
 
 **Auth** : session seule.
 

@@ -24,4 +24,18 @@ final class WaterHeaterLevel
 
         return max(0, min(100, $percent));
     }
+
+    public static function withHeatPercent(array $data): array
+    {
+        if (is_numeric($data['heatPercent'] ?? null) || !is_numeric($data['waterTemperature'] ?? null)) {
+            return $data;
+        }
+
+        $data['heatPercent'] = self::heatPercent(
+            (float) $data['waterTemperature'],
+            is_numeric($data['targetTemperature'] ?? null) ? (float) $data['targetTemperature'] : null,
+        );
+
+        return $data;
+    }
 }

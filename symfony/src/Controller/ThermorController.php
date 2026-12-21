@@ -8,6 +8,7 @@ use App\Exception\ThermorRateLimitedException;
 use App\Repository\KeyValueRepository;
 use App\Service\ThermorScheduleService;
 use App\Service\ThermorService;
+use App\Service\WaterHeaterLevel;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -31,6 +32,9 @@ class ThermorController extends AbstractController
     public function __invoke(KeyValueRepository $keyValueRepository): JsonResponse
     {
         $data = $keyValueRepository->getValue(KeyValueKey::Thermor) ?? [];
+        if (is_array($data)) {
+            $data = WaterHeaterLevel::withHeatPercent($data);
+        }
         if (is_array($data) && !empty($data['absenceMode'])) {
             $data['nextHeatingSlot'] = $this->scheduleService->nextOffPeakLabel();
         }

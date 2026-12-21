@@ -354,3 +354,9 @@ Validation completed:
 - `asset-map:compile`: exit 0; JavaScript syntax checks for `dashboard.js` and the Playwright spec: exit 0; `git diff --check`: exit 0.
 
 Not run locally: Playwright. `docker compose -f compose.e2e.yml ps` returned exit 1 because `php-e2e` depends on an undefined `valkey` service. Full PHPUnit and Playwright suites remain for CI after push; no production deployment was performed.
+
+## Revision — 2026-12-21: legacy payload fallback
+
+Read-only production inspection confirmed that the existing KeyValue payload could lack `heatPercent` and `targetTemperature`; the new tank correctly rendered unknown instead of inventing a level, but the operator requested a fallback. Added `WaterHeaterLevel::withHeatPercent()` and wired it into both `ThermorController::__invoke()` and `DashboardController::dashboardData()`. It calculates only a missing/invalid `heatPercent` from the measured temperature and optional target, using the existing 50 °C default; it does not add a target field or write to the database. `docs/API_BACKEND.md`, `docs/TESTING.md`, and this plan were updated.
+
+Validation after the fallback: `WaterHeaterLevelTest` 4 tests / 14 assertions, the new legacy tablet test 1 test / 5 assertions, the new legacy API test 1 test / 3 assertions, and the complete targeted `HomeControllerTest` + `ThermorControllerTest` run 21 tests / 47 assertions, all exit 0. PHP syntax checks passed for the three changed source files. `ThermorController.php` retains its historical CRLF line endings; whitespace validation uses `git -c core.whitespace=cr-at-eol diff --check`. The previous commit `6b92b14` and its CI run `50905522581` were successful; the fallback commit and its CI still need to be pushed and checked.

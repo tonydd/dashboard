@@ -25,7 +25,7 @@ node --test tests/Frontend/notifications.test.cjs tests/Frontend/notification-wo
 
 `tablet-logic.test.cjs` couvre les fonctions pures de `tabletLogic.js` (catégorie météo OpenWeather, période du jour aube/jour/crépuscule/nuit, mode actif/soir, choix du contraste du header, différences de jours calendaires sûres DST, température, consigne et niveau de chauffe du chauffe-eau). `camera-publisher.test.cjs` couvre le partage caméra de la scène partagée `/tablet` + `/slideshow` (partage automatique au slideshow sans écraser la préférence manuelle, retour tablette).
 
-Ils sont exécutés en CI et simulent les API navigateur ; ils ne prouvent pas la réception d'une notification par le système.
+Ils sont exécutés en CI et simulent les API navigateur ; ils ne prouvent pas la réception d'une notification par le système. `HomeControllerTest` et `ThermorControllerTest` couvrent aussi le rendu `/tablet` et `GET /api/thermor` avec un ancien payload sans `heatPercent` ni `targetTemperature` : le niveau est recalculé avec la cible par défaut, sans inventer la consigne affichée.
 
 ## Parcours E2E Playwright
 

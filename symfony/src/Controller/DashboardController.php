@@ -7,6 +7,7 @@ use App\Repository\KeyValueRepository;
 use App\Service\DashboardFeedService;
 use App\Service\DashboardSettingsService;
 use App\Service\ThermorScheduleService;
+use App\Service\WaterHeaterLevel;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -130,6 +131,9 @@ class DashboardController extends AbstractController
     private function dashboardData(): array
     {
         $thermor = $this->keyValues->getValue(KeyValueKey::Thermor) ?? [];
+        if (is_array($thermor)) {
+            $thermor = WaterHeaterLevel::withHeatPercent($thermor);
+        }
         if (is_array($thermor) && !empty($thermor['absenceMode'])) {
             $thermor['nextHeatingSlot'] = $this->thermorSchedule->nextOffPeakLabel();
         }

@@ -28,4 +28,24 @@ final class WaterHeaterLevelTest extends TestCase
         self::assertNull(WaterHeaterLevel::heatPercent(38.5, 15.0));
         self::assertNull(WaterHeaterLevel::heatPercent(38.5, 10.0));
     }
+
+    public function testWithHeatPercentEnrichesLegacyReadingsWithoutInventingATarget(): void
+    {
+        $legacy = WaterHeaterLevel::withHeatPercent([
+            'waterTemperature' => 38.4,
+            'available40Degrees' => 0,
+        ]);
+
+        self::assertSame(67, $legacy['heatPercent']);
+        self::assertArrayNotHasKey('targetTemperature', $legacy);
+
+        $existing = WaterHeaterLevel::withHeatPercent([
+            'waterTemperature' => 38.4,
+            'heatPercent' => 12,
+        ]);
+        self::assertSame(12, $existing['heatPercent']);
+
+        $missingTemperature = WaterHeaterLevel::withHeatPercent([]);
+        self::assertArrayNotHasKey('heatPercent', $missingTemperature);
+    }
 }

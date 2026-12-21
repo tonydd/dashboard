@@ -120,6 +120,40 @@ final class HomeControllerTest extends WebTestCase
         self::assertResponseIsSuccessful();
     }
 
+    public function testTabletCalculatesThermorLevelForLegacyReading(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistViewer('thermor-legacy-tablet-test'));
+
+        /** @var KeyValueRepository $keyValues */
+        $keyValues = static::getContainer()->get(KeyValueRepository::class);
+        $previous = $keyValues->getValue(KeyValueKey::Thermor);
+        $keyValues->setValue(KeyValueKey::Thermor, [
+            'waterTemperature' => 38.4,
+            'available40Degrees' => 0,
+            'heatingState' => false,
+            'absenceMode' => false,
+        ]);
+
+        try {
+            $client->request('GET', '/tablet');
+
+            self::assertResponseIsSuccessful();
+            self::assertSelectorExists('[data-thermor-tank][data-level="known"]');
+            self::assertSelectorTextContains('[data-thermor-status]', '≈ 67 %');
+            self::assertStringContainsString(
+                '--thermor-level: 67%',
+                $client->getCrawler()->filter('[data-thermor-tank]')->attr('style') ?? '',
+            );
+        } finally {
+            if ($previous === null) {
+                $keyValues->removeByKey(KeyValueKey::Thermor);
+            } else {
+                $keyValues->setValue(KeyValueKey::Thermor, $previous);
+            }
+        }
+    }
+
     public function testHeatingEndpointsRequireAuthentication(): void
     {
         $client = static::createClient();

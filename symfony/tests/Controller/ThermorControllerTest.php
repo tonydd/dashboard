@@ -3,10 +3,42 @@
 namespace App\Tests\Controller;
 
 use App\Entity\DashboardUser;
+use App\Enum\KeyValueKey;
+use App\Repository\KeyValueRepository;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class ThermorControllerTest extends WebTestCase
 {
+    public function testReadCalculatesHeatPercentForLegacyReading(): void
+    {
+        $client = static::createClient();
+        $client->loginUser($this->persistUser('thermor-legacy-reader-test', ['ROLE_VIEWER']));
+
+        $repository = static::getContainer()->get(KeyValueRepository::class);
+        $previous = $repository->getValue(KeyValueKey::Thermor);
+        $repository->setValue(KeyValueKey::Thermor, [
+            'waterTemperature' => 38.4,
+            'available40Degrees' => 0,
+            'heatingState' => false,
+            'absenceMode' => false,
+        ]);
+
+        try {
+            $client->request('GET', '/api/thermor');
+
+            self::assertResponseIsSuccessful();
+            $body = json_decode($client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(67, $body['heatPercent']);
+            self::assertArrayNotHasKey('targetTemperature', $body);
+        } finally {
+            if ($previous === null) {
+                $repository->removeByKey(KeyValueKey::Thermor);
+            } else {
+                $repository->setValue(KeyValueKey::Thermor, $previous);
+            }
+        }
+    }
+
     public function testAbsenceModeControlRequiresBearerToken(): void
     {
         $client = static::createClient();
