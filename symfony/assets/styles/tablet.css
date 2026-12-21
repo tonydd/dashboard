@@ -208,10 +208,11 @@
  * un dégradé 120deg a sa normale à (0.866, 0.5), donc une translation
  * verticale de 2 × période boucle à l'identique. */
 
-/* Bruine : traînées fines, espacées et lentes. */
+/* Bruine : traînées aussi discrètes que les barres grises statiques du
+ * fond (1 px, 7 %), lentes pour rester une animation d'ambiance. */
 .dashboard-stage[data-fx~='drizzle'] .fx-drizzle {
   display: block;
-  background: repeating-linear-gradient(120deg, transparent 0 26px, rgb(190 215 235 / 12%) 26px 28px);
+  background: repeating-linear-gradient(120deg, transparent 0 26px, rgb(190 215 235 / 7%) 26px 27px);
   animation: fx-rain-fall-drizzle 2.8s linear infinite;
 }
 
@@ -294,7 +295,7 @@
 }
 
 @keyframes fx-rain-fall-drizzle {
-  to { transform: translateY(56px); } /* 2 × 28px */
+  to { transform: translateY(54px); } /* 2 × 27px */
 }
 
 @keyframes fx-rain-fall {
