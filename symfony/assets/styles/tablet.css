@@ -429,6 +429,13 @@
   min-width: 0;
 }
 
+/* Garde une respiration entre la prévision solaire et la qualité de l'eau. */
+@media (min-width: 901px) and (orientation: landscape) {
+  .dashboard-stage .solar-status {
+    margin-right: calc(var(--tablet-u) * 24 / 12.8);
+  }
+}
+
 .dashboard-stage .status-label {
   color: var(--t-muted);
   font-size: calc(var(--tablet-u) * 16 / 12.8);
