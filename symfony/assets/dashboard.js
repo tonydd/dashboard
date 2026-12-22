@@ -727,7 +727,7 @@ if (stage) {
       return;
     }
     if (typeof data.production !== 'number' || !Number.isFinite(data.production)) throw new Error('Production solaire indisponible.');
-    target.textContent = `${formatNumber(data.production / 1000)} kW`;
+    target.textContent = `${formatNumber(data.production, 0)} W`;
     const status = document.querySelector('[data-solar-production-status]');
     if (status) status.textContent = data.production > 0 ? 'en production' : '—';
     setWidgetState('solar', data.production > 0 ? 'ok' : null);

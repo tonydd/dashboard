@@ -657,6 +657,31 @@
   transition: height 450ms ease;
 }
 
+/* Surface ondulante du chauffe-eau : pseudo-élément en haut du niveau de
+ * eau, animé en vague/ébullition quand le widget est en chauffe
+ * (data-state='alert'). */
+.dashboard-stage .tank i::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: 200%;
+  height: 8px;
+  background: radial-gradient(ellipse 8px 4px at 50% 100%, rgb(255 180 120 / 90%) 0 50%, transparent 51%) repeat-x;
+  background-size: 16px 8px;
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+
+.dashboard-stage [data-widget='thermor'][data-state='alert'] .tank i::before {
+  opacity: 1;
+  animation: tablet-tank-wave 1.2s linear infinite;
+}
+
+@keyframes tablet-tank-wave {
+  to { transform: translateX(-16px); }
+}
+
 .dashboard-stage .tank[data-level='unknown'] i {
   display: none;
 }
@@ -928,6 +953,7 @@
 @media (prefers-reduced-motion: reduce) {
   .dashboard-stage .heat path,
   .dashboard-stage .tank i,
+  .dashboard-stage .tank i::before,
   .dashboard-stage .rays,
   .dashboard-stage .flow {
     animation: none;
